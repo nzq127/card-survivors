@@ -1,21 +1,29 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTER_SKILL_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { SKILLS, skillById } from "../data/skills.js";
 import { wrapText } from "./cardSelect.js";
 
-export function skillSlots() {
+export function skillBarLayout() {
   const w = 92;
   const h = 108;
   const gap = 10;
-  const total = SKILL_CONFIG.slotCount * w + (SKILL_CONFIG.slotCount - 1) * gap;
+  const chipW = 128;
+  const slotsW = SKILL_CONFIG.slotCount * w + (SKILL_CONFIG.slotCount - 1) * gap;
+  const total = chipW + 12 + slotsW + 12 + chipW;
   const x0 = (VIEW_W - total) / 2;
   const y0 = VIEW_H - h - 16;
-  const rects = [];
+  const talent = { x: x0, y: y0, w: chipW, h };
+  const slots = [];
   for (let i = 0; i < SKILL_CONFIG.slotCount; i++) {
-    rects.push({ x: x0 + i * (w + gap), y: y0, w, h });
+    slots.push({ x: x0 + chipW + 12 + i * (w + gap), y: y0, w, h });
   }
-  return rects;
+  const active = { x: x0 + chipW + 12 + slotsW + 12, y: y0, w: chipW, h };
+  return { talent, slots, active };
+}
+
+export function skillSlots() {
+  return skillBarLayout().slots;
 }
 
 export function hitSkillSlot(rects, p) {
@@ -185,17 +193,77 @@ export function drawSkillTooltip(ctx, skills, skillId, x, y) {
   }
 }
 
+function drawTalentChip(ctx, skills, r, hovered) {
+  ctx.fillStyle = hovered ? "rgba(30,38,48,0.9)" : "rgba(10,14,20,0.6)";
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = hovered ? "#ffd54f" : "#37474f";
+  ctx.lineWidth = hovered ? 2 : 1;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = "#b0bec5";
+  ctx.font = `12px ${FONT}`;
+  ctx.textAlign = "left";
+  ctx.fillText(t("skill.talentTitle"), r.x + 6, r.y + 4);
+  const id = skills.talentId;
+  if (!id) return;
+  const sk = skillById(id);
+  const level = skills.exclusiveLevel();
+  ctx.fillStyle = sk ? sk.icon : "#90a4ae";
+  ctx.beginPath();
+  ctx.arc(r.x + r.w / 2, r.y + 40, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `14px ${FONT}`;
+  ctx.fillText(t(`skill.${id}.name`), r.x + r.w / 2, r.y + 60);
+  ctx.fillStyle = "#ffd54f";
+  ctx.font = `12px ${FONT}`;
+  ctx.fillText(t("skill.levelLabel", { level, max: SKILL_CONFIG.maxLevel }), r.x + r.w / 2, r.y + 80);
+  ctx.textAlign = "left";
+}
+
+function drawActiveChip(ctx, skills, r, hovered) {
+  ctx.fillStyle = hovered ? "rgba(30,38,48,0.9)" : "rgba(10,14,20,0.6)";
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = hovered ? "#ffd54f" : "#37474f";
+  ctx.lineWidth = hovered ? 2 : 1;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = "#b0bec5";
+  ctx.font = `12px ${FONT}`;
+  ctx.textAlign = "left";
+  ctx.fillText(t("skill.activeTitle"), r.x + 6, r.y + 4);
+  const id = skills.activeId;
+  if (!id) return;
+  const cd = Math.max(0, skills.player.charSkillCd || 0);
+  const total = (CHARACTER_SKILL_CONFIG[id] || {}).cooldown || 1;
+  ctx.textAlign = "center";
+  ctx.fillStyle = cd > 0 ? "#90a4ae" : "#81d4fa";
+  ctx.font = `14px ${FONT}`;
+  ctx.fillText(t(`skill.${id}.name`), r.x + r.w / 2, r.y + 28);
+  const bw = r.w - 24;
+  ctx.fillStyle = "#263238";
+  ctx.fillRect(r.x + 12, r.y + 54, bw, 10);
+  const k = cd > 0 ? 1 - cd / total : 1;
+  ctx.fillStyle = cd > 0 ? "#ffb300" : "#66bb6a";
+  ctx.fillRect(r.x + 12, r.y + 54, bw * Math.max(0, Math.min(1, k)), 10);
+  ctx.fillStyle = cd > 0 ? "#ffb300" : "#90a4ae";
+  ctx.font = `12px ${FONT}`;
+  ctx.fillText(cd > 0 ? t("hud.activeCd", { s: cd.toFixed(1) }) : t("skill.activeReady"), r.x + r.w / 2, r.y + 72);
+  ctx.textAlign = "left";
+}
+
 export function drawSkillBar(ctx, skills, ui) {
-  const rects = skillSlots();
+  const layout = skillBarLayout();
+  const rects = layout.slots;
   const max = SKILL_CONFIG.maxLevel;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.font = `13px ${FONT}`;
   ctx.fillStyle = "#90a4ae";
   let hint = t("hud.skillLabel");
-  if (skills.unlocked.length === 0) hint = t("skill.barHint");
+  if (skills.unlocked.length === 0 && !skills.talentId) hint = t("skill.barHint");
   else if (skills.equippedCount() === 0) hint = t("skill.panelHint");
-  ctx.fillText(hint, rects[0].x, rects[0].y - 20);
+  ctx.fillText(hint, layout.talent.x, layout.talent.y - 20);
+  drawTalentChip(ctx, skills, layout.talent, ui.hoverIndex === -2);
   for (let i = 0; i < rects.length; i++) {
     const r = rects[i];
     const skillId = skills.slots[i];
@@ -225,9 +293,13 @@ export function drawSkillBar(ctx, skills, ui) {
       ctx.textAlign = "left";
     }
   }
+  drawActiveChip(ctx, skills, layout.active, ui.hoverIndex === -3);
   if (ui.hoverIndex >= 0 && ui.hoverIndex < rects.length && skills.slots[ui.hoverIndex] && !ui.confirmSkill) {
     const r = rects[ui.hoverIndex];
     drawSkillTooltip(ctx, skills, skills.slots[ui.hoverIndex], r.x + r.w / 2 - 160, r.y - 160);
+  }
+  if (ui.hoverIndex === -2 && skills.talentId && !ui.confirmSkill) {
+    drawSkillTooltip(ctx, skills, skills.talentId, layout.talent.x + layout.talent.w / 2 - 160, layout.talent.y - 170);
   }
   if (ui.confirmSkill) drawSkillUnequipConfirm(ctx, skills, ui.confirmSkill);
 }
@@ -238,16 +310,18 @@ export function skillPanelLayout(skills) {
   const gap = 16;
   const total = SKILL_CONFIG.slotCount * slotW + (SKILL_CONFIG.slotCount - 1) * gap;
   const x0 = (VIEW_W - total) / 2;
-  const slotsY = 150;
+  const talentRect = { x: x0, y: 92, w: total, h: 62 };
+  const slotsY = talentRect.y + talentRect.h + 34;
   const slots = [];
   for (let i = 0; i < SKILL_CONFIG.slotCount; i++) {
     slots.push({ x: x0 + i * (slotW + gap), y: slotsY, w: slotW, h: slotH });
   }
+  const activeRect = { x: x0, y: slotsY + slotH + 14, w: total, h: 56 };
   const chipW = 470;
   const chipH = 46;
   const colGap = 20;
   const libX0 = (VIEW_W - (2 * chipW + colGap)) / 2;
-  const libY0 = 300;
+  const libY0 = activeRect.y + activeRect.h + 44;
   const library = skills.unlocked.map((skillId, i) => ({
     skillId,
     rect: {
@@ -257,7 +331,7 @@ export function skillPanelLayout(skills) {
       h: chipH,
     },
   }));
-  return { slots, library };
+  return { talentRect, slots, activeRect, library };
 }
 
 function chipLine(ctx, text, x, y, maxW) {
@@ -273,18 +347,42 @@ export function drawSkillPanel(ctx, skills, ui) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffd54f";
   ctx.font = `bold 30px ${FONT}`;
-  ctx.fillText(t("skill.panelTitle"), VIEW_W / 2, 52);
+  ctx.fillText(t("skill.panelTitle"), VIEW_W / 2, 40);
   ctx.textAlign = "right";
   ctx.fillStyle = "#78909c";
   ctx.font = `13px ${FONT}`;
-  ctx.fillText(t("skill.panelClose"), VIEW_W - 24, 60);
+  ctx.fillText(t("skill.panelClose"), VIEW_W - 24, 48);
 
   const layout = skillPanelLayout(skills);
   const max = SKILL_CONFIG.maxLevel;
+
+  ctx.fillStyle = "rgba(16,21,28,0.9)";
+  ctx.fillRect(layout.talentRect.x, layout.talentRect.y, layout.talentRect.w, layout.talentRect.h);
+  ctx.strokeStyle = "#37474f";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(layout.talentRect.x, layout.talentRect.y, layout.talentRect.w, layout.talentRect.h);
   ctx.textAlign = "left";
   ctx.fillStyle = "#b0bec5";
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(t("skill.talentTitle"), layout.talentRect.x + 10, layout.talentRect.y + 8);
+  if (skills.talentId) {
+    const level = skills.exclusiveLevel();
+    const sk = skillById(skills.talentId);
+    ctx.fillStyle = sk ? sk.icon : "#90a4ae";
+    ctx.beginPath();
+    ctx.arc(layout.talentRect.x + 26, layout.talentRect.y + 40, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `15px ${FONT}`;
+    ctx.fillText(`${t(`skill.${skills.talentId}.name`)}  ${t("skill.levelLabel", { level, max })}`, layout.talentRect.x + 46, layout.talentRect.y + 14);
+    ctx.fillStyle = "#90a4ae";
+    ctx.font = `12px ${FONT}`;
+    chipLine(ctx, t(`skill.${skills.talentId}.levels.${level}`), layout.talentRect.x + 46, layout.talentRect.y + 36, layout.talentRect.w - 60);
+  }
+
+  ctx.fillStyle = "#b0bec5";
   ctx.font = `16px ${FONT}`;
-  ctx.fillText(t("skill.equippedTitle"), layout.slots[0].x, 112);
+  ctx.fillText(t("skill.equippedTitle"), layout.slots[0].x, layout.talentRect.y + layout.talentRect.h + 12);
   for (let i = 0; i < layout.slots.length; i++) {
     const r = layout.slots[i];
     const skillId = skills.slots[i];
@@ -317,16 +415,40 @@ export function drawSkillPanel(ctx, skills, ui) {
     }
   }
 
+  ctx.fillStyle = "rgba(16,21,28,0.9)";
+  ctx.fillRect(layout.activeRect.x, layout.activeRect.y, layout.activeRect.w, layout.activeRect.h);
+  ctx.strokeStyle = "#37474f";
+  ctx.strokeRect(layout.activeRect.x, layout.activeRect.y, layout.activeRect.w, layout.activeRect.h);
+  ctx.fillStyle = "#b0bec5";
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(t("skill.activeTitle"), layout.activeRect.x + 10, layout.activeRect.y + 8);
+  if (skills.activeId) {
+    const cd = Math.max(0, skills.player.charSkillCd || 0);
+    const total = (CHARACTER_SKILL_CONFIG[skills.activeId] || {}).cooldown || 1;
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `15px ${FONT}`;
+    ctx.fillText(t(`skill.${skills.activeId}.name`), layout.activeRect.x + 110, layout.activeRect.y + 8);
+    const bw = layout.activeRect.w - 260;
+    ctx.fillStyle = "#263238";
+    ctx.fillRect(layout.activeRect.x + 300, layout.activeRect.y + 12, bw, 12);
+    const k = cd > 0 ? 1 - cd / total : 1;
+    ctx.fillStyle = cd > 0 ? "#ffb300" : "#66bb6a";
+    ctx.fillRect(layout.activeRect.x + 300, layout.activeRect.y + 12, bw * Math.max(0, Math.min(1, k)), 12);
+    ctx.fillStyle = cd > 0 ? "#ffb300" : "#90a4ae";
+    ctx.font = `13px ${FONT}`;
+    ctx.fillText(cd > 0 ? t("hud.activeCd", { s: cd.toFixed(1) }) : t("skill.activeReady"), layout.activeRect.x + 300 + bw + 12, layout.activeRect.y + 12);
+  }
+
   ctx.textAlign = "left";
   ctx.fillStyle = "#b0bec5";
   ctx.font = `16px ${FONT}`;
   const libLabelX = layout.library.length > 0 ? layout.library[0].rect.x : layout.slots[0].x;
-  ctx.fillText(t("skill.libraryTitle"), libLabelX, 262);
+  ctx.fillText(t("skill.libraryTitle"), libLabelX, layout.activeRect.y + layout.activeRect.h + 18);
   if (layout.library.length === 0) {
     ctx.textAlign = "center";
     ctx.fillStyle = "#78909c";
     ctx.font = `14px ${FONT}`;
-    ctx.fillText(t("skill.libraryEmpty"), VIEW_W / 2, 320);
+    ctx.fillText(t("skill.libraryEmpty"), VIEW_W / 2, layout.activeRect.y + layout.activeRect.h + 50);
   }
   for (const chip of layout.library) {
     ctx.fillStyle = "rgba(16,21,28,0.9)";
@@ -366,6 +488,7 @@ export function drawSkillPanel(ctx, skills, ui) {
         break;
       }
     }
+    if (!hoverSkill && skills.talentId && inRect(layout.talentRect, p)) hoverSkill = skills.talentId;
     if (!hoverSkill) {
       for (const chip of layout.library) {
         if (inRect(chip.rect, p)) {
@@ -388,6 +511,10 @@ export function routeSkillPanelAction(input, skills) {
         input.pointer.rightClicked = false;
         return { type: "unequip", slotIndex: i };
       }
+    }
+    if (skills.activeId && inRect(layout.activeRect, input.pointer)) {
+      input.pointer.rightClicked = false;
+      return { type: "active" };
     }
   }
   if (input.consumeCancel()) return { type: "close" };

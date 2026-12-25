@@ -85,11 +85,17 @@ export function drawPause(ctx, skills) {
       152
     );
   }
+  if (skills && skills.activeId) {
+    const cd = Math.max(0, skills.player.charSkillCd || 0);
+    ctx.fillStyle = cd > 0 ? "#ffb300" : "#90a4ae";
+    ctx.font = `15px ${FONT}`;
+    ctx.fillText(cd > 0 ? t("hud.activeCd", { s: cd.toFixed(1) }) : t("skill.activeReady"), VIEW_W / 2, 176);
+  }
   if (skills) {
     const max = SKILL_CONFIG.maxLevel;
     ctx.font = `14px ${FONT}`;
     ctx.fillStyle = "#90a4ae";
-    ctx.fillText(t("skill.libraryTitle"), VIEW_W / 2, 172);
+    ctx.fillText(t("skill.libraryTitle"), VIEW_W / 2, 200);
     ctx.fillStyle = "#ffffff";
     const lib = skills.unlocked
       .map((id) => {
@@ -99,7 +105,7 @@ export function drawPause(ctx, skills) {
       })
       .join(" · ");
     const libLines = wrapText(ctx, lib || t("skill.libraryEmpty"), 900);
-    let y = 196;
+    let y = 224;
     for (const ln of libLines) {
       ctx.fillText(ln, VIEW_W / 2, y);
       y += 20;
@@ -114,6 +120,19 @@ export function drawPause(ctx, skills) {
     const eqLines = wrapText(ctx, eqParts.join(" · ") || t("skill.equippedEmpty"), 900);
     y += 32;
     for (const ln of eqLines) {
+      ctx.fillText(ln, VIEW_W / 2, y);
+      y += 20;
+    }
+    ctx.fillStyle = "#90a4ae";
+    ctx.fillText(t("pause.slotTitle"), VIEW_W / 2, y + 8);
+    const slotParts = [];
+    for (let i = 0; i < skills.slots.length; i++) {
+      const id = skills.slots[i];
+      slotParts.push(id ? `${i + 1}:${t(`skill.${id}.name`)} ${skills.levelOf(id)}` : `${i + 1}:—`);
+    }
+    const slotLines = wrapText(ctx, slotParts.join(" · "), 900);
+    y += 32;
+    for (const ln of slotLines) {
       ctx.fillText(ln, VIEW_W / 2, y);
       y += 20;
     }

@@ -839,3 +839,19 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 三龙公告与配色互异、无裸中文
   - [x] node --test 277/277 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：项目无小地图组件，区域指示由 arena 墙体/门几何随 ROOM_CONFIG 自动等比（无独立小地图可缩放）；加速为「推进当前条」而非全局倍速；演出期间暂停键被公告消费（不可暂停）；龙影为程序化剪影椭圆（非素材）。
+## 34. 技能栏三区块化 + 三角色建模差异化（2026-12-25 追加）
+### 第 1 阶段：天赋/普通/主动三独立区 / 角色多部件建模 / 旧结构清理
+- 范围：技能栏重构为三块完全独立区域——天赋（角色初始平A，独立字段 talentId，面板最上方，不占 1~6 槽、不可卸下/丢弃/拾取装配）、普通技能槽 6 个（slots 数组，升级三选一与技能卡，同名最高 3 级，悬停右键卸下弹长确认框：暂停世界、确认/取消按钮、Enter 确认 Esc 取消、不自动消失）、主动技能位（activeId 独立字段，右键释放，冷却中文倒计时，冷却中右键提示「技能冷却中」，不可卸下/替换/占槽）。天赋即角色平A并替换通用射击：法师法球（紫色弹体+拖尾）、战士手刀（近战弧光、零投射物）、精灵弓箭（召唤物箭矢拖尾+命中插箭 stuckArrow 特效）；天赋随角色升级自动 1→3 级真实生效，满级提示。清理旧「平A占第1槽」与「平A不显示」两套逻辑；旧结构若平A占普通槽启动迁移到天赋栏保留等级。UI：HUD 栏＝天赋chip+1~6槽+主动chip（含冷却条）；技能面板自上而下 天赋→普通1~6→主动(右键)→技能库，每块中文标题；悬停显示名称/等级/效果/下一级预览；暂停面板同步角色、天赋等级、6槽状态、主动冷却、已解锁库。三角色建模差异化（非换色）：法师蓝紫长袍+尖帽+法杖+待机摆动+攻击前推；战士红棕重甲+护肩+宽厚身形+长刀+攻击前倾；精灵绿轻装+披风+纤细+弓+耳尖+拉弓箭；三者均有脚底椭圆阴影与武器高光（伪2.5D）；部件集合/配色/动画时长走 CHARACTERS.model 配置表；召唤物为缩小版精灵弓手（不复用玩家模型）。
+- 根因（旧实现缺陷）：平A与槽1绑定造成「占槽/不显示」两套并存逻辑；技能栏仅 6 槽无天赋/主动区；角色仅单圆换色无建模差异。
+- 文件：`src/config.js`（CHARACTERS.model：parts/palette/anim）、`src/systems/skills.js`（talentId/activeId/slots 三独立字段、migrateLegacy、applyAll 天赋武器、gainSkill/unequip/drawOptions 清理）、`src/ui/skill-ui.js`（三区块 HUD 栏与面板、天赋/主动 chip、冷却条、面板右键主动释放）、`src/game.js`（hover -2/-3 区块、右键分流、面板 active 动作、冷却提示文案）、`src/entities/player.js`（三角色多部件绘制+animTime）、`src/entities/summon.js`（缩小精灵弓手）、`src/dungeon/scene.js` + `src/systems/combat.js`（stuckArrow 特效与渲染）、`src/ui/dungeon-ui.js` + `src/ui/overlays.js`（暂停面板同步三区块信息）、`src/data/zh-CN.js`（天赋/主动/就绪/冷却/槽标题文案）、`tests/skill-zones.test.mjs`（新增 8 条）、`tests/characters.test.mjs` 适配。
+- 规则：天赋/普通/主动数据结构完全分离（talentId / slots[6] / activeId）；右键仅普通槽卸下、其余位置释放主动；冷却中右键拒绝并提示；迁移仅当槽0为平A类技能且保留等级。
+- 验收清单：
+  - [x] 天赋不占 1~6 槽且不可卸下/拾取（含 drawOptions 排除）
+  - [x] 6 槽满时新技能进库不装配（stored）
+  - [x] 同名 3 级后拒绝（maxed）
+  - [x] 右键卸下仅普通槽；主动区右键释放、冷却中拒绝
+  - [x] 战士平A零投射物
+  - [x] 三角色部件集合互异（配置表驱动）
+  - [x] 旧存档平A占槽迁移保留等级
+  - [x] node --test 286/286 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：天赋等级仍随角色升级自动提升（拾取不提供天赋）；主动冷却计时沿用 player.charSkillCd；插箭特效为 0.7s 衰减图形；召唤物建模为简化精灵弓手（部件少于玩家）；HUD 天赋/主动 chip 悬停仅天赋显示 tooltip（主动以冷却条呈现）。

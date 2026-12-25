@@ -725,6 +725,7 @@ export class DungeonScene {
       this.player.moving = false;
     }
     this.player.attackAnim = Math.max(0, this.player.attackAnim - dt);
+    this.player.animTime += dt;
     this.player.invuln = Math.max(0, this.player.invuln - dt);
     this.player.updateHitFeedback(dt);
     const c = clampCamera(this.player.x, this.player.y, room, VIEW_W, VIEW_H);
@@ -1300,7 +1301,8 @@ export class DungeonScene {
             pierce: par.pierce,
             life: 1.6,
             r: 6,
-            color: "#ffd166",
+            color: def.color || "#ffd166",
+            trail: !!def.trail,
             boomer: false,
             t: 0,
             outTime: 0,
@@ -1440,6 +1442,9 @@ export class DungeonScene {
         const rr = pr.r + e.radius;
         if (dist2(pr, e) < rr * rr) {
           pr.hit.add(e.id);
+          if (pr.shape === "arrow") {
+            this.effects.push({ kind: "stuckArrow", x: e.x, y: e.y, ang: Math.atan2(pr.vy, pr.vx), life: 0.7, maxLife: 0.7 });
+          }
           this.damageEnemyRecord(e, pr.dmg, pr.crit, pr.fxLevel || 1, pr.skillId || null);
           pr.pierce--;
           if (pr.pierce <= 0) {
@@ -3030,6 +3035,17 @@ export class DungeonScene {
       const a = Math.max(0, e.life / e.maxLife);
       if (e.kind === "chainArc") {
         drawChainArc(ctx, e, this.camera);
+      } else if (e.kind === "stuckArrow") {
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = "#eceff1";
+        ctx.lineWidth = 2;
+        const sx = this.camera.sx(e.x);
+        const sy = this.camera.sy(e.y);
+        ctx.beginPath();
+        ctx.moveTo(sx - Math.cos(e.ang) * 10, sy - Math.sin(e.ang) * 10);
+        ctx.lineTo(sx + Math.cos(e.ang) * 6, sy + Math.sin(e.ang) * 6);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       } else if (e.kind === "shockwave") {
         const prog = 1 - a;
         ctx.globalAlpha = a * 0.8;

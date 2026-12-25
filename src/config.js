@@ -529,18 +529,33 @@ export const CHARACTERS = {
     activeSkill: "chainLightning",
     color: "#42a5f5",
     stats: { maxHp: 80, dmgMul: 1, crit: 0.1, speed: 220, armorSlots: 6, skillSlots: 6 },
+    model: {
+      parts: ["pointHat", "robe", "staff", "idleSway", "footShadow", "weaponHighlight"],
+      palette: { main: "#5e35b1", dark: "#311b92", accent: "#b388ff", skin: "#ffcc80" },
+      anim: { idle: 2.2, attack: 0.28, walk: 11 },
+    },
   },
   warrior: {
     exclusiveSkill: "warriorSlash",
     activeSkill: "bloodBattle",
     color: "#ef5350",
     stats: { maxHp: 140, dmgMul: 1, crit: 0.15, speed: 205, armorSlots: 6, skillSlots: 6 },
+    model: {
+      parts: ["helm", "pauldrons", "broadTorso", "longBlade", "leanForward", "footShadow", "weaponHighlight"],
+      palette: { main: "#8d3b2f", dark: "#4e241d", accent: "#d7ccc8", skin: "#ffcc80" },
+      anim: { idle: 1.8, attack: 0.32, walk: 10 },
+    },
   },
   elf: {
     exclusiveSkill: "elfBow",
     activeSkill: "twinSummon",
     color: "#66bb6a",
     stats: { maxHp: 100, dmgMul: 1, crit: 0.12, speed: 235, armorSlots: 6, skillSlots: 6 },
+    model: {
+      parts: ["pointEars", "cloak", "slimTorso", "bow", "drawBow", "footShadow", "weaponHighlight"],
+      palette: { main: "#2e7d32", dark: "#1b5e20", accent: "#a5d6a7", skin: "#ffcc80" },
+      anim: { idle: 2.6, attack: 0.26, walk: 12 },
+    },
   },
 };
 

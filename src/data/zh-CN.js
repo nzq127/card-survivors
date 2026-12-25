@@ -28,6 +28,7 @@ const TEXT = {
     unmuted: "已取消静音",
     storageMemory: "存档不可用：最佳成绩仅保存在内存中",
     bloodBattle: "血战 {s}s",
+    activeCd: "主动冷却 {s}s",
   },
   cardSelect: {
     title: "升级！选择一张技能卡",
@@ -40,6 +41,7 @@ const TEXT = {
     menu: "返回主菜单",
     hint: "Esc 继续",
     charLabel: "角色",
+    slotTitle: "技能槽",
     char: "当前角色：{name} · 专属技能：{skill} Lv.{level}/{max}",
   },
   result: {
@@ -279,6 +281,10 @@ const TEXT = {
     bloodBattle: { name: "血战", desc: "持续时间内将造成伤害按比例转为自身回血" },
     twinSummon: { name: "双生召唤", desc: "额外召唤第二只召唤物，期间锁血增伤，结束后虚弱" },
     charCd: "角色技能冷却中：{s}s",
+    talentTitle: "天赋",
+    activeTitle: "主动",
+    activeReady: "就绪",
+    activeCooldown: "技能冷却中",
     exclusiveUp: "专属技能升级：{name} Lv.{level}",
   },
   charSelect: {

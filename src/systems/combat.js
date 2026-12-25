@@ -151,7 +151,8 @@ export function updateWeapons(game, dt) {
           pierce: par.pierce,
           life: 1.6,
           r: 6,
-          color: "#ffd166",
+          color: def.color || "#ffd166",
+          trail: !!def.trail,
           boomer: false,
           t: 0,
           outTime: 0,
@@ -230,6 +231,9 @@ export function updateProjectiles(game, dt) {
       const rr = pr.r + e.radius;
       if (dist2(pr, e) < rr * rr) {
         pr.hit.add(e);
+        if (pr.shape === "arrow") {
+          game.effects.push({ kind: "stuckArrow", x: e.x, y: e.y, ang: Math.atan2(pr.vy, pr.vx), life: 0.7, maxLife: 0.7 });
+        }
         damageEnemy(game, e, pr.dmg, pr.crit, pr.fxLevel || 1, pr.skillId || null);
         pr.pierce--;
         if (pr.pierce <= 0) {
@@ -340,6 +344,17 @@ export function drawEffects(ctx, list, cam) {
       ctx.globalAlpha = 1;
     } else if (e.kind === "chainArc") {
       drawChainArc(ctx, e, cam);
+    } else if (e.kind === "stuckArrow") {
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = "#eceff1";
+      ctx.lineWidth = 2;
+      const sx = cam.sx(e.x);
+      const sy = cam.sy(e.y);
+      ctx.beginPath();
+      ctx.moveTo(sx - Math.cos(e.ang) * 10, sy - Math.sin(e.ang) * 10);
+      ctx.lineTo(sx + Math.cos(e.ang) * 6, sy + Math.sin(e.ang) * 6);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
 }

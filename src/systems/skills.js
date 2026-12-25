@@ -9,39 +9,62 @@ export class SkillSystem {
     this.unlocked = [];
     this.levels = {};
     this.slots = new Array(SKILL_CONFIG.slotCount).fill(null);
+    this.talentId = null;
+    this.activeId = null;
     this.options = [];
     this.activeEffects = {};
     this.listeners = [];
     this.dedupedCount = 0;
     this.charId = null;
     this.player.weapons = [{ def: BASIC_WEAPON, timer: 0 }];
+    this.migrateLegacy();
     this.dedupeSlots();
+  }
+
+  migrateLegacy() {
+    const first = this.slots[0];
+    if (!first) return false;
+    const sk = skillById(first);
+    const isTalentLike = first === "basic" || (sk && sk.exclusive) || first === this.talentId;
+    if (!isTalentLike) return false;
+    this.talentId = first;
+    this.levels[first] = this.levels[first] ?? 1;
+    this.slots[0] = null;
+    return true;
   }
 
   setCharacter(charId) {
     const ch = CHARACTERS[charId];
     if (!ch) return { status: "unknown", charId };
+    const migrated = this.migrateLegacy();
     this.charId = charId;
+    this.talentId = ch.exclusiveSkill;
+    this.activeId = ch.activeSkill;
+    if (migrated && this.talentId === ch.exclusiveSkill) {
+      this.levels[ch.exclusiveSkill] = this.levels[ch.exclusiveSkill] ?? 1;
+    }
+    this.levels[this.talentId] = Math.max(this.levels[this.talentId] ?? 0, 1);
     this.slots = new Array(SKILL_CONFIG.slotCount).fill(null);
-    this.slots[0] = ch.exclusiveSkill;
-    this.unlocked = [ch.exclusiveSkill];
-    this.levels = { [ch.exclusiveSkill]: 1 };
+    this.unlocked = this.unlocked.filter((id) => id !== this.talentId);
     this.player.characterId = charId;
     this.applyAll();
     return { status: "ok", charId };
   }
 
+  talentIdOf() {
+    return this.talentId;
+  }
+
   exclusiveId() {
-    return this.charId ? CHARACTERS[this.charId].exclusiveSkill : null;
+    return this.talentId;
   }
 
   exclusiveLevel() {
-    const id = this.exclusiveId();
-    return id ? this.levels[id] ?? 1 : 0;
+    return this.talentId ? this.levels[this.talentId] ?? 1 : 0;
   }
 
   levelUpExclusive(ups = 1) {
-    const id = this.exclusiveId();
+    const id = this.talentId;
     if (!id) return null;
     const cur = this.levels[id] ?? 1;
     if (cur >= SKILL_CONFIG.maxLevel) return null;
@@ -119,7 +142,7 @@ export class SkillSystem {
   gainSkill(skillId, preferSlotIndex = -1) {
     const sk = skillById(skillId);
     if (!sk) return { status: "unknown", skillId };
-    if (sk.exclusive) return { status: "locked", skillId };
+    if (sk.exclusive || skillId === this.talentId) return { status: "locked", skillId };
     if (this.levelOf(skillId) >= SKILL_CONFIG.maxLevel) {
       return { status: "maxed", skillId, level: this.levelOf(skillId) };
     }
@@ -152,7 +175,6 @@ export class SkillSystem {
   unequip(slotIndex) {
     const id = this.slots[slotIndex];
     if (!id) return { status: "missing", slotIndex };
-    if (slotIndex === 0 && this.charId) return { status: "locked", slotIndex };
     this.slots[slotIndex] = null;
     this.applyAll();
     return { status: "unequipped", skillId: id, slotIndex };
@@ -189,9 +211,25 @@ export class SkillSystem {
   applyAll() {
     const timers = new Map();
     for (const w of this.player.weapons) timers.set(w.def.id, w.timer);
-    this.player.weapons = this.charId
-      ? []
-      : [{ def: BASIC_WEAPON, timer: timers.get("basic") ?? 0 }];
+    const weapons = this.charId ? [] : [{ def: BASIC_WEAPON, timer: timers.get("basic") ?? 0 }];
+    if (this.talentId) {
+      const tsk = skillById(this.talentId);
+      const level = this.levels[this.talentId] ?? 1;
+      if (tsk && tsk.behavior !== "summonBow") {
+        const pal = CHARACTERS[this.charId] ? CHARACTERS[this.charId].model.palette : null;
+        weapons.push({
+          def: {
+            id: tsk.id,
+            behavior: tsk.behavior,
+            params: tsk.levels[level - 1],
+            level,
+            color: pal ? pal.accent : null,
+            trail: tsk.id === this.talentId && tsk.id === "mageOrb",
+          },
+          timer: timers.get(tsk.id) ?? 0,
+        });
+      }
+    }
     const stats = {};
     const fx = {};
     for (const skillId of this.slots) {
@@ -200,7 +238,7 @@ export class SkillSystem {
       const level = this.levels[skillId] ?? 1;
       const lv = sk.levels[level - 1];
       if (sk.type === "weapon" && sk.behavior !== "summonBow") {
-        this.player.weapons.push({
+        weapons.push({
           def: { id: sk.id, behavior: sk.behavior, params: lv, level },
           timer: timers.get(sk.id) ?? 0,
         });
@@ -211,6 +249,7 @@ export class SkillSystem {
         else fx[k] = (fx[k] || 0) + v;
       }
     }
+    this.player.weapons = weapons;
     this.player.skillStats = stats;
     this.player.equipSlotBonus = fx.equipSlotBonus || 0;
     this.activeEffects = fx;

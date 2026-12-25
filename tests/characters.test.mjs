@@ -89,7 +89,8 @@ test("character selection persists and skips re-pick on restart", () => {
   assert.equal(store.get(STORAGE_CHARACTER_KEY), "mage");
   assert.equal(game.state, "menu");
   assert.equal(game.characterId, "mage");
-  assert.equal(game.skills.slots[0], CHARACTERS.mage.exclusiveSkill);
+  assert.equal(game.skills.talentId, CHARACTERS.mage.exclusiveSkill);
+  assert.ok(!game.skills.slots.includes(CHARACTERS.mage.exclusiveSkill));
   game = new Game();
   assert.equal(game.state, "menu");
   assert.equal(game.characterId, "mage");
@@ -201,10 +202,10 @@ test("elf summon downs, regenerates and returns; lock and weakness behave", () =
   assert.ok(scene.floaters.some((f) => f.text === t("summon.weakEnd")));
 });
 
-test("slot 1 exclusive skill cannot be unequipped, picked up, or overridden", () => {
+test("talent skill cannot be unequipped, picked up, or overridden", () => {
   const { skills } = makeScene("mage");
-  const ex = skills.exclusiveId();
-  assert.equal(skills.unequip(0).status, "locked");
+  const ex = skills.talentId;
+  assert.ok(!skills.slots.includes(ex));
   assert.equal(skills.gainSkill(ex).status, "locked");
   assert.equal(skills.unequip(1).status, "missing");
   for (let i = 0; i < 30; i++) {
@@ -212,7 +213,8 @@ test("slot 1 exclusive skill cannot be unequipped, picked up, or overridden", ()
     assert.ok(!opts.includes(ex));
     for (const id of opts) assert.ok(!skillById(id).exclusive);
   }
-  assert.equal(skills.slots[0], ex);
+  assert.equal(skills.talentId, ex);
+  assert.ok(skills.slots.every((id) => id !== ex));
 });
 
 test("exclusive skill levels 1 to 3 and stats really change", () => {

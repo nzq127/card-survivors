@@ -20,7 +20,7 @@ import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitch
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
-import { skillSlots, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect } from "./ui/skill-ui.js";
+import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect } from "./ui/skill-ui.js";
 import { drawMenu, drawPause, drawResult, uiRects, inRect } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
 import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
@@ -240,7 +240,7 @@ export class Game {
   triggerCharSkill() {
     const res = triggerCharacterSkill(this.characterContext());
     if (res.status === "cooldown") {
-      makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.charCd", { s: res.cd.toFixed(1) }), {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.activeCooldown"), {
         color: "#ffb300",
         size: 15,
         life: 1.2,
@@ -318,9 +318,16 @@ export class Game {
   }
 
   handleSkillInput() {
-    const rects = skillSlots();
-    const slot = hitSkillSlot(rects, Input.pointer);
-    this.skillHoverIndex = slot;
+    const layout = skillBarLayout();
+    const slot = hitSkillSlot(layout.slots, Input.pointer);
+    this.skillHoverIndex =
+      slot !== -1
+        ? slot
+        : inRect(layout.talent, Input.pointer)
+          ? -2
+          : inRect(layout.active, Input.pointer)
+            ? -3
+            : -1;
     if (this.skillUnequip !== null) {
       Input.consumeRightClick();
       const dlg = skillConfirmDialogRect();
@@ -362,10 +369,6 @@ export class Game {
     if (equipBusy) return;
     if (slot !== -1 && this.skills.slots[slot] && Input.pointer.rightClicked) {
       Input.consumeRightClick();
-      if (slot === 0 && this.skills.charId) {
-        this.triggerCharSkill();
-        return;
-      }
       this.skillUnequip = slot;
       this.skillSelectedIndex = slot;
       this.skillUnequipEntered = false;
@@ -453,6 +456,11 @@ export class Game {
     if (!action) return;
     if (action.type === "close") {
       this.closeSkillPanel();
+      return;
+    }
+    if (action.type === "active") {
+      this.closeSkillPanel();
+      this.triggerCharSkill();
       return;
     }
     if (action.type === "unequip") {

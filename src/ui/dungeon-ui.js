@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SERIES, SKILL_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SERIES, SKILL_CONFIG, CHARACTER_SKILL_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { describeEquipment } from "../dungeon/equipment-slots.js";
@@ -90,6 +90,15 @@ function equippedText(skills) {
   return parts.join(" · ");
 }
 
+function slotStatusText(skills) {
+  const parts = [];
+  for (let i = 0; i < skills.slots.length; i++) {
+    const id = skills.slots[i];
+    parts.push(id ? `${i + 1}:${t(`skill.${id}.name`)} ${skills.levelOf(id)}` : `${i + 1}:—`);
+  }
+  return parts.join(" · ");
+}
+
 function drawListSection(ctx, label, text, y, emptyText) {
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -147,9 +156,20 @@ export function drawPausePanel(ctx, run, skills) {
       ""
     );
   }
+  if (skills && skills.activeId) {
+    const cd = Math.max(0, skills.player.charSkillCd || 0);
+    y = drawListSection(
+      ctx,
+      t("skill.activeTitle"),
+      cd > 0 ? t("hud.activeCd", { s: cd.toFixed(1) }) : t("skill.activeReady"),
+      y + 8,
+      ""
+    );
+  }
   if (skills) {
     y = drawListSection(ctx, t("skill.libraryTitle"), libraryText(skills), y + 8, t("skill.libraryEmpty"));
     y = drawListSection(ctx, t("skill.equippedTitle"), equippedText(skills), y + 8, t("skill.equippedEmpty"));
+    y = drawListSection(ctx, t("pause.slotTitle"), slotStatusText(skills), y + 8, "");
   }
   drawListSection(ctx, t("campaign.controlsLabel"), t("campaign.controls"), y + 8, "");
   drawButton(ctx, dungeonRects.pauseResume, t("pause.resume"));

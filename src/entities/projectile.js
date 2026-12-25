@@ -108,6 +108,17 @@ export function drawProjectiles(ctx, list, cam) {
         ctx.fill();
       }
     } else {
+      if (p.trail) {
+        ctx.globalAlpha = 0.5;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(px - (p.vx || 0) * 0.06, py - (p.vy || 0) * 0.06);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = p.color;
       ctx.beginPath();
       ctx.arc(px, py, p.r, 0, Math.PI * 2);
