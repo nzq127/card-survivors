@@ -514,11 +514,11 @@ export class Game {
       this.scene.update(dt);
       return;
     }
-    this.elapsed += dt;
+    if (!this.scene.introActive) this.elapsed += dt;
     this.shake = Math.max(0, this.shake - dt);
     this.hitGlow = Math.max(0, this.hitGlow - dt);
     this.kills = this.scene.campaign.kills;
-    this.handleSkillInput();
+    if (!this.scene.introActive) this.handleSkillInput();
     this.scene.update(dt);
     if (this.scene.result) {
       this.state = "over";
@@ -676,6 +676,7 @@ export class Game {
       }
       this.scene.render(ctx);
       drawHud(ctx, this);
+      if (this.scene.introActive) this.scene.drawBossIntro(ctx);
       if (this.state === "cardSelect") drawCardSelect(ctx, this);
       else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
       else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);

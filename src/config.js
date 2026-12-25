@@ -178,6 +178,14 @@ export function dragonForRound(round) {
   return DRAGON_CONFIG[DRAGON_ORDER[(Math.max(1, Math.round(round)) - 1) % DRAGON_ORDER.length]];
 }
 
+export const BOSS_INTRO_CONFIG = {
+  perLine: 1.8,
+  dimAlpha: 0.55,
+  sweepSpeed: 900,
+  fontSize: 34,
+  y: 302,
+};
+
 export const FLOOR_ENEMY_CONFIG = {
   unlockBehavior: { melee: 1, charge: 1, ranged: 3 },
   eliteUnlockFloor: 3,

@@ -303,9 +303,18 @@ const TEXT = {
     weakEnd: "召唤物虚弱结束，恢复正常",
   },
   dragon: {
-    ember: { name: "赤焰飞龙" },
-    frost: { name: "霜雷飞龙" },
-    shadow: { name: "黯影飞龙" },
+    ember: {
+      name: "赤焰飞龙",
+      introLines: ["赤焰飞龙 已苏醒", "你已进入 赤焰飞龙 的领地", "小心，不要被它发现"],
+    },
+    frost: {
+      name: "霜雷飞龙",
+      introLines: ["霜雷飞龙 已苏醒", "你已进入 霜雷飞龙 的领地", "小心，不要被它发现"],
+    },
+    shadow: {
+      name: "黯影飞龙",
+      introLines: ["黯影飞龙 已苏醒", "你已进入 黯影飞龙 的领地", "小心，不要被它发现"],
+    },
     skill: {
       fireRain: { name: "火雨" },
       iceRing: { name: "冰环收缩" },
@@ -318,6 +327,7 @@ const TEXT = {
     down: "{name} 已倒下，正在积蓄力量…",
     wake: "{name} 已苏醒",
     gathering: "积蓄力量…",
+    introHint: "点击或按任意键加速公告",
   },
   giant: {
     prefix: "巨型",
@@ -347,6 +357,7 @@ export function t(key, vars) {
     if (node == null) return key;
     node = node[part];
   }
+  if (Array.isArray(node)) return node;
   if (typeof node !== "string") return key;
   if (!vars) return node;
   return node.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));

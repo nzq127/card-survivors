@@ -825,3 +825,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] Boss 必掉史诗+装备（事件载荷校验）
   - [x] node --test 272/272 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：眩晕倒计时由 scene.updateBoss 驱动（暂停/结算态不流逝）；幻影与既有 Boss 随从共用 bossMinions 列表；冰环安全区判定以 arena 中心为心；phase2 属性倍率在苏醒事件一次性作用于 bossEntity.dmg，其余倍率每帧同步自 campaign.boss；预警渲染为程序化图形（非素材）。
+## 33. Boss 入场全屏演出与公告（2026-12-25 追加）
+### 第 1 阶段：入场演出状态机 / 逐条中文公告 / 世界冻结 / 扩图表现适配
+- 范围：进入 Boss 层瞬间触发全屏演出：屏幕变暗（BOSS_INTRO_CONFIG.dimAlpha）、龙影掠过（sweepSpeed 配置的剪影横越）、三条中文公告逐条显示（每龙各自 introLines 配置入中文表，如「赤焰飞龙 已苏醒」「你已进入 赤焰飞龙 的领地」「小心，不要被它发现」），每条停留 perLine=1.8s（可配置 1.5~2.5 区间）；点击或按任意键加速当前条（不可一次跳过整段）；公告期间世界冻结（玩家/怪物/投射物/毒池/计时 elapsed 全停，仅公告 UI 与反馈粒子响应）；结束后 Boss 激活行动。三次对局均播放；死亡重开再进 Boss 层重播。表现适配扩图：Boss 房 44×28 格下玩家与 Boss 出生点分置两端（西/东），火雨落点改为全 arena 随机覆盖、冰环起始半径按 arena 对角线缩放；公告绘制于 HUD 之上不被遮挡；粒子/震屏受 fxEnabled 降级而公告与预警判定不省略、关闭特效不影响伤害。
+- 根因（旧实现缺陷）：Boss 进场无演出与公告，世界立即激活；出生点居中无对峙感；火雨落点以玩家为中心小范围、冰环半径硬编码与扩图不匹配。
+- 文件：`src/config.js`（BOSS_INTRO_CONFIG：perLine/dimAlpha/sweepSpeed/fontSize/y）、`src/data/zh-CN.js`（dragon.*.introLines 数组、boss.introHint；t() 支持数组值）、`src/dungeon/scene.js`（bossIntro 状态机 updateIntro/drawBossIntro/introActive；update() 顶部冻结门控；onBossEnter 出生点分置两端+建公告；fireRain 落点全 arena、iceRing startRadius 按 arena 对角线）、`src/game.js`（elapsed 与 handleSkillInput 在演出期冻结；render 在 HUD 后叠绘演出）、`tests/boss-intro.test.mjs`（新增 5 条）、`tests/dungeon-scene.test.mjs` 适配演出冻结。
+- 规则：演出期 scene.update 仅跑公告/反馈层；加速输入只推进当前条；演出结束才跑世界与 Boss AI；公告颜色取龙配色（与稀有度色彩体系同源的 accent 色）。
+- 验收清单：
+  - [x] 进 Boss 层世界冻结（玩家/怪物/投射物/血量不变）且公告按序 3 条、结束后 Boss 激活移动
+  - [x] 点击/按键加速仅推进当前条，不能整段跳过
+  - [x] 出生点分置两端（间距 > arena 半宽）
+  - [x] 重开后重进 Boss 层完整重播
+  - [x] 三龙公告与配色互异、无裸中文
+  - [x] node --test 277/277 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：项目无小地图组件，区域指示由 arena 墙体/门几何随 ROOM_CONFIG 自动等比（无独立小地图可缩放）；加速为「推进当前条」而非全局倍速；演出期间暂停键被公告消费（不可暂停）；龙影为程序化剪影椭圆（非素材）。

@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, dragonForRound } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -114,6 +114,7 @@ export class DungeonScene {
     this.bossEntity = null;
     this.bossDragon = null;
     this.bossAttacks = [];
+    this.bossIntro = null;
     this.bossArena = generateRoom({
       width: ROOM_CONFIG.boss.w * ROOM_CONFIG.cell,
       height: ROOM_CONFIG.boss.h * ROOM_CONFIG.cell,
@@ -267,9 +268,19 @@ export class DungeonScene {
 
   onBossEnter(p) {
     const room = this.bossArena;
-    this.player.x = room.floor.x + room.floor.w / 2;
-    this.player.y = room.floor.y + room.floor.h / 2;
+    const fl = room.floor;
+    this.player.x = fl.x + 240;
+    this.player.y = fl.y + fl.h / 2;
     this.player.invuln = 0;
+    const introDragonId = p.dragonId || DRAGON_ORDER[(p.round - 1) % DRAGON_ORDER.length];
+    this.bossIntro = {
+      dragon: DRAGON_CONFIG[introDragonId] || DRAGON_CONFIG.ember,
+      lines: t(`dragon.${introDragonId}.introLines`),
+      index: 0,
+      t: 0,
+      sweep: -300,
+      done: false,
+    };
     this.projectiles = [];
     this.enemyShots = [];
     this.enemyPools = [];
@@ -278,8 +289,8 @@ export class DungeonScene {
     this.bossAttacks = [];
     this.bossMinions = [];
     this.bossEntity = {
-      x: this.player.x + 260,
-      y: this.player.y,
+      x: fl.x + fl.w - 260,
+      y: fl.y + fl.h / 2,
       hp: p.hp,
       maxHp: p.hp,
       alive: true,
@@ -528,8 +539,78 @@ export class DungeonScene {
     }
   }
 
+  get introActive() {
+    return !!this.bossIntro && !this.bossIntro.done;
+  }
+
+  updateIntro(dt) {
+    const intro = this.bossIntro;
+    if (!intro || intro.done) return;
+    const per = BOSS_INTRO_CONFIG.perLine;
+    if (Input.pointer.clicked) {
+      Input.pointer.clicked = false;
+      intro.t = per;
+    } else if (Input.consumeConfirm() || Input.consumeCancel() || Input.consumeDigit() >= 1) {
+      intro.t = per;
+    }
+    intro.t += dt;
+    intro.sweep += BOSS_INTRO_CONFIG.sweepSpeed * dt;
+    if (intro.t >= per) {
+      intro.t = 0;
+      intro.index += 1;
+      if (intro.index >= intro.lines.length) {
+        intro.done = true;
+        this.bossIntro = null;
+      }
+    }
+  }
+
+  drawBossIntro(ctx) {
+    const intro = this.bossIntro;
+    if (!intro || intro.done) return;
+    const cfg = BOSS_INTRO_CONFIG;
+    ctx.fillStyle = `rgba(0,0,0,${cfg.dimAlpha})`;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = intro.dragon.colors.body;
+    ctx.beginPath();
+    ctx.ellipse(intro.sweep, VIEW_H * 0.4, 180, 60, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.ellipse(intro.sweep - 130, VIEW_H * 0.46, 120, 42, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    const line = intro.lines[intro.index];
+    if (line) {
+      const fade = Math.min(1, intro.t / 0.25, (cfg.perLine - intro.t) / 0.25);
+      ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+      ctx.fillStyle = intro.dragon.colors.accent;
+      ctx.font = `bold ${cfg.fontSize}px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(line, VIEW_W / 2, cfg.y);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
+    ctx.fillStyle = "#90a4ae";
+    ctx.font = `13px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(t("boss.introHint"), VIEW_W / 2, VIEW_H - 60);
+    ctx.textAlign = "left";
+  }
+
   update(dt) {
     if (this.result) return;
+    if (this.introActive) {
+      this.updateIntro(dt);
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
     if (this.game.skillUnequip != null) {
       this.player.updateHitFeedback(dt);
       updateFloaters(this.floaters, dt);
@@ -1447,10 +1528,11 @@ export class DungeonScene {
       const s = dragon.skills.fireRain;
       b.skillCd = s.cooldown * mul;
       const marks = [];
+      const afl = this.bossArena.floor;
       for (let i = 0; i < s.marks; i++) {
         marks.push({
-          x: this.player.x + (this.combatRng() * 2 - 1) * 320,
-          y: this.player.y + (this.combatRng() * 2 - 1) * 240,
+          x: afl.x + 80 + this.combatRng() * (afl.w - 160),
+          y: afl.y + 80 + this.combatRng() * (afl.h - 160),
           r: s.markRadius,
         });
       }
@@ -1466,6 +1548,7 @@ export class DungeonScene {
           t: s.telegraph * tMul,
           maxT: s.telegraph * tMul,
           center: { x: fl.x + fl.w / 2, y: fl.y + fl.h / 2 },
+          startRadius: Math.hypot(fl.w, fl.h) / 2 + 60,
           data: s,
           done: false,
           alive: true,
@@ -2812,7 +2895,8 @@ export class DungeonScene {
           ctx.globalAlpha = 0.35 + 0.4 * prog;
         }
       } else if (a.kind === "iceRing") {
-        const r = a.data.startRadius + (a.data.safeRadius - a.data.startRadius) * prog;
+        const startR = a.startRadius ?? a.data.startRadius;
+        const r = startR + (a.data.safeRadius - startR) * prog;
         ctx.beginPath();
         ctx.arc(this.camera.sx(a.center.x), this.camera.sy(a.center.y), r, 0, Math.PI * 2);
         ctx.stroke();
