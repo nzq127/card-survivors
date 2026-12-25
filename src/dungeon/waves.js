@@ -76,6 +76,10 @@ export class WaveController {
     }
   }
 
+  planPoints(count) {
+    return this._planPoints(count);
+  }
+
   addExtra(count) {
     if (count <= 0) return;
     this.remaining += count;

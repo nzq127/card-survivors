@@ -796,3 +796,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 旧异常宝箱 → migrateChestState 清理 + 「已清理异常宝箱」提示、不产装备
   - [x] node --test 260/260 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：宝箱状态不跨会话持久（存档仅最佳成绩与角色），迁移为会话内防御性守卫；离开区域阈值 reach+80 为固定值；面板打开期间 Esc 仅关面板不暂停（模态语义）。
+## 31. 波次分段 + 巨型怪 + 房间放大（2026-12-25 追加）
+### 第 1 阶段：波次段配置 / 末波巨型怪（特殊技能）/ 房间尺寸格化
+- 范围：波次数走分段配置表 WAVE_SEGMENTS（1~5 层 3 波、6~10 层 5 波、11~15 层 5 波）+ wavesForFloor；每层末波在常规刷怪外保底 3 只巨型怪（GIANT_CONFIG：体型 2~2.5 倍、段倍率 hp/dmg/speed、中文前缀「巨型」+专属名如巨型虫王/巨型骷髅兵）；巨型怪带特殊技能（配置驱动）：chargeSmash 冲锋撞击带击退、slamJump 跃地重砸范围冲击波、summonMinions 召唤小怪、shieldBody 护盾霸体（受伤×0.2+护盾环）、poisonGround 毒沼地域（复用毒池）；技能有前摇预警环+中文飘字；巨型怪伤害显著高于同层普通怪；掉落走既有曲线但装备权重×3、掉率+0.15；巨型怪 UI 区别：橙血条+名称标签+护盾/技能预警环，精英词缀可叠加；房间尺寸格化 ROOM_CONFIG（cell 60，普通 34×20=2040×1200、Boss 44×28=2640×1680），相机钳制与行走边界随房间自动正确；FLOOR_ENEMY_CONFIG.floors 扩展 6~15 层倍率。
+- 根因（旧实现缺陷）：波次数为单一 FLOOR_CONFIG.wavesPerFloor 不分级；末波无保底精英/巨型刷新；房间尺寸为硬编码 1600×1200/1400×1000 与格数无对应；巨型怪概念缺失。
+- 文件：`src/config.js`（ROOM_CONFIG/ENEMY_RADIUS/WAVE_SEGMENTS/wavesForFloor/GIANT_CONFIG/giantSegmentForFloor；floors 表扩 6~15）、`src/dungeon/waves.js`（planPoints 公共化）、`src/dungeon/floors.js`（房间格化尺寸、waveCount=wavesForFloor、spawnGiants 末波保底+addExtra、巨型掉落权重/掉率加成）、`src/dungeon/drops.js`（rollDropType/rollEnemyDrop 装备权重乘数参数）、`src/dungeon/scene.js`（Boss 房格化；巨型技能状态机 swindup/skillCd/shield 于 updateEnemies；applyGiantSkill 五技能；damageEnemyRecord 护盾减伤；renderEnemies 巨型血条/名称/护盾环/技能预警环；renderEffects shockwave）、`src/data/zh-CN.js`（giant.* 文案）、`tests/giant-waves.test.mjs`（新增 6 条）、既有测试适配（波次末波计数、掉落/宝石/击杀总数含巨型）。
+- 规则：波次推进保持「上一波清完再刷下一波」，末波清完（含巨型）才开门；玩家停留不自动进层；巨型怪技能冷却独立于普攻；词缀与巨型叠加生效。
+- 验收清单：
+  - [x] 波次段配置：1~5→3、6~10→5、11~15→5（wavesForFloor + FloorRun 实测）
+  - [x] 每层末波恰 3 只巨型怪、带特殊技能、体型 2~2.5 倍
+  - [x] 巨型怪伤害高于同层普通怪；装备掉落权重×3（确定性 rng 验证）
+  - [x] 房间 2040×1200 / Boss 2640×1680；clampCamera 与 isWalkable 边界正确
+  - [x] 巨型 UI（血条/名称/预警）与词缀叠加渲染不抛错
+  - [x] node --test 266/266 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：当前一轮仍 5 层（totalFloors=5），6~15 层段为配置预留（wavesForFloor/倍率表已就绪）；巨型技能前摇期间仍可被行为普攻打断字段独立（swindup 与 windup 分离）；召唤小怪计入当前波 remaining（addExtra）；护盾为减伤 80% 而非免伤；房间格化后旧存档房间尺寸不适用（无房间持久化）。

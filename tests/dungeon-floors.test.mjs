@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FLOOR_CONFIG, DROP_CONFIG, THEME_MONSTERS, monsterDef, FLOOR_ENEMY_CONFIG } from "../src/config.js";
+import { FLOOR_CONFIG, DROP_CONFIG, THEME_MONSTERS, monsterDef, FLOOR_ENEMY_CONFIG, GIANT_CONFIG } from "../src/config.js";
 import { FloorRun, LEVEL_EVENTS } from "../src/dungeon/floors.js";
 import { t } from "../src/data/zh-CN.js";
 import { Player } from "../src/entities/player.js";
@@ -88,7 +88,7 @@ test("waves advance sequentially; clearing opens door and emits floor:cleared", 
   const perWave = FLOOR_CONFIG.enemyCountPerWave(1);
   for (let w = 1; w <= FLOOR_CONFIG.wavesPerFloor; w++) {
     const alive = run.enemies.filter((e) => e.alive);
-    assert.equal(alive.length, perWave);
+    assert.equal(alive.length, w === FLOOR_CONFIG.wavesPerFloor ? perWave + GIANT_CONFIG.count : perWave);
     for (const e of alive) run.killEnemy(e.id);
   }
   assert.equal(run.state, "cleared");
@@ -118,7 +118,10 @@ test("transition destroys old enemies and uncollected gems, emits floor:exit", (
   const oldDrops = run.drops;
   const enemiesBefore = oldEnemies.length;
   const dropsBefore = oldDrops.count();
-  assert.equal(dropsBefore, FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(1));
+  assert.equal(
+    dropsBefore,
+    FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(1) + GIANT_CONFIG.count
+  );
 
   const res = run.confirmNextFloor();
   assert.deepEqual(res, { ok: true, finished: false });
@@ -202,7 +205,10 @@ test("takeGem feeds the existing xp system and levels up", () => {
   run.start();
   clearFloor(run);
   const gems = run.drops.gems();
-  assert.equal(gems.length, FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(1));
+  assert.equal(
+    gems.length,
+    FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(1) + GIANT_CONFIG.count
+  );
   const player = new Player();
   let ups = 0;
   for (const g of gems.slice(0, 6)) ups += run.takeGem(g.id, player).levelUps;

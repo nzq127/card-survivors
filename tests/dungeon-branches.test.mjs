@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BRANCH_CONFIG, ELITE_AFFIXES, FLOOR_CONFIG, THEME_MONSTERS, FLOOR_ENEMY_CONFIG } from "../src/config.js";
+import { BRANCH_CONFIG, ELITE_AFFIXES, FLOOR_CONFIG, THEME_MONSTERS, FLOOR_ENEMY_CONFIG, GIANT_CONFIG } from "../src/config.js";
 import {
   generateBranches,
   BranchSelector,
@@ -188,7 +188,7 @@ test("FloorRun: selected branch applies composition, elite gate, stat multiplier
   }
 
   clearFloor(run);
-  const total = FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(2);
+  const total = FLOOR_CONFIG.wavesPerFloor * FLOOR_CONFIG.enemyCountPerWave(2) + GIANT_CONFIG.count;
   assert.equal(run.drops.count(), total);
   assert.equal(run.drops.gems().length, 0);
   assert.equal(run.drops.equipment().length, total);

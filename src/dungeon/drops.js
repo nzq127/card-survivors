@@ -31,11 +31,12 @@ export function resolveDropPoint(room, x, y, rng = Math.random, tries = 12) {
   return { x: f.x + f.w / 2, y: f.y + f.h / 2 };
 }
 
-export function rollDropType(rng = Math.random, dropChanceBonus = 0) {
+export function rollDropType(rng = Math.random, dropChanceBonus = 0, equipmentWeightMul = 1) {
   const chance = Math.min(0.95, DROP_CONFIG.dropChance + dropChanceBonus);
   if (rng() >= chance) return "none";
   const { gem, equipment } = DROP_CONFIG.typeWeights;
-  const r = rng() * (gem + equipment);
+  const eq = equipment * equipmentWeightMul;
+  const r = rng() * (gem + eq);
   return r < gem ? "gem" : "equipment";
 }
 
@@ -58,8 +59,8 @@ export function pickEquipmentId(rng = Math.random, rarityWeights = null) {
   return list[Math.floor(rng() * list.length)].id;
 }
 
-export function rollEnemyDrop(rng = Math.random, dropChanceBonus = 0, rarityWeights = null) {
-  const type = rollDropType(rng, dropChanceBonus);
+export function rollEnemyDrop(rng = Math.random, dropChanceBonus = 0, rarityWeights = null, equipmentWeightMul = 1) {
+  const type = rollDropType(rng, dropChanceBonus, equipmentWeightMul);
   if (type === "gem") return { kind: "gem" };
   if (type === "equipment") return { kind: "equipment", equipmentId: pickEquipmentId(rng, rarityWeights) };
   return null;

@@ -1,4 +1,16 @@
-import { FLOOR_CONFIG, ELITE_AFFIXES, SKILL_DROP_CONFIG, THEME_MONSTERS, monsterDef, FLOOR_ENEMY_CONFIG } from "../config.js";
+import {
+  FLOOR_CONFIG,
+  ELITE_AFFIXES,
+  SKILL_DROP_CONFIG,
+  THEME_MONSTERS,
+  monsterDef,
+  FLOOR_ENEMY_CONFIG,
+  ROOM_CONFIG,
+  wavesForFloor,
+  GIANT_CONFIG,
+  giantSegmentForFloor,
+  ENEMY_RADIUS,
+} from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { generateRoom } from "./room.js";
 import { WaveController } from "./waves.js";
@@ -80,10 +92,14 @@ export class FloorRun {
     this.selector = null;
     this.selectedBranch = null;
     this.branchEffects = effects;
-    this.room = generateRoom(this.roomOpts);
+    this.room = generateRoom({
+      width: ROOM_CONFIG.normal.w * ROOM_CONFIG.cell,
+      height: ROOM_CONFIG.normal.h * ROOM_CONFIG.cell,
+      ...this.roomOpts,
+    });
     this.room.theme = effects && effects.templateId ? effects.templateId : "grassland";
     this.waves = new WaveController(this.room, {
-      waveCount: FLOOR_CONFIG.wavesPerFloor,
+      waveCount: wavesForFloor(n),
       enemiesPerWave: Math.round(FLOOR_CONFIG.enemyCountPerWave(n) * this.difficultyMul.countMul),
       seed: this.seed + n * 97,
     });
@@ -171,6 +187,52 @@ export class FloorRun {
         alive: true,
       });
     }
+    if (this.waves.wave >= this.waves.totalWaves) this.spawnGiants(eff, floorMul);
+  }
+
+  spawnGiants(eff, floorMul) {
+    const seg = giantSegmentForFloor(this.floor);
+    const pts = this.waves.planPoints(GIANT_CONFIG.count);
+    for (const pt of pts) {
+      const kind = this.rollEnemyKind(eff);
+      const type = monsterDef(kind) || monsterDef("bug");
+      const sizeMul = GIANT_CONFIG.sizeMin + this.rng() * (GIANT_CONFIG.sizeMax - GIANT_CONFIG.sizeMin);
+      let hp = type.hp * floorMul.hpMul * this.difficultyMul.hpMul * seg.hpMul;
+      let speed = type.speed * floorMul.speedMul * this.difficultyMul.speedMul * seg.speedMul;
+      let dmg = type.dmg * floorMul.dmgMul * (this.difficultyMul.dmgMul || 1) * seg.dmgMul;
+      let affix = null;
+      if (
+        eff &&
+        eff.eliteAffixes.length > 0 &&
+        this.floor >= FLOOR_ENEMY_CONFIG.eliteUnlockFloor &&
+        this.rng() < eff.affixChance
+      ) {
+        affix = eff.eliteAffixes[Math.floor(this.rng() * eff.eliteAffixes.length)];
+        const a = ELITE_AFFIXES[affix];
+        if (a) {
+          if (a.hpMul) hp *= a.hpMul;
+          if (a.speedMul) speed *= a.speedMul;
+          if (a.dmgMul) dmg *= a.dmgMul;
+        }
+      }
+      this.enemies.push({
+        id: this.nextEnemyId++,
+        x: pt.x,
+        y: pt.y,
+        hp,
+        maxHp: hp,
+        speed,
+        dmg,
+        kind,
+        affix,
+        giant: true,
+        giantSkill: GIANT_CONFIG.skillByKind[kind] || "chargeSmash",
+        sizeMul,
+        radius: ENEMY_RADIUS * sizeMul,
+        alive: true,
+      });
+    }
+    this.waves.addExtra(GIANT_CONFIG.count);
   }
 
   killEnemy(id) {
@@ -200,9 +262,18 @@ export class FloorRun {
         this.waves.addExtra(1);
       }
     }
-    let spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus, rarityWeightsForFloor(this.floor)), this.branchEffects, this.rng);
+    let weights = rarityWeightsForFloor(this.floor);
+    if (e.giant) {
+      weights = { ...weights };
+      for (const q of ["epic", "legendary"]) {
+        if (weights[q]) weights[q] *= GIANT_CONFIG.equipmentWeightMul;
+      }
+    }
+    const giantBonus = e.giant ? GIANT_CONFIG.dropBonus : 0;
+    const giantEqMul = e.giant ? GIANT_CONFIG.equipmentWeightMul : 1;
+    let spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul), this.branchEffects, this.rng);
     if (this.dropRerollChance > 0 && this.rng() < this.dropRerollChance) {
-      spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus, rarityWeightsForFloor(this.floor)), this.branchEffects, this.rng);
+      spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul), this.branchEffects, this.rng);
     }
     if (spec && spec.kind === "gem") {
       const pt = resolveDropPoint(this.room, e.x, e.y, this.rng);

@@ -302,6 +302,26 @@ const TEXT = {
     back: "召唤物已重返战斗",
     weakEnd: "召唤物虚弱结束，恢复正常",
   },
+  giant: {
+    prefix: "巨型",
+    names: {
+      bug: "虫王",
+      butterfly: "鳞蝶后",
+      skeleton: "骷髅兵",
+      archer: "骷髅弓手",
+      slime: "史莱姆王",
+      alchemist: "炼金巨匠",
+      gargoyle: "石像鬼",
+      curseMage: "诅咒巨师",
+    },
+    skill: {
+      chargeSmash: { name: "冲锋撞击" },
+      slamJump: { name: "跃地重砸" },
+      summonMinions: { name: "召唤小怪" },
+      shieldBody: { name: "护盾霸体" },
+      poisonGround: { name: "毒沼地域" },
+    },
+  },
 };
 
 export function t(key, vars) {

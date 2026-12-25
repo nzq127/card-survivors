@@ -111,7 +111,7 @@ test("campaign: three rounds with boss each, victory settlement", () => {
   assert.equal(run.settlement.success, true);
   assert.equal(run.settlement.text, t("campaign.victoryText"));
   assert.ok(Math.abs(run.settlement.elapsed - 30) < 1e-9);
-  assert.equal(run.settlement.kills, 420);
+  assert.equal(run.settlement.kills, 465);
   assert.equal(run.settlement.equipment.length, 3);
   assert.deepEqual(run.settlement.deck, ["knife", "whip"]);
   assert.equal(run.settlement.bossKills, 3);

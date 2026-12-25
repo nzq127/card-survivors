@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -30,7 +30,7 @@ import { updateGem } from "../entities/gem.js";
 import { makeFloater, updateFloaters, drawFloaters } from "../entities/floater.js";
 import { drawSummon } from "../entities/summon.js";
 import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon } from "../systems/character.js";
-import { CHARACTER_SKILL_CONFIG } from "../config.js";
+
 import { spawnParticles, spawnBurst, updateParticles, drawParticles } from "../entities/particles.js";
 import {
   fxTier,
@@ -65,7 +65,6 @@ import { skillGainFloaterSpec } from "../ui/skill-ui.js";
 import { shakeOffset } from "../ui/hud.js";
 import { CampaignRun, CAMPAIGN_EVENTS } from "./campaign.js";
 
-const ENEMY_RADIUS = 14;
 const BOSS_RADIUS = 42;
 const PICKUP_RADIUS = DROP_CONFIG.pickupRadius;
 const BRANCH_REACH = 46;
@@ -113,7 +112,10 @@ export class DungeonScene {
     this.pendingLevels = 0;
     this.result = null;
     this.bossEntity = null;
-    this.bossArena = generateRoom({ width: 1400, height: 1000 });
+    this.bossArena = generateRoom({
+      width: ROOM_CONFIG.boss.w * ROOM_CONFIG.cell,
+      height: ROOM_CONFIG.boss.h * ROOM_CONFIG.cell,
+    });
     this.bossArena.theme = "boss";
     {
       const bf = this.bossArena.floor;
@@ -606,6 +608,34 @@ export class DungeonScene {
       if (!e.alive) continue;
       if (e.radius === undefined) e.radius = ENEMY_RADIUS;
       if (e.hitCd === undefined) e.hitCd = 0;
+      if (e.giant && e.giantSkill) {
+        const sk = GIANT_CONFIG.skills[e.giantSkill];
+        e.skillCd = Math.max(0, (e.skillCd ?? 1.2) - dt);
+        if (e.shield > 0) e.shield -= dt;
+        if (e.swindup === undefined) {
+          e.swindup = 0;
+          e.skillPending = false;
+        }
+        if (e.swindup > 0) {
+          e.swindup -= dt;
+          if (e.swindup <= 0) {
+            e.swindup = 0;
+            if (e.skillPending) {
+              e.skillPending = false;
+              this.applyGiantSkill(e, sk);
+            }
+          }
+        } else if (e.skillCd <= 0 && d < 480) {
+          e.swindup = sk.windup;
+          e.skillPending = true;
+          e.skillCd = sk.cooldown;
+          makeFloater(this.floaters, e.x, e.y - e.radius - 20, t(`giant.skill.${e.giantSkill}.name`), {
+            color: sk.color,
+            size: 16,
+            life: 1.2,
+          });
+        }
+      }
       const dx = this.player.x - e.x;
       const dy = this.player.y - e.y;
       const d = Math.hypot(dx, dy) || 1;
@@ -897,6 +927,53 @@ export class DungeonScene {
     if (fxEnabled() && Math.random() < dt * 5) spawnParticles(this.particles, this.player.x, this.player.y - 10, "#ff7043", 1);
   }
 
+  applyGiantSkill(e, sk) {
+    const p = this.player;
+    if (e.giantSkill === "chargeSmash") {
+      const dx = p.x - e.x;
+      const dy = p.y - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      p.x += (dx / d) * sk.knockback;
+      p.y += (dy / d) * sk.knockback;
+      const fl = this.obstacleRoom().floor;
+      p.x = Math.min(Math.max(p.x, fl.x + p.radius), fl.x + fl.w - p.radius);
+      p.y = Math.min(Math.max(p.y, fl.y + p.radius), fl.y + fl.h - p.radius);
+      applyShake(this.game, fxTier(2, false));
+    } else if (e.giantSkill === "slamJump") {
+      this.effects.push({ kind: "shockwave", x: e.x, y: e.y, radius: sk.radius, life: 0.5, maxLife: 0.5, color: sk.color });
+      const d = Math.hypot(p.x - e.x, p.y - e.y);
+      if (d < sk.radius && p.invuln <= 0) this.damagePlayer(e.dmg * 1.2, e);
+      applyShake(this.game, fxTier(2, false));
+    } else if (e.giantSkill === "summonMinions") {
+      const fr = this.campaign.floorRun;
+      if (fr) {
+        const floorMul = FLOOR_ENEMY_CONFIG.floors[fr.floor] || FLOOR_ENEMY_CONFIG.floors[1];
+        for (let i = 0; i < sk.count; i++) {
+          const kind = fr.rollEnemyKind(fr.branchEffects);
+          const type = monsterDef(kind) || monsterDef("bug");
+          const hp = type.hp * floorMul.hpMul * fr.difficultyMul.hpMul * 0.5;
+          fr.enemies.push({
+            id: fr.nextEnemyId++,
+            x: e.x + (i === 0 ? -46 : 46),
+            y: e.y,
+            hp,
+            maxHp: hp,
+            speed: type.speed * floorMul.speedMul,
+            dmg: type.dmg * floorMul.dmgMul * 0.5,
+            kind,
+            affix: null,
+            alive: true,
+          });
+        }
+        fr.waves.addExtra(sk.count);
+      }
+    } else if (e.giantSkill === "shieldBody") {
+      e.shield = sk.duration;
+    } else if (e.giantSkill === "poisonGround") {
+      this.spawnPoisonPool(e.x, e.y, { radius: sk.radius, dps: sk.dps, life: sk.duration }, sk.color);
+    }
+  }
+
   damagePlayer(dmg, attacker) {
     if (this.player.invuln > 0) return;
     this.player.invuln = PLAYER.invulnTime;
@@ -929,7 +1006,8 @@ export class DungeonScene {
   damageEnemyRecord(e, dmg, crit, fxLevel = 1, skillId = null) {
     if (!e.alive) return;
     const reduce = e.affix && ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].damageReduce || 0 : 0;
-    const final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
+    let final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
+    if (e.shield > 0) final = Math.max(1, final * 0.2);
     e.hp -= final;
     applyLifesteal(this.player, this.floaters, final);
     if (e.radius === undefined) e.radius = ENEMY_RADIUS;
@@ -2427,6 +2505,35 @@ export class DungeonScene {
       const cx = this.camera.sx(e.x);
       const cy = this.camera.sy(e.y);
       this.drawMonster(ctx, e, cx, cy, r);
+      if (e.giant) {
+        const bw = r * 2.2;
+        const bx = cx - bw / 2;
+        const by = cy - r - 18;
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(bx, by, bw, 6);
+        ctx.fillStyle = "#ff7043";
+        ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), 6);
+        ctx.fillStyle = "#ffcc80";
+        ctx.font = `bold 12px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.fillText(t("giant.prefix") + t(`giant.${e.kind}.name`), cx, by - 14);
+        ctx.textAlign = "left";
+        if (e.shield > 0) {
+          ctx.strokeStyle = "#90caf9";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (e.swindup > 0) {
+          const sk = GIANT_CONFIG.skills[e.giantSkill];
+          ctx.strokeStyle = sk.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + 10 + (1 - e.swindup / sk.windup) * 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
       if (e.affix) {
         ctx.strokeStyle = "#ffffff";
         ctx.lineWidth = 2;
@@ -2535,6 +2642,15 @@ export class DungeonScene {
       const a = Math.max(0, e.life / e.maxLife);
       if (e.kind === "chainArc") {
         drawChainArc(ctx, e, this.camera);
+      } else if (e.kind === "shockwave") {
+        const prog = 1 - a;
+        ctx.globalAlpha = a * 0.8;
+        ctx.strokeStyle = e.color || "#ffb300";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (0.4 + prog * 0.7), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
       } else if (e.kind === "slash") {
         const tier = fxTier(e.fxLevel || 1, false);
         ctx.globalAlpha = a;

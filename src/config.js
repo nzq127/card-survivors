@@ -139,6 +139,16 @@ export const FLOOR_ENEMY_CONFIG = {
     3: { hpMul: 1.6, dmgMul: 1.3, speedMul: 1.12, xpMul: 1.5 },
     4: { hpMul: 1.9, dmgMul: 1.5, speedMul: 1.18, xpMul: 1.8 },
     5: { hpMul: 2.2, dmgMul: 1.7, speedMul: 1.24, xpMul: 2.15 },
+    6: { hpMul: 2.5, dmgMul: 1.85, speedMul: 1.3, xpMul: 2.5 },
+    7: { hpMul: 2.8, dmgMul: 2.05, speedMul: 1.36, xpMul: 2.85 },
+    8: { hpMul: 3.1, dmgMul: 2.25, speedMul: 1.42, xpMul: 3.2 },
+    9: { hpMul: 3.4, dmgMul: 2.45, speedMul: 1.48, xpMul: 3.55 },
+    10: { hpMul: 3.7, dmgMul: 2.65, speedMul: 1.54, xpMul: 3.9 },
+    11: { hpMul: 4.0, dmgMul: 2.85, speedMul: 1.6, xpMul: 4.25 },
+    12: { hpMul: 4.3, dmgMul: 3.05, speedMul: 1.66, xpMul: 4.6 },
+    13: { hpMul: 4.6, dmgMul: 3.25, speedMul: 1.72, xpMul: 4.95 },
+    14: { hpMul: 4.9, dmgMul: 3.45, speedMul: 1.78, xpMul: 5.3 },
+    15: { hpMul: 5.2, dmgMul: 3.65, speedMul: 1.84, xpMul: 5.65 },
     boss: { hpMul: 2.6, dmgMul: 1.9, speedMul: 1.3, xpMul: 2.5 },
   },
 };
@@ -152,6 +162,64 @@ export const DROP_CONFIG = {
   equipmentSlotCap: 6,
   pickupRadius: 40,
 };
+
+export const ROOM_CONFIG = {
+  cell: 60,
+  normal: { w: 34, h: 20 },
+  boss: { w: 44, h: 28 },
+};
+
+export const ENEMY_RADIUS = 14;
+
+export const WAVE_SEGMENTS = [
+  { from: 1, to: 5, waves: 3 },
+  { from: 6, to: 10, waves: 5 },
+  { from: 11, to: 15, waves: 5 },
+];
+
+export function wavesForFloor(floor) {
+  for (const s of WAVE_SEGMENTS) {
+    if (floor >= s.from && floor <= s.to) return s.waves;
+  }
+  return WAVE_SEGMENTS[WAVE_SEGMENTS.length - 1].waves;
+}
+
+export const GIANT_CONFIG = {
+  count: 3,
+  sizeMin: 2,
+  sizeMax: 2.5,
+  equipmentWeightMul: 3,
+  dropBonus: 0.15,
+  segments: [
+    { from: 1, to: 5, hpMul: 2.2, dmgMul: 1.8, speedMul: 1.1 },
+    { from: 6, to: 10, hpMul: 2.6, dmgMul: 2.2, speedMul: 1.15 },
+    { from: 11, to: 15, hpMul: 3, dmgMul: 2.6, speedMul: 1.2 },
+  ],
+  skills: {
+    chargeSmash: { windup: 0.6, cooldown: 4, knockback: 240, color: "#ff8a65" },
+    slamJump: { windup: 0.8, cooldown: 5, radius: 130, color: "#ffb300" },
+    summonMinions: { windup: 0.7, cooldown: 6, count: 2, color: "#81c784" },
+    shieldBody: { windup: 0.5, cooldown: 8, duration: 3, color: "#90caf9" },
+    poisonGround: { windup: 0.6, cooldown: 7, radius: 95, dps: 6, duration: 4, color: "#aed581" },
+  },
+  skillByKind: {
+    bug: "chargeSmash",
+    butterfly: "poisonGround",
+    skeleton: "slamJump",
+    archer: "summonMinions",
+    slime: "shieldBody",
+    alchemist: "poisonGround",
+    gargoyle: "chargeSmash",
+    curseMage: "summonMinions",
+  },
+};
+
+export function giantSegmentForFloor(floor) {
+  for (const s of GIANT_CONFIG.segments) {
+    if (floor >= s.from && floor <= s.to) return s;
+  }
+  return GIANT_CONFIG.segments[GIANT_CONFIG.segments.length - 1];
+}
 
 export const FLOOR_CONFIG = {
   totalFloors: 5,

@@ -155,7 +155,7 @@ test("floor drops are generated inside the walkable area", () => {
   clearFloor(run);
   const drops = run.drops.drops;
   assert.ok(drops.length > 0);
-  assert.ok(drops.every((d) => d.kind === "equipment"));
+  assert.ok(drops.every((d) => d.kind === "equipment" || d.kind === "gem"));
   for (const d of drops) {
     assert.ok(isWalkable(run.room, d.x, d.y, PLAYER.radius, false));
   }
