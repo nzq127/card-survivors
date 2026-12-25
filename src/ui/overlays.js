@@ -1,7 +1,8 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTERS } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { skillById } from "../data/skills.js";
+import { drawCharSwitchConfirm } from "./charSelect.js";
 import { formatTime } from "./hud.js";
 import { wrapText } from "./cardSelect.js";
 
@@ -12,6 +13,7 @@ export const uiRects = {
   pauseMenu: { x: VIEW_W / 2 - 100, y: 392, w: 200, h: 52 },
   retry: { x: VIEW_W / 2 - 180, y: 560, w: 160, h: 52 },
   overMenu: { x: VIEW_W / 2 + 20, y: 560, w: 160, h: 52 },
+  switchChar: { x: VIEW_W / 2 - 90, y: 532, w: 180, h: 44 },
 };
 
 export function inRect(r, p) {
@@ -48,9 +50,16 @@ export function drawMenu(ctx, game) {
   ctx.fillText(game.bestTime > 0 ? t("menu.best", { v: formatTime(game.bestTime) }) : t("menu.noBest"), VIEW_W / 2, 320);
   drawButton(ctx, uiRects.start, t("menu.start"));
   drawButton(ctx, uiRects.dungeon, t("menu.dungeon"));
+  if (game.characterId && CHARACTERS[game.characterId]) {
+    ctx.fillStyle = CHARACTERS[game.characterId].color;
+    ctx.font = `16px ${FONT}`;
+    ctx.fillText(t("char.current", { name: t(`char.${game.characterId}.name`) }), VIEW_W / 2, 498);
+    drawButton(ctx, uiRects.switchChar, t("char.switch"));
+    if (game.charSwitchConfirm) drawCharSwitchConfirm(ctx);
+  }
   ctx.fillStyle = "#78909c";
   ctx.font = `15px ${FONT}`;
-  ctx.fillText(t("menu.hint"), VIEW_W / 2, 560);
+  ctx.fillText(t("menu.hint"), VIEW_W / 2, 600);
 }
 
 export function drawPause(ctx, skills) {
@@ -61,6 +70,21 @@ export function drawPause(ctx, skills) {
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 40px ${FONT}`;
   ctx.fillText(t("pause.title"), VIEW_W / 2, 120);
+  if (skills && skills.charId) {
+    const ex = skills.exclusiveId();
+    ctx.fillStyle = CHARACTERS[skills.charId].color;
+    ctx.font = `16px ${FONT}`;
+    ctx.fillText(
+      t("pause.char", {
+        name: t(`char.${skills.charId}.name`),
+        skill: t(`skill.${ex}.name`),
+        level: skills.exclusiveLevel(),
+        max: SKILL_CONFIG.maxLevel,
+      }),
+      VIEW_W / 2,
+      152
+    );
+  }
   if (skills) {
     const max = SKILL_CONFIG.maxLevel;
     ctx.font = `14px ${FONT}`;

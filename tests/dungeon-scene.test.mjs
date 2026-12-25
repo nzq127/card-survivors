@@ -5,7 +5,7 @@ import { DungeonScene } from "../src/dungeon/scene.js";
 import { Player } from "../src/entities/player.js";
 import { SkillSystem } from "../src/systems/skills.js";
 import { Input } from "../src/core/input.js";
-import { FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, BOSS_CONFIG, monsterDef, roundDifficulty, xpNeed } from "../src/config.js";
+import { FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, BOSS_CONFIG, monsterDef, roundDifficulty, xpNeed, STORAGE_CHARACTER_KEY } from "../src/config.js";
 import { t } from "../src/data/zh-CN.js";
 import { dungeonRects } from "../src/ui/dungeon-ui.js";
 
@@ -177,6 +177,7 @@ test("game: dungeon mode wiring (start, pause, resume)", async () => {
       },
     };
   }
+  globalThis.localStorage.setItem(STORAGE_CHARACTER_KEY, "mage");
   const { Game } = await import("../src/game.js");
   const game = new Game();
   assert.equal(game.state, "menu");

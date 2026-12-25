@@ -1,0 +1,161 @@
+import { t } from "../data/zh-CN.js";
+import { makeFloater } from "./floater.js";
+
+export class Summon {
+  constructor(opts) {
+    this.x = opts.x;
+    this.y = opts.y;
+    this.maxHp = opts.maxHp;
+    this.hp = opts.maxHp;
+    this.speed = opts.speed;
+    this.cooldown = opts.cooldown;
+    this.range = opts.range;
+    this.projectileSpeed = opts.projectileSpeed;
+    this.radius = opts.radius;
+    this.color = opts.color;
+    this.downRegen = opts.downRegen;
+    this.follow = opts.follow;
+    this.hitCd = opts.hitCd;
+    this.state = "active";
+    this.timer = 0;
+    this.weak = null;
+    this.contactCd = 0;
+    this.wobble = Math.random() * Math.PI * 2;
+  }
+
+  update(dt, ctx) {
+    const p = ctx.player;
+    if (this.state === "down") {
+      this.hp += this.downRegen * dt;
+      if (this.hp >= this.maxHp) {
+        this.hp = this.maxHp;
+        this.state = "active";
+        makeFloater(ctx.floaters, this.x, this.y - 26, t("summon.back"), {
+          color: "#a5d6a7",
+          size: 15,
+          life: 1.8,
+        });
+      }
+      return;
+    }
+    if (this.weak) {
+      this.weak.time -= dt;
+      if (this.weak.time <= 0) {
+        this.weak = null;
+        makeFloater(ctx.floaters, this.x, this.y - 26, t("summon.weakEnd"), {
+          color: "#c5e1a5",
+          size: 15,
+          life: 1.8,
+        });
+      }
+    }
+    const dx = p.x - this.x;
+    const dy = p.y - this.y;
+    const d = Math.hypot(dx, dy) || 1;
+    if (d > this.follow) {
+      const sp = this.speed * (this.weak ? this.weak.speedMul : 1);
+      this.x += (dx / d) * sp * dt;
+      this.y += (dy / d) * sp * dt;
+    }
+    this.timer -= dt;
+    this.contactCd = Math.max(0, this.contactCd - dt);
+    const locked = !!ctx.lockActive;
+    const dmgMul = (this.weak ? this.weak.dmgMul : 1) * (locked ? ctx.lockDmgMul || 1 : 1);
+    const cd = this.cooldown / (this.weak ? this.weak.speedMul : 1);
+    let target = null;
+    let best = Infinity;
+    for (const e of ctx.enemies) {
+      if (!e.alive) continue;
+      const ed = Math.hypot(e.x - this.x, e.y - this.y);
+      if (ed <= this.range && ed < best) {
+        best = ed;
+        target = e;
+      }
+    }
+    if (this.timer <= 0 && target) {
+      this.timer = cd;
+      const ang = Math.atan2(target.y - this.y, target.x - this.x);
+      ctx.projectiles.push({
+        x: this.x,
+        y: this.y,
+        vx: Math.cos(ang) * this.projectileSpeed,
+        vy: Math.sin(ang) * this.projectileSpeed,
+        speed: this.projectileSpeed,
+        dmg: Math.max(1, Math.round((ctx.dmgBase || 10) * dmgMul)),
+        crit: false,
+        pierce: 1,
+        life: this.range / this.projectileSpeed + 0.3,
+        r: 5,
+        color: this.color,
+        shape: "arrow",
+        boomer: false,
+        t: 0,
+        outTime: 0,
+        hit: new Set(),
+        alive: true,
+        fxLevel: 2,
+        skillId: ctx.skillId || null,
+      });
+    }
+    if (this.contactCd <= 0 && !locked) {
+      for (const e of ctx.enemies) {
+        if (!e.alive) continue;
+        const rr = this.radius + (e.radius ?? 14);
+        if (Math.hypot(e.x - this.x, e.y - this.y) < rr) {
+          this.hp -= e.dmg;
+          this.contactCd = this.hitCd;
+          if (this.hp <= 0) {
+            this.hp = 0;
+            this.state = "down";
+            makeFloater(ctx.floaters, this.x, this.y - 26, t("summon.down"), {
+              color: "#90a4ae",
+              size: 15,
+              life: 2.0,
+            });
+          }
+          break;
+        }
+      }
+    }
+  }
+}
+
+export function drawSummon(ctx, s, cam, time) {
+  const x = cam.sx(s.x);
+  const y = cam.sy(s.y);
+  ctx.fillStyle = "rgba(0,0,0,0.25)";
+  ctx.beginPath();
+  ctx.ellipse(x, y + s.radius * 0.8, s.radius * 0.9, s.radius * 0.35, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (s.state === "down") {
+    ctx.fillStyle = "#78909c";
+    ctx.beginPath();
+    ctx.ellipse(x, y, s.radius, s.radius * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#b0bec5";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, s.radius + 5, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+  const bob = Math.sin(time * 6 + s.wobble) * 2;
+  ctx.fillStyle = s.weak ? "#8a9a8b" : s.color;
+  ctx.beginPath();
+  ctx.arc(x, y + bob, s.radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = s.weak ? "#6b7a6c" : "#2e7d32";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x + s.radius * 0.7, y + bob, s.radius * 0.7, -Math.PI / 2.4, Math.PI / 2.4);
+  ctx.stroke();
+  if (s.weak) {
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = "#90a4ae";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y + bob, s.radius + 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}

@@ -1,4 +1,4 @@
-import { PLAYER, HP_FEEDBACK, PLAYER_ART, xpNeed } from "../config.js";
+import { PLAYER, HP_FEEDBACK, PLAYER_ART, CHARACTERS, SKILL_CONFIG, xpNeed } from "../config.js";
 
 export class Player {
   constructor() {
@@ -16,6 +16,10 @@ export class Player {
     this.walkPhase = 0;
     this.moving = false;
     this.attackAnim = 0;
+    this.characterId = null;
+    this.charSkillCd = 0;
+    this.bloodBattle = null;
+    this.summonLock = null;
     this.weapons = [];
     this.stacks = {};
     this.skillStats = {};
@@ -27,14 +31,21 @@ export class Player {
 
   recompute() {
     const ss = this.skillStats || {};
-    let maxHp = PLAYER.maxHp + (ss.maxHpFlat || 0);
+    const ch = this.characterId ? CHARACTERS[this.characterId] : null;
+    const baseHp = ch ? ch.stats.maxHp : PLAYER.maxHp;
+    const baseSpeed = ch ? ch.stats.speed : PLAYER.speed;
+    const charDmgMul = ch ? ch.stats.dmgMul : 1;
+    let maxHp = baseHp + (ss.maxHpFlat || 0);
     if (ss.maxHpPct) maxHp *= 1 + ss.maxHpPct / 100;
     this.stats = {
-      speed: PLAYER.speed * (1 + (ss.speedPct || 0) / 100),
+      speed: baseSpeed * (1 + (ss.speedPct || 0) / 100),
       maxHp,
       magnet: PLAYER.magnet + (ss.magnetFlat || 0),
       cdMul: 1,
-      dmgMul: 1 + (ss.dmgPct || 0) / 100,
+      dmgMul: charDmgMul * (1 + (ss.dmgPct || 0) / 100),
+      critChance: ch ? ch.stats.crit : 0,
+      armorSlots: ch ? ch.stats.armorSlots : 6,
+      skillSlots: SKILL_CONFIG.slotCount,
     };
     this.hp = Math.min(this.hp, this.stats.maxHp);
     this.hpTrail = Math.min(this.hpTrail, this.stats.maxHp);

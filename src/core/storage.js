@@ -1,4 +1,4 @@
-import { STORAGE_KEY } from "../config.js";
+import { STORAGE_KEY, STORAGE_CHARACTER_KEY, CHARACTERS } from "../config.js";
 
 const memory = new Map();
 let degraded = false;
@@ -32,4 +32,17 @@ export function loadBest() {
 
 export function saveBest(elapsed) {
   rawSet(STORAGE_KEY, String(elapsed));
+}
+
+export function loadCharacter() {
+  try {
+    const v = localStorage.getItem(STORAGE_CHARACTER_KEY);
+    return CHARACTERS[v] ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCharacter(id) {
+  rawSet(STORAGE_CHARACTER_KEY, id);
 }

@@ -1,5 +1,5 @@
-import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK } from "./config.js";
-import { loadBest, saveBest, storageDegraded } from "./core/storage.js";
+import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG } from "./config.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -12,7 +12,11 @@ import { drawProjectiles } from "./entities/projectile.js";
 import { addXp } from "./systems/xp.js";
 import { Spawner } from "./systems/spawner.js";
 import { SkillSystem } from "./systems/skills.js";
-import { updateWeapons, updateEnemies, updateProjectiles, updateEffects, drawEffects } from "./systems/combat.js";
+import { updateWeapons, updateEnemies, updateProjectiles, updateEffects, drawEffects, calcDamage, damageEnemy } from "./systems/combat.js";
+import { computeAttack } from "./dungeon/equipment-effects.js";
+import { triggerCharacterSkill, makeSummon, exclusiveDamage, updateCharacterTimers, summonContext } from "./systems/character.js";
+import { drawSummon } from "./entities/summon.js";
+import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
@@ -33,7 +37,16 @@ export class Game {
     this.bestTime = loadBest();
     this.newRecord = false;
     this.storageNoticeShown = false;
+    this.summons = [];
+    this.charSwitchConfirm = false;
+    this.characterId = loadCharacter();
     this.resetRun();
+    if (this.characterId) {
+      this.skills.setCharacter(this.characterId);
+      this.state = "menu";
+    } else {
+      this.state = "charSelect";
+    }
   }
 
   resetRun() {
@@ -41,6 +54,7 @@ export class Game {
     this.skills = new SkillSystem(this.player);
     this.enemies = [];
     this.projectiles = [];
+    this.summons = [];
     this.gems = [];
     this.spawner = new Spawner();
     this.kills = 0;
@@ -63,9 +77,15 @@ export class Game {
     this.fxUltCd = {};
   }
 
+  spawnCharacterSummon() {
+    this.summons = [];
+    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player));
+  }
+
   startRun() {
     this.resetRun();
     this.state = "playing";
+    this.spawnCharacterSummon();
     this.checkDedupNotice();
     sfx("click");
   }
@@ -75,6 +95,7 @@ export class Game {
     this.dungeonMode = true;
     this.scene = new DungeonScene(this);
     this.state = "dungeon";
+    this.spawnCharacterSummon();
     this.checkDedupNotice();
     sfx("click");
   }
@@ -121,6 +142,9 @@ export class Game {
       });
     }
     switch (this.state) {
+      case "charSelect":
+        this.updateCharSelect();
+        break;
       case "menu":
         this.updateMenu();
         break;
@@ -146,7 +170,31 @@ export class Game {
     Input.flushFrame();
   }
 
+  updateCharSelect() {
+    const id = routeCharSelect();
+    if (!id) return;
+    saveCharacter(id);
+    this.characterId = id;
+    this.resetRun();
+    this.skills.setCharacter(id);
+    this.state = "menu";
+    sfx("click");
+  }
+
   updateMenu() {
+    if (this.charSwitchConfirm) {
+      const action = routeCharSwitchConfirm(Input);
+      if (action === "confirm") {
+        this.charSwitchConfirm = false;
+        this.scene = null;
+        this.dungeonMode = false;
+        this.resetRun();
+        this.state = "charSelect";
+      } else if (action === "cancel") {
+        this.charSwitchConfirm = false;
+      }
+      return;
+    }
     if (Input.consumeConfirm()) {
       this.startRun();
       return;
@@ -158,8 +206,68 @@ export class Game {
       }
       if (inRect(uiRects.dungeon, Input.pointer)) {
         this.startDungeon();
+        return;
+      }
+      if (this.characterId && inRect(uiRects.switchChar, Input.pointer)) {
+        this.charSwitchConfirm = true;
+        return;
       }
     }
+  }
+
+  characterContext() {
+    const dungeon = this.dungeonMode && this.scene;
+    return {
+      player: this.player,
+      enemies: dungeon ? this.scene.combatTargets() : this.enemies,
+      projectiles: dungeon ? this.scene.projectiles : this.projectiles,
+      particles: dungeon ? this.scene.particles : this.particles,
+      floaters: this.floaterList(),
+      effects: dungeon ? this.scene.effects : this.effects,
+      summons: dungeon ? this.scene.summons : this.summons,
+      makeSummon: () => makeSummon(this.player),
+      fxLevel: this.skills.exclusiveLevel() || 1,
+      orbDamage: exclusiveDamage(this.player, this.skills),
+      rollAttack: dungeon
+        ? (base) => computeAttack(this.player, this.scene.manager.activeEffects, base, this.scene.combatRng)
+        : (base) => calcDamage(this.player, base),
+      damage: dungeon
+        ? (e, dmg, crit, lvl, id) => this.scene.applyHit(e, { dmg, crit }, lvl, id)
+        : (e, dmg, crit, lvl, id) => damageEnemy(this, e, dmg, crit, lvl, id),
+    };
+  }
+
+  triggerCharSkill() {
+    const res = triggerCharacterSkill(this.characterContext());
+    if (res.status === "cooldown") {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.charCd", { s: res.cd.toFixed(1) }), {
+        color: "#ffb300",
+        size: 15,
+        life: 1.2,
+      });
+    } else if (res.status === "noTarget") {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("char.noTarget"), {
+        color: "#b0bec5",
+        size: 15,
+        life: 1.2,
+      });
+    }
+  }
+
+  updateSummons(dt) {
+    if (!this.summons.length) return;
+    const lock = this.player.summonLock;
+    const sctx = {
+      player: this.player,
+      enemies: this.enemies,
+      projectiles: this.projectiles,
+      particles: this.particles,
+      floaters: this.floaters,
+      lockActive: !!lock,
+      lockDmgMul: lock ? lock.dmgMul : 1,
+      ...summonContext(this.player, this.skills),
+    };
+    for (const s of this.summons) s.update(dt, sctx);
   }
 
   updatePlaying(dt) {
@@ -186,6 +294,12 @@ export class Game {
     updateWeapons(this, dt);
     updateEnemies(this, dt);
     updateProjectiles(this, dt);
+    const lockEnded = updateCharacterTimers(this.player, dt);
+    if (lockEnded) {
+      const w = CHARACTER_SKILL_CONFIG.twinSummon.weakness;
+      for (const s of this.summons) s.weak = { time: w.duration, dmgMul: w.dmgMul, speedMul: w.speedMul };
+    }
+    this.updateSummons(dt);
     this.updateGems(dt);
     updateFloaters(this.floaters, dt);
     updateParticles(this.particles, dt);
@@ -248,9 +362,18 @@ export class Game {
     if (equipBusy) return;
     if (slot !== -1 && this.skills.slots[slot] && Input.pointer.rightClicked) {
       Input.consumeRightClick();
+      if (slot === 0 && this.skills.charId) {
+        this.triggerCharSkill();
+        return;
+      }
       this.skillUnequip = slot;
       this.skillSelectedIndex = slot;
       this.skillUnequipEntered = false;
+      return;
+    }
+    if (slot === -1 && Input.pointer.rightClicked) {
+      Input.consumeRightClick();
+      this.triggerCharSkill();
       return;
     }
     if (
@@ -419,6 +542,14 @@ export class Game {
         const ups = addXp(this.player, g.value);
         if (ups > 0) {
           this.pendingLevels += ups;
+          const up = this.skills.levelUpExclusive(ups);
+          if (up) {
+            makeFloater(this.floaters, this.player.x, this.player.y - 60, t("skill.exclusiveUp", { name: t(`skill.${up.skillId}.name`), level: up.level }), {
+              color: "#81d4fa",
+              size: 16,
+              life: 1.6,
+            });
+          }
           sfx("levelup");
         }
       }
@@ -529,6 +660,10 @@ export class Game {
   }
 
   render(ctx) {
+    if (this.state === "charSelect") {
+      drawCharSelect(ctx);
+      return;
+    }
     if (this.state === "menu") {
       drawMenu(ctx, this);
       return;
@@ -579,6 +714,7 @@ export class Game {
 
     drawGems(ctx, this.gems, cam);
     for (const e of this.enemies) e.draw(ctx, cam);
+    for (const s of this.summons) drawSummon(ctx, s, cam, this.elapsed);
     drawProjectiles(ctx, this.projectiles, cam);
     this.player.draw(ctx, cam);
     drawEffects(ctx, this.effects, cam);

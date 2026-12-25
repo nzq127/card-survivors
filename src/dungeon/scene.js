@@ -28,6 +28,9 @@ import {
 import { updateProjectile, drawProjectiles } from "../entities/projectile.js";
 import { updateGem } from "../entities/gem.js";
 import { makeFloater, updateFloaters, drawFloaters } from "../entities/floater.js";
+import { drawSummon } from "../entities/summon.js";
+import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon } from "../systems/character.js";
+import { CHARACTER_SKILL_CONFIG } from "../config.js";
 import { spawnParticles, spawnBurst, updateParticles, drawParticles } from "../entities/particles.js";
 import {
   fxTier,
@@ -43,6 +46,7 @@ import {
   applyHitStop,
   floaterSize,
   playUltimateFloater,
+  drawChainArc,
 } from "../systems/fx.js";
 import { isWalkable, clampCamera, generateRoom } from "./room.js";
 import { isNearBranch } from "./branches.js";
@@ -103,6 +107,7 @@ export class DungeonScene {
     this.enemyShots = [];
     this.enemyPools = [];
     this.bossMinions = [];
+    this.summons = [];
     this.lastTheme = "grassland";
     this.burn = { time: 0, dps: 0 };
     this.pendingLevels = 0;
@@ -167,6 +172,8 @@ export class DungeonScene {
     this.enemyShots = [];
     this.enemyPools = [];
     this.bossMinions = [];
+    this.summons = [];
+    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player));
     this.bossEntity = null;
     makeFloater(this.floaters, this.player.x, this.player.y - 70, p.label, { color: "#90caf9", size: 24, life: 1.8 });
     this.syncSkillEffects();
@@ -518,6 +525,7 @@ export class DungeonScene {
       this.updateEnemies(dt);
       this.updateEnemyShots(dt);
       this.updatePools(dt);
+      this.updateCharacterSystems(dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
       this.updateDrops(dt);
@@ -532,6 +540,7 @@ export class DungeonScene {
       this.updateEnemies(dt);
       this.updateEnemyShots(dt);
       this.updatePools(dt);
+      this.updateCharacterSystems(dt);
       this.updateBoss(dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
@@ -829,6 +838,45 @@ export class DungeonScene {
     }
   }
 
+  updateCharacterSystems(dt) {
+    const lockEnded = updateCharacterTimers(this.player, dt);
+    if (lockEnded) {
+      const w = CHARACTER_SKILL_CONFIG.twinSummon.weakness;
+      for (const s of this.summons) s.weak = { time: w.duration, dmgMul: w.dmgMul, speedMul: w.speedMul };
+    }
+    this.updateSummons(dt);
+  }
+
+  updateSummons(dt) {
+    if (!this.summons.length) return;
+    const fr = this.campaign.floorRun;
+    const enemies = fr ? fr.enemies : this.bossMinions;
+    const lock = this.player.summonLock;
+    const sctx = {
+      player: this.player,
+      enemies,
+      projectiles: this.projectiles,
+      particles: this.particles,
+      floaters: this.floaters,
+      lockActive: !!lock,
+      lockDmgMul: lock ? lock.dmgMul : 1,
+      ...summonContext(this.player, this.skills),
+    };
+    for (const s of this.summons) s.update(dt, sctx);
+  }
+
+  combatTargets() {
+    const fr = this.campaign.floorRun;
+    const list = fr ? fr.enemies : this.bossMinions;
+    const out = list.filter((e) => e.alive);
+    if (this.bossEntity && this.bossEntity.alive) out.push(this.bossEntity);
+    return out;
+  }
+
+  renderSummons(ctx) {
+    for (const s of this.summons) drawSummon(ctx, s, this.camera, this.time);
+  }
+
   applyBurn() {
     const b = ELITE_AFFIXES.burn;
     if (!b) return;
@@ -879,6 +927,7 @@ export class DungeonScene {
     const reduce = e.affix && ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].damageReduce || 0 : 0;
     const final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
     e.hp -= final;
+    applyLifesteal(this.player, this.floaters, final);
     if (e.radius === undefined) e.radius = ENEMY_RADIUS;
     const enhanced = e.isBoss || !!e.affix;
     const tier = fxTier(fxLevel, enhanced);
@@ -961,6 +1010,7 @@ export class DungeonScene {
           playUltimateFloater(this.floaters, skillId, b.x, b.y - b.radius - 22, this.game);
         }
       }
+      applyLifesteal(this.player, this.floaters, hit.dmg);
       this.campaign.hitBoss(hit.dmg);
     } else {
       this.damageEnemyRecord(target, hit.dmg, hit.crit, fxLevel, skillId);
@@ -1763,6 +1813,7 @@ export class DungeonScene {
     this.renderDrops(ctx);
     this.renderObstacles(ctx, "low");
     this.renderEnemies(ctx);
+    this.renderSummons(ctx);
     this.renderBoss(ctx);
     this.renderProjectiles(ctx);
     this.renderEnemyShots(ctx);
@@ -2430,7 +2481,9 @@ export class DungeonScene {
   renderEffects(ctx) {
     for (const e of this.effects) {
       const a = Math.max(0, e.life / e.maxLife);
-      if (e.kind === "slash") {
+      if (e.kind === "chainArc") {
+        drawChainArc(ctx, e, this.camera);
+      } else if (e.kind === "slash") {
         const tier = fxTier(e.fxLevel || 1, false);
         ctx.globalAlpha = a;
         ctx.strokeStyle = tier.slashColor;

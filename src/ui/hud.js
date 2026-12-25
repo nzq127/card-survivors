@@ -18,6 +18,13 @@ export function drawHud(ctx, game) {
   const p = game.player;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
+  if (p.bloodBattle && p.bloodBattle.time > 0) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ef9a9a";
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.fillText(t("hud.bloodBattle", { s: p.bloodBattle.time.toFixed(1) }), VIEW_W / 2, 92);
+    ctx.textAlign = "left";
+  }
 
   const glow = game.hitGlow || 0;
   if (glow > 0) {

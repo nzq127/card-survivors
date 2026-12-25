@@ -87,6 +87,42 @@ export const SKILLS = [
       { slowFactor: 0.4, slowDuration: 2.5, slowRadius: 300 },
     ],
   },
+  {
+    id: "mageOrb",
+    type: "weapon",
+    behavior: "projectile",
+    exclusive: "mage",
+    icon: "#42a5f5",
+    levels: [
+      { damage: 12, cooldown: 1.0, speed: 460, count: 1, pierce: 1 },
+      { damage: 17, cooldown: 0.9, speed: 480, count: 1, pierce: 2 },
+      { damage: 24, cooldown: 0.8, speed: 500, count: 2, pierce: 2 },
+    ],
+  },
+  {
+    id: "warriorSlash",
+    type: "weapon",
+    behavior: "arc",
+    exclusive: "warrior",
+    icon: "#ef5350",
+    levels: [
+      { damage: 14, cooldown: 1.0, radius: 110, arc: 1.8 },
+      { damage: 19, cooldown: 0.9, radius: 125, arc: 2.0 },
+      { damage: 26, cooldown: 0.8, radius: 140, arc: 2.2 },
+    ],
+  },
+  {
+    id: "elfBow",
+    type: "weapon",
+    behavior: "summonBow",
+    exclusive: "elf",
+    icon: "#66bb6a",
+    levels: [
+      { damage: 10, cooldown: 0.95, speed: 500, range: 430 },
+      { damage: 14, cooldown: 0.85, speed: 520, range: 460 },
+      { damage: 19, cooldown: 0.75, speed: 540, range: 490 },
+    ],
+  },
 ];
 
 export function skillById(id) {

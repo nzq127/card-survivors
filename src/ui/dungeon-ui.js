@@ -132,6 +132,21 @@ export function drawPausePanel(ctx, run, skills) {
     t("campaign.noEquipment")
   );
   y = drawListSection(ctx, t("bond.title"), bondText(run), y + 8, t("bond.none"));
+  if (skills && skills.charId) {
+    const ex = skills.exclusiveId();
+    y = drawListSection(
+      ctx,
+      t("pause.charLabel"),
+      t("pause.char", {
+        name: t(`char.${skills.charId}.name`),
+        skill: t(`skill.${ex}.name`),
+        level: skills.exclusiveLevel(),
+        max: SKILL_CONFIG.maxLevel,
+      }),
+      y + 8,
+      ""
+    );
+  }
   if (skills) {
     y = drawListSection(ctx, t("skill.libraryTitle"), libraryText(skills), y + 8, t("skill.libraryEmpty"));
     y = drawListSection(ctx, t("skill.equippedTitle"), equippedText(skills), y + 8, t("skill.equippedEmpty"));

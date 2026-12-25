@@ -27,6 +27,37 @@ export function fxLevelOf(def) {
   return Math.max(1, Math.min(3, (def && def.level) || 1));
 }
 
+export function drawChainArc(ctx, e, cam) {
+  const a = Math.max(0, e.life / e.maxLife);
+  const tier = fxTier(e.fxLevel || 1, false);
+  ctx.globalAlpha = a * 0.9;
+  ctx.strokeStyle = e.color || "#81d4fa";
+  ctx.lineWidth = 2 + (e.fxLevel || 1);
+  ctx.lineCap = "round";
+  for (let i = 0; i + 1 < e.points.length; i++) {
+    const p0 = e.points[i];
+    const p1 = e.points[i + 1];
+    ctx.beginPath();
+    ctx.moveTo(cam.sx(p0.x), cam.sy(p0.y));
+    const mx = (p0.x + p1.x) / 2 + (i % 2 === 0 ? 10 : -10);
+    const my = (p0.y + p1.y) / 2 + (i % 2 === 0 ? -10 : 10);
+    ctx.lineTo(cam.sx(mx), cam.sy(my));
+    ctx.lineTo(cam.sx(p1.x), cam.sy(p1.y));
+    ctx.stroke();
+  }
+  if ((e.fxLevel || 1) >= 3) {
+    ctx.globalAlpha = a * 0.4;
+    ctx.lineWidth = 6;
+    for (let i = 0; i + 1 < e.points.length; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cam.sx(e.points[i].x), cam.sy(e.points[i].y));
+      ctx.lineTo(cam.sx(e.points[i + 1].x), cam.sy(e.points[i + 1].y));
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 export function fxParticleCount(base) {
   const scale = FX_CONFIG.particleScale[fxQuality()] ?? 1;
   return Math.max(1, Math.round(base * scale));

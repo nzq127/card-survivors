@@ -6,6 +6,7 @@ import { spawnParticles, spawnBurst } from "../entities/particles.js";
 import { makeFloater } from "../entities/floater.js";
 import { updateProjectile } from "../entities/projectile.js";
 import { sfx } from "./audio.js";
+import { applyLifesteal } from "./character.js";
 import {
   fxTier,
   fxLevelOf,
@@ -20,6 +21,7 @@ import {
   applyHitStop,
   floaterSize,
   playUltimateFloater,
+  drawChainArc,
 } from "./fx.js";
 
 function dist2(a, b) {
@@ -36,7 +38,7 @@ function normalizeAngle(a) {
 
 export function calcDamage(player, base) {
   let dmg = base * player.stats.dmgMul;
-  const critChance = Math.min(0.6, 0.12 * (player.stacks.crit || 0));
+  const critChance = Math.min(0.6, (player.stats.critChance || 0) + 0.12 * (player.stacks.crit || 0));
   const crit = Math.random() < critChance;
   if (crit) dmg *= 2;
   return { dmg: Math.max(1, Math.round(dmg)), crit };
@@ -62,6 +64,7 @@ export function damageEnemy(game, enemy, dmg, crit, fxLevel = 1, skillId = null)
   if (skillId && fxLevel >= 3) {
     playUltimateFloater(game.floaters, skillId, enemy.x, enemy.y - enemy.radius - 22, game);
   }
+  applyLifesteal(game.player, game.floaters, dmg);
   if (enemy.hp <= 0) killEnemy(game, enemy);
 }
 
@@ -335,6 +338,8 @@ export function drawEffects(ctx, list, cam) {
       ctx.arc(cam.sx(e.x), cam.sy(e.y), e.radius * (0.6 + prog * 0.55), 0, Math.PI * 2);
       ctx.stroke();
       ctx.globalAlpha = 1;
+    } else if (e.kind === "chainArc") {
+      drawChainArc(ctx, e, cam);
     }
   }
 }

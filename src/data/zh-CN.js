@@ -27,6 +27,7 @@ const TEXT = {
     muted: "已静音",
     unmuted: "已取消静音",
     storageMemory: "存档不可用：最佳成绩仅保存在内存中",
+    bloodBattle: "血战 {s}s",
   },
   cardSelect: {
     title: "升级！选择一张技能卡",
@@ -38,6 +39,8 @@ const TEXT = {
     resume: "继续游戏",
     menu: "返回主菜单",
     hint: "Esc 继续",
+    charLabel: "角色",
+    char: "当前角色：{name} · 专属技能：{skill} Lv.{level}/{max}",
   },
   result: {
     title: "本局结束",
@@ -54,6 +57,7 @@ const TEXT = {
     bossIncoming: "Boss 来袭",
     damage: "{v}",
     crit: "{v}!",
+    heal: "+{v}",
     hurt: "-{v}",
   },
   equipLog: {
@@ -264,8 +268,37 @@ const TEXT = {
     sacrifice: { name: "献祭契约", desc: "以生命上限换取伤害", levels: { 1: "生命上限 -10%，伤害 +15%", 2: "生命上限 -20%，伤害 +30%", 3: "生命上限 -30%，伤害 +45%" } },
     greedy: { name: "贪婪之触", desc: "获取更多战利品", levels: { 1: "装备掉落率 +8%", 2: "掉落率 +8%，拾取范围 +60", 3: "掉落率 +8%，范围 +60，满栏时 25% 吸收装备回复 30 生命" } },
     lucky: { name: "幸运骰", desc: "对掉落结果二次判定", levels: { 1: "15% 概率二次判定", 2: "30% 概率二次判定", 3: "45% 概率二次判定" } },
-    chain: { name: "连锁闪电", desc: "攻击概率触发跳跃闪电", levels: { 1: "15% 触发，闪电伤害 8", 2: "25% 触发，闪电伤害 14", 3: "35% 触发，闪电伤害 20" } },
+    chain: { name: "感应闪电", desc: "攻击概率触发跳跃闪电", levels: { 1: "15% 触发，闪电伤害 8", 2: "25% 触发，闪电伤害 14", 3: "35% 触发，闪电伤害 20" } },
     slow: { name: "时间缓步", desc: "受击瞬间减速周围敌人", levels: { 1: "减速 40%，持续 1.5 秒", 2: "减速 50%，持续 2 秒", 3: "减速 60%，持续 2.5 秒" } },
+    mageOrb: { name: "法球", desc: "法师专属自动攻击", levels: { 1: "发射法球，伤害 12", 2: "伤害 17，穿透 2", 3: "伤害 24，每次双发" } },
+    warriorSlash: { name: "手刀", desc: "战士专属近战自动攻击", levels: { 1: "近身手刀，伤害 14", 2: "伤害 19，弧面更宽", 3: "伤害 26，弧面更大" } },
+    elfBow: { name: "弓箭", desc: "精灵召唤物的远程自动攻击", levels: { 1: "召唤物弓箭，伤害 10", 2: "伤害 14，射速更快", 3: "伤害 19，射程更远" } },
+    chainLightning: { name: "连锁闪电", desc: "大范围释放，必定连锁至多 3 个目标，吃暴击加成" },
+    bloodBattle: { name: "血战", desc: "持续时间内将造成伤害按比例转为自身回血" },
+    twinSummon: { name: "双生召唤", desc: "额外召唤第二只召唤物，期间锁血增伤，结束后虚弱" },
+    charCd: "角色技能冷却中：{s}s",
+    exclusiveUp: "专属技能升级：{name} Lv.{level}",
+  },
+  charSelect: {
+    title: "选择角色",
+    hint: "点击卡片或按 1~3 选择",
+  },
+  char: {
+    mage: { name: "蓝系法师", role: "远程爆发", weapon: "法球", skill: "连锁闪电：大范围连锁攻击", bio: "脆弱但爆发极高的秘法继承者" },
+    warrior: { name: "红系战士", role: "近战续航", weapon: "手刀", skill: "血战：伤害转化回血", bio: "以血养战的前排斗士" },
+    elf: { name: "绿系精灵", role: "召唤远程", weapon: "弓箭", skill: "双生召唤：双召唤锁血增伤", bio: "与弓伴同行的森林旅者" },
+    current: "当前角色：{name}",
+    switch: "更换角色",
+    switchConfirm: "确定更换角色？将清空当前局内进度",
+    noTarget: "无可攻击目标",
+    weaponLabel: "初始武器",
+    skillLabel: "专属技能",
+    statLine: "血量 {hp} · 暴击 {crit}% · 移速 {speed}",
+  },
+  summon: {
+    down: "召唤物休整中",
+    back: "召唤物已重返战斗",
+    weakEnd: "召唤物虚弱结束，恢复正常",
   },
 };
 
