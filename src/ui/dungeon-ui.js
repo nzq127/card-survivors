@@ -10,6 +10,7 @@ import { wrapText } from "./cardSelect.js";
 export const dungeonRects = {
   pauseResume: { x: VIEW_W / 2 - 210, y: 664, w: 190, h: 52 },
   pauseRestart: { x: VIEW_W / 2 + 20, y: 664, w: 190, h: 52 },
+  pauseHome: { x: VIEW_W / 2 - 95, y: 596, w: 190, h: 52 },
   settlementRestart: { x: VIEW_W / 2 - 100, y: 600, w: 200, h: 52 },
 };
 
@@ -172,6 +173,7 @@ export function drawPausePanel(ctx, run, skills) {
     y = drawListSection(ctx, t("pause.slotTitle"), slotStatusText(skills), y + 8, "");
   }
   drawListSection(ctx, t("campaign.controlsLabel"), t("campaign.controls"), y + 8, "");
+  drawButton(ctx, dungeonRects.pauseHome, t("pause.home"));
   drawButton(ctx, dungeonRects.pauseResume, t("pause.resume"));
   drawButton(ctx, dungeonRects.pauseRestart, t("campaign.restart"));
 }
@@ -219,6 +221,7 @@ export function drawFailureScreen(ctx, run) {
 export function hitPause(pointer) {
   if (inRect(dungeonRects.pauseResume, pointer)) return "resume";
   if (inRect(dungeonRects.pauseRestart, pointer)) return "restart";
+  if (inRect(dungeonRects.pauseHome, pointer)) return "home";
   return null;
 }
 

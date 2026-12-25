@@ -26,7 +26,7 @@ export function makeSummon(player) {
 export function applyLifesteal(player, floaters, dmg) {
   const bb = player.bloodBattle;
   if (!bb || bb.time <= 0 || dmg <= 0) return 0;
-  const heal = Math.max(1, Math.round(dmg * CHARACTER_SKILL_CONFIG.bloodBattle.lifesteal));
+  const heal = Math.max(1, Math.round(dmg * CHARACTER_SKILL_CONFIG.bloodBattle.lifesteal * (bb.mul || 1)));
   player.heal(heal);
   makeFloater(floaters, player.x, player.y - 36, t("floater.heal", { v: heal }), {
     color: "#ef9a9a",
@@ -67,9 +67,10 @@ export function triggerCharacterSkill(ctx) {
   if (!ch) return { status: "none" };
   if ((p.charSkillCd || 0) > 0) return { status: "cooldown", cd: p.charSkillCd };
   const fxLevel = ctx.fxLevel || 1;
+  const lvIdx = Math.max(0, Math.min(2, fxLevel - 1));
   if (ch.activeSkill === "chainLightning") {
     const cfg = CHARACTER_SKILL_CONFIG.chainLightning;
-    const base = ctx.orbDamage || 10;
+    const base = (ctx.orbDamage || 10) * (cfg.levelMul[lvIdx] || 1);
     const within = ctx.enemies
       .filter((e) => e.alive && Math.hypot(e.x - p.x, e.y - p.y) <= cfg.radius)
       .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
@@ -94,20 +95,20 @@ export function triggerCharacterSkill(ctx) {
         fxLevel,
       });
     }
-    p.charSkillCd = cfg.cooldown;
+    p.charSkillCd = cfg.cooldown * (cfg.levelCdMul[lvIdx] || 1);
     return { status: "ok", targets: chosen.length };
   }
   if (ch.activeSkill === "bloodBattle") {
     const cfg = CHARACTER_SKILL_CONFIG.bloodBattle;
-    p.bloodBattle = { time: cfg.duration };
-    p.charSkillCd = cfg.cooldown;
+    p.bloodBattle = { time: cfg.duration, mul: cfg.levelMul[lvIdx] || 1 };
+    p.charSkillCd = cfg.cooldown * (cfg.levelCdMul[lvIdx] || 1);
     return { status: "ok" };
   }
   if (ch.activeSkill === "twinSummon") {
     const cfg = CHARACTER_SKILL_CONFIG.twinSummon;
     while (ctx.summons.length < 2) ctx.summons.push(ctx.makeSummon());
-    p.summonLock = { time: cfg.duration, dmgMul: cfg.dmgMul };
-    p.charSkillCd = cfg.cooldown;
+    p.summonLock = { time: cfg.duration, dmgMul: cfg.dmgMul * (cfg.levelMul[lvIdx] || 1) };
+    p.charSkillCd = cfg.cooldown * (cfg.levelCdMul[lvIdx] || 1);
     return { status: "ok", count: ctx.summons.length };
   }
   return { status: "none" };

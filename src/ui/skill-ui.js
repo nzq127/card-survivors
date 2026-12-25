@@ -213,11 +213,12 @@ function drawTalentChip(ctx, skills, r, hovered) {
   ctx.fill();
   ctx.textAlign = "center";
   ctx.fillStyle = "#ffffff";
-  ctx.font = `14px ${FONT}`;
-  ctx.fillText(t(`skill.${id}.name`), r.x + r.w / 2, r.y + 60);
-  ctx.fillStyle = "#ffd54f";
-  ctx.font = `12px ${FONT}`;
-  ctx.fillText(t("skill.levelLabel", { level, max: SKILL_CONFIG.maxLevel }), r.x + r.w / 2, r.y + 80);
+  ctx.font = `13px ${FONT}`;
+  ctx.fillText(
+    t("skill.talentLine", { name: t(`skill.${id}.name`), level, max: SKILL_CONFIG.maxLevel }),
+    r.x + r.w / 2,
+    r.y + 62
+  );
   ctx.textAlign = "left";
 }
 

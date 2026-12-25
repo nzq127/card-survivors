@@ -527,6 +527,7 @@ export const CHARACTERS = {
   mage: {
     exclusiveSkill: "mageOrb",
     activeSkill: "chainLightning",
+    attackType: "projectile",
     color: "#42a5f5",
     stats: { maxHp: 80, dmgMul: 1, crit: 0.1, speed: 220, armorSlots: 6, skillSlots: 6 },
     model: {
@@ -538,6 +539,7 @@ export const CHARACTERS = {
   warrior: {
     exclusiveSkill: "warriorSlash",
     activeSkill: "bloodBattle",
+    attackType: "melee",
     color: "#ef5350",
     stats: { maxHp: 140, dmgMul: 1, crit: 0.15, speed: 205, armorSlots: 6, skillSlots: 6 },
     model: {
@@ -549,6 +551,7 @@ export const CHARACTERS = {
   elf: {
     exclusiveSkill: "elfBow",
     activeSkill: "twinSummon",
+    attackType: "summon",
     color: "#66bb6a",
     stats: { maxHp: 100, dmgMul: 1, crit: 0.12, speed: 235, armorSlots: 6, skillSlots: 6 },
     model: {
@@ -562,12 +565,29 @@ export const CHARACTERS = {
 export const CHARACTER_ORDER = ["mage", "warrior", "elf"];
 
 export const CHARACTER_SKILL_CONFIG = {
-  chainLightning: { cooldown: 6, radius: 280, chainCount: 3, damageMul: 2.4, arcLife: 0.4, color: "#81d4fa" },
-  bloodBattle: { cooldown: 12, duration: 6, lifesteal: 0.25 },
+  chainLightning: {
+    cooldown: 6,
+    radius: 280,
+    chainCount: 3,
+    damageMul: 2.4,
+    arcLife: 0.4,
+    color: "#81d4fa",
+    levelMul: [1, 1.2, 1.45],
+    levelCdMul: [1, 0.9, 0.8],
+  },
+  bloodBattle: {
+    cooldown: 12,
+    duration: 6,
+    lifesteal: 0.25,
+    levelMul: [1, 1.2, 1.4],
+    levelCdMul: [1, 0.9, 0.8],
+  },
   twinSummon: {
     cooldown: 16,
     duration: 8,
     dmgMul: 1.5,
+    levelMul: [1, 1.2, 1.45],
+    levelCdMul: [1, 0.9, 0.8],
     weakness: { duration: 5, dmgMul: 0.6, speedMul: 0.65 },
   },
   summon: {

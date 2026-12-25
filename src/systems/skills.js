@@ -215,16 +215,19 @@ export class SkillSystem {
     if (this.talentId) {
       const tsk = skillById(this.talentId);
       const level = this.levels[this.talentId] ?? 1;
-      if (tsk && tsk.behavior !== "summonBow") {
-        const pal = CHARACTERS[this.charId] ? CHARACTERS[this.charId].model.palette : null;
+      const ch = this.charId ? CHARACTERS[this.charId] : null;
+      const attackType = ch ? ch.attackType : tsk.behavior;
+      const behavior = attackType === "melee" ? "arc" : attackType === "summon" ? "summonBow" : "projectile";
+      if (tsk && behavior !== "summonBow") {
+        const pal = ch ? ch.model.palette : null;
         weapons.push({
           def: {
             id: tsk.id,
-            behavior: tsk.behavior,
+            behavior,
             params: tsk.levels[level - 1],
             level,
             color: pal ? pal.accent : null,
-            trail: tsk.id === this.talentId && tsk.id === "mageOrb",
+            trail: attackType === "projectile",
           },
           timer: timers.get(tsk.id) ?? 0,
         });

@@ -855,3 +855,15 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 旧存档平A占槽迁移保留等级
   - [x] node --test 286/286 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：天赋等级仍随角色升级自动提升（拾取不提供天赋）；主动冷却计时沿用 player.charSkillCd；插箭特效为 0.7s 衰减图形；召唤物建模为简化精灵弓手（部件少于玩家）；HUD 天赋/主动 chip 悬停仅天赋显示 tooltip（主动以冷却条呈现）。
+## 35. 暂停返回主页面 + 天赋开局自带修复 + 主动技能实装（2026-12-25 追加）
+### 第 1 阶段：暂停面板「回到主页面」/ resetRun 角色重应用 / attackType 分发 / 主动等级成长
+- 范围：暂停面板（地牢与幸存者）新增「回到主页面」按钮，点击弹二次确认「确定返回主页面？当前局内进度将丢失」；确认后终止对局：cleanupFloor 清怪与掉落、scene 引用置空、resetRun 重建玩家/技能/实体/计时、返回主页面（标题+开始+选人入口），返回过程不调用已销毁对象；键盘 Enter 确认、Esc 取消（无确认框时 Esc 继续游戏）。修复根因缺陷：resetRun 重建 SkillSystem 后未重应用角色，导致开局后 talentId/activeId 为空——天赋平A与右键主动技能整局失效；现 resetRun 内 setCharacter，天赋开局 1 级自带、主动右键实装。天赋分发改走 CHARACTERS.attackType（projectile/melee/summon → 法球/手刀弧光/召唤弓），禁止共用射击逻辑；主动技能等级随角色成长走配置 levelMul/levelCdMul（伤害/回血/锁血增伤提升、冷却缩短）；天赋栏显示「天赋：法球 Lv.N/3」组合行。删除旧「平A占第1槽」「平A不显示」「主动无效果」残留路径（右键仅普通槽卸下、其余位置释放主动）。
+- 文件：`src/game.js`（resetRun 角色重应用、pauseHomeConfirm 状态、returnToHome 完整清理、updatePaused 确认路由、渲染叠绘确认框）、`src/ui/dungeon-ui.js`（pauseHome 按钮+hitPause "home"）、`src/ui/overlays.js`（pauseHomeConfirmRects/drawPauseHomeConfirm、暂停按钮改「回到主页面」）、`src/config.js`（CHARACTERS.attackType、CHARACTER_SKILL_CONFIG.levelMul/levelCdMul）、`src/systems/skills.js`（天赋武器 behavior 按 attackType 分发）、`src/systems/character.js`（主动等级倍率、吸血 mul）、`src/ui/skill-ui.js`（天赋组合行）、`src/data/zh-CN.js`（pause.home/homeConfirm、skill.talentLine）、`tests/pause-home.test.mjs`（新增 6 条）。
+- 验收清单：
+  - [x] 暂停面板有「回到主页面」+二次确认；确认后场景完整清理、可重新开局、无残留实体/血量/装备
+  - [x] Enter 确认 / Esc 取消；面板返回前正常响应鼠标
+  - [x] 天赋开局 1 级自带、不占普通槽、不可卸下（既有测试续证）
+  - [x] attackType 分发：法师法球投射物/战士手刀弧光零投射物/精灵召唤弓
+  - [x] 主动右键释放进入冷却、冷却中拒绝；等级倍率走配置
+  - [x] node --test 292/292 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：音效为单发音无需停止（无循环音源）；清理不保留局内任何进度（设计如此）；主动等级与天赋等级绑定（角色成长同步提升）；幸存者模式暂停同样走确认流程。

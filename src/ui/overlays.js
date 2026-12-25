@@ -34,6 +34,52 @@ function drawButton(ctx, r, label) {
   ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
 }
 
+export function pauseHomeConfirmRects() {
+  const w = 520;
+  const h = 200;
+  const d = { x: (VIEW_W - w) / 2, y: (VIEW_H - h) / 2 - 20, w, h };
+  const bw = 170;
+  const bh = 52;
+  const y = d.y + d.h - bh - 26;
+  return {
+    dialog: d,
+    yes: { x: d.x + d.w / 2 - bw - 18, y, w: bw, h: bh },
+    no: { x: d.x + d.w / 2 + 18, y, w: bw, h: bh },
+  };
+}
+
+export function drawPauseHomeConfirm(ctx) {
+  const rects = pauseHomeConfirmRects();
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = "#1c2330";
+  ctx.fillRect(rects.dialog.x, rects.dialog.y, rects.dialog.w, rects.dialog.h);
+  ctx.strokeStyle = "#ffd54f";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rects.dialog.x, rects.dialog.y, rects.dialog.w, rects.dialog.h);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 20px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(t("pause.homeConfirm"), VIEW_W / 2, rects.dialog.y + 70);
+  const hoveredYes = inRect(rects.yes, Input.pointer);
+  const hoveredNo = inRect(rects.no, Input.pointer);
+  ctx.fillStyle = hoveredYes ? "#37474f" : "#263238";
+  ctx.fillRect(rects.yes.x, rects.yes.y, rects.yes.w, rects.yes.h);
+  ctx.strokeStyle = "#66bb6a";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(rects.yes.x, rects.yes.y, rects.yes.w, rects.yes.h);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `18px ${FONT}`;
+  ctx.fillText(t("skill.removeYes"), rects.yes.x + rects.yes.w / 2, rects.yes.y + rects.yes.h / 2);
+  ctx.fillStyle = hoveredNo ? "#37474f" : "#263238";
+  ctx.fillRect(rects.no.x, rects.no.y, rects.no.w, rects.no.h);
+  ctx.strokeStyle = "#ef5350";
+  ctx.strokeRect(rects.no.x, rects.no.y, rects.no.w, rects.no.h);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(t("skill.removeNo"), rects.no.x + rects.no.w / 2, rects.no.y + rects.no.h / 2);
+}
+
 export function drawMenu(ctx, game) {
   ctx.fillStyle = "#0d1117";
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -138,7 +184,7 @@ export function drawPause(ctx, skills) {
     }
   }
   drawButton(ctx, uiRects.resume, t("pause.resume"));
-  drawButton(ctx, uiRects.pauseMenu, t("pause.menu"));
+  drawButton(ctx, uiRects.pauseMenu, t("pause.home"));
   ctx.fillStyle = "#78909c";
   ctx.font = `15px ${FONT}`;
   ctx.fillText(t("pause.hint"), VIEW_W / 2, 470);

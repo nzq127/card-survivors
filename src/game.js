@@ -21,7 +21,7 @@ import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
 import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect } from "./ui/skill-ui.js";
-import { drawMenu, drawPause, drawResult, uiRects, inRect } from "./ui/overlays.js";
+import { drawMenu, drawPause, drawResult, uiRects, inRect, pauseHomeConfirmRects, drawPauseHomeConfirm } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
 import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
 import { noteFrame } from "./systems/fx.js";
@@ -39,6 +39,7 @@ export class Game {
     this.storageNoticeShown = false;
     this.summons = [];
     this.charSwitchConfirm = false;
+    this.pauseHomeConfirm = false;
     this.characterId = loadCharacter();
     this.resetRun();
     if (this.characterId) {
@@ -52,6 +53,7 @@ export class Game {
   resetRun() {
     this.player = new Player();
     this.skills = new SkillSystem(this.player);
+    if (this.characterId) this.skills.setCharacter(this.characterId);
     this.enemies = [];
     this.projectiles = [];
     this.summons = [];
@@ -619,7 +621,36 @@ export class Game {
     else this.state = this.dungeonMode ? "dungeon" : "playing";
   }
 
+  returnToHome() {
+    this.pauseHomeConfirm = false;
+    if (this.scene) {
+      const fr = this.scene.campaign.floorRun;
+      if (fr) fr.cleanupFloor();
+      this.scene = null;
+    }
+    this.dungeonMode = false;
+    this.resetRun();
+    this.state = "menu";
+  }
+
   updatePaused() {
+    if (this.pauseHomeConfirm) {
+      if (Input.consumeConfirm()) {
+        this.returnToHome();
+        return;
+      }
+      if (Input.consumeCancel()) {
+        this.pauseHomeConfirm = false;
+        return;
+      }
+      const rects = pauseHomeConfirmRects();
+      if (Input.pointer.clicked) {
+        Input.pointer.clicked = false;
+        if (inRect(rects.yes, Input.pointer)) this.returnToHome();
+        else if (inRect(rects.no, Input.pointer)) this.pauseHomeConfirm = false;
+      }
+      return;
+    }
     if (this.dungeonMode && this.scene) {
       const action = routePauseAction(Input);
       if (action === "resume") {
@@ -628,7 +659,15 @@ export class Game {
       }
       if (action === "restart") {
         this.startDungeon();
+        return;
       }
+      if (action === "home") {
+        this.pauseHomeConfirm = true;
+      }
+      return;
+    }
+    if (Input.pointer.clicked && inRect(uiRects.pauseMenu, Input.pointer)) {
+      this.pauseHomeConfirm = true;
       return;
     }
     if (Input.consumeCancel() || Input.consumeConfirm()) {
@@ -640,7 +679,6 @@ export class Game {
         this.state = "playing";
         return;
       }
-      if (inRect(uiRects.pauseMenu, Input.pointer)) this.state = "menu";
     }
   }
 
@@ -688,6 +726,7 @@ export class Game {
       if (this.state === "cardSelect") drawCardSelect(ctx, this);
       else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
       else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);
+      if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
       return;
     }
     this.drawWorld(ctx);
@@ -696,6 +735,7 @@ export class Game {
     else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
     else if (this.state === "paused") drawPause(ctx, this.skills);
     else if (this.state === "over") drawResult(ctx, this);
+    if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
   }
 
   drawWorld(ctx) {
