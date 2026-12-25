@@ -1,0 +1,798 @@
+# 《卡牌幸存者》实现计划
+
+- 生成时间：2026-12-24 15:16（UTC+8 本地）
+- 状态：仅计划，不含源码
+- 已确认的关键决策：
+  1. **画布**：固定逻辑分辨率 1280×720，按窗口等比缩放居中留边（letterbox）。
+  2. **选卡时机**：升级弹出三选一时**暂停战斗**（世界冻结、渲染保留），选完恢复。
+  3. **卡牌生效**：选中的牌进入**手牌区**，玩家手动打出（数字键 1~6 或点击手牌）。武器牌打出后装入武器槽自动开火；被动/天赋牌打出后本局永久生效、可叠加。手牌上限 6 张。
+  4. **运行与发布**（2026-12-24 追问确认）：开发运行用 Live Server 或 `python3 -m http.server`，不使用 file:// 直接打开；源码保持 ES 模块拆分。另附发布指令：用 esbuild 打包为单文件 `dist/game.html` 供双击分享（esbuild 仅用于发布打包，不用于开发期构建）。
+  5. **手牌满规则**（2026-12-24 追问确认）：升级仍可三选一，选中的牌进入**待置换区**，打出手牌后自动置入，不丢卡。
+  6. **P3 敌人种类**（2026-12-24 追问确认）：P3 即做 3 种怪（基础/快速/坦克），Boss 仍在 P6。
+
+---
+
+## 1. 目标与范围
+
+### 1.1 目标
+- 吸血鬼幸存者式肉鸽 + 卡牌构筑：俯视角 2D、无限平面、怪潮、经验宝石、升级三选一、手牌构筑、死亡结算。
+- 单局 10~20 分钟，无局外养成。
+- 纯 HTML5 + Canvas 2D + 原生 ES 模块 JS，无构建、无 npm、无 CDN、无外部素材，图形全部用 Canvas 绘制（几何图形/渐变），音效用 WebAudio 合成（P8）。
+- 全部可见中文经统一文案表输出；代码中不出现裸中文字符串（注释除外，注释不计入可见文案）。
+- 两期输入：第一期键盘+鼠标；第二期触屏，共用同一输入抽象层。
+
+### 1.2 Out of scope（明确不做）
+- 局外永久升级、商店、账号、存档系统（除最高存活记录一个 localStorage 键）。
+- 多人、联网、排行榜服务端。
+- 外部美术/字体/音频资源、Sprite 图集。
+- 手柄支持、WebGL、物理引擎、寻路 AI 库。
+- 复杂叙事、剧情文本、多语言 UI 切换（文案表预留英文扩展位，但本期只交付 zh-CN）。
+
+---
+
+## 2. 文件结构树与职责
+
+```
+index.html                 入口：canvas 元素、CSS（居中/黑边）、唯一 <script type="module" src="src/main.js">
+src/
+  main.js                  启动：创建 Game、绑定 resize、启动主循环
+  config.js                常量表：逻辑分辨率、玩家/敌人基础数值、经验曲线、手牌上限、武器槽上限等
+  game.js                  游戏状态机：菜单 / 游玩 / 选卡(暂停) / 暂停 / 结算；各状态的 update+render 分发
+  core/
+    loop.js                requestAnimationFrame 主循环，固定 dt 累加器（逻辑 60fps，渲染跟随）
+    camera.js              相机跟随玩家；世界坐标 ↔ 屏幕坐标换算（含 letterbox 变换）
+    input.js               ★输入抽象层：统一输出 moveVector / 确认 / 取消 / 点击坐标；键盘+鼠标适配器（第二期加触摸适配器）
+    rng.js                 带种子的伪随机（便于复现 bug；本期可选）
+    pool.js                对象池：敌人、子弹、宝石、飘字、粒子
+  entities/
+    player.js              玩家：位置、速度、HP、武器槽、受击无敌帧
+    enemy.js               敌人：类型表驱动（小怪/快怪/坦克/ Boss）、简单追踪 AI、死亡掉落
+    projectile.js          武器射弹：飞行、命中、穿透/弹射参数
+    gem.js                 经验宝石：落地、磁吸拾取
+    floater.js             飘字：伤害数字、升级提示、警告（文字 key + 参数）
+  systems/
+    spawner.js             按存活时间推进波次：环形屏外刷怪、密度曲线、Boss 时间点
+    combat.js              碰撞检测（圆形）、伤害结算、击杀计数、掉落判定
+    xp.js                  经验值累加、等级曲线、触发升级事件
+    cards.js               ★卡牌引擎：手牌管理、打出结算（武器入槽/被动生效）、三选一抽卡（稀有度权重）
+    audio.js               （P8）WebAudio 合成音效：射击、受击、升级、卡牌打出
+  ui/
+    hud.js                 战斗 HUD：血条、经验条、等级、计时、击杀数、构筑摘要、手牌栏（含打出提示）
+    cardSelect.js          升级三选一界面：三张卡渲染、键盘 1~3/鼠标选择、稀有度边框色
+    overlays.js            暂停界面、结算界面（存活时间/击杀/本局卡组/最高记录）、开始菜单
+  data/
+    zh-CN.js               ★文案表：嵌套对象 + t(key, vars) 插值函数，唯一中文出口
+    cards.js               卡牌定义表（纯数据）：id、类型(武器/被动/天赋)、稀有度、参数、文案 key
+```
+
+依赖方向：`data/*` 与 `config.js` 为叶子；`systems/*` 依赖 `entities/*` 与 `core/*`；`ui/*` 只读游戏状态并调用 `data/zh-CN.js`；`game.js` 编排一切。任何文件不 import DOM 之外的宿主 API。
+
+---
+
+## 3. 中文字案系统设计与用法
+
+- 位置：`src/data/zh-CN.js`，导出 `TEXT`（嵌套对象）与 `t(key, vars)`。
+- key 规则：小写英文点分路径，如 `hud.hp`、`cardSelect.rarity.epic`、`floater.bossIncoming`、`overlay.result.time`、`card.ironSword.name` / `card.ironSword.desc`。
+- 插值：`t('floater.damage', {v: 12})` → 文案表内写 `"{v}"`；`{0}` 支持位置参数。
+- 规则：
+  - 任何 `ctx.fillText` / DOM 文本必须经 `t()`，禁止裸中文；验收时全文搜索 `[\u4e00-\u9fff]` 只允许出现在 `zh-CN.js` 与注释中。
+  - 卡牌的名称/描述/类型标签/稀有度名全部走 `card.<id>.name`、`card.<id>.desc`、`cardType.<type>`、`rarity.<r>`。
+  - 为第二期英文预留：`zh-CN.js` 顶部按 locale 导出当前表即可，调用方不变。
+- P1 即建表（哪怕只有几条占位 key），后续阶段只增键不改机制。
+
+---
+
+## 4. 输入抽象层接口设计（第二期触屏复用）
+
+`src/core/input.js` 对游戏只暴露一个对象 `Input`：
+
+```js
+Input.state = {
+  move: {x, y},        // 归一化移动向量（-1..1），键盘 WASD/方向键 或 摇杆 产生
+  confirm: bool,       // 本帧确认（空格/Enter/触摸"确认"按钮）
+  cancel: bool,        // 本帧取消（Esc/返回）
+  pointer: {x, y, down, clicked},  // 已换算为 1280×720 逻辑坐标；clicked=本帧按下
+}
+Input.consumeConfirm() / Input.consumeCancel() / Input.consumeClick()  // 一次性消费
+Input.attachMouse(canvas, camera)   // 第一期
+Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
+```
+
+- 适配器只做"设备事件 → Input.state"的翻译；游戏与 UI 只读 `Input`，第二期零逻辑重写。
+- 指针坐标换算：canvas CSS 尺寸 → letterbox 逆变换 → 逻辑坐标（与 camera 共用同一套变换函数）。
+- 第二期触屏追加：左侧虚拟摇杆（按下起点为圆心，拖动产生 move 向量）、右侧手牌区点击打出、UI 按钮命中区按逻辑坐标检测。横竖屏由 letterbox 缩放天然兼容，不单独做竖屏布局。
+
+---
+
+## 5. 分阶段任务清单
+
+> 运行方式约定：因 ES 模块在 `file://` 下被 Chromium/Firefox CORS 拦截（见 §7 风险 R1），每阶段验证统一用本地静态服务器：`py -m http.server 8000`（或 `python3 -m http.server`）后访问 `http://localhost:8000/`。"双击 index.html 可玩"作为最终验收项在 P8 按 R1 的决议处理。
+
+### P1 骨架（新建：index.html、src/main.js、src/data/zh-CN.js）
+- 实现：canvas 铺满窗口 + letterbox 居中；`loop.js` 若并入 main.js 亦可（本阶段允许 2 个源文件：main.js + zh-CN.js，loop 暂内联，P2 拆出）；空游戏世界 + 灰色背景；HUD 占位（用文案表渲染"血量 100 / 等级 1 / 时间 00:00 / 击杀 0"假数据）；resize 监听。
+- 验证：打开 localhost，看到居中黑边画布与中文 HUD 占位；缩放窗口黑边对称。
+- 验收清单：□ 无控制台报错 □ HUD 全中文且来自 zh-CN.js □ 缩放后画面不变形 □ 全文搜索裸中文仅 zh-CN.js。
+
+### P2 玩家与输入抽象层（新建：core/input.js、core/loop.js、entities/player.js、camera.js；改：main.js、game.js）
+- 实现：Input 抽象层（键盘+鼠标）；WASD/方向键移动；无限平面（世界坐标无边界）；相机跟随玩家；主循环固定 dt。
+- 验证：角色平滑移动，相机居中跟随，帧率稳定 60fps；Esc 暂不生效（P6）。
+- 验收清单：□ 四方向+斜向移动 □ 移动无抖动 □ 世界可无限延伸 □ input.js 无任何 game/ui 依赖。
+
+### P3 敌人生成与自动攻击（新建：systems/spawner.js、systems/combat.js、entities/enemy.js、entities/projectile.js、entities/floater.js、core/pool.js；改：game.js、config.js）
+- 实现：屏外环形刷怪（基础怪 1 种）；玩家武器"飞刀"自动向最近敌人开火；圆形碰撞；敌人接触扣血；击杀掉 nothing（宝石 P4）；伤害飘字走文案表；敌人死亡计数。
+- 验证：怪物持续涌来并被击杀，飘出中文伤害数字，HUD 击杀数增长；被碰到掉血、血条变化。
+- 验收清单：□ 刷怪密度随时间缓增 □ 伤害数字中文且飘字上浮消散 □ 死亡不报错 □ 对象池生效（长时间运行无 GC 卡顿感）。
+
+### P4 经验/升级 + 三选一卡牌界面（新建：systems/xp.js、systems/cards.js、ui/cardSelect.js、data/cards.js；改：entities/gem.js、game.js、hud.js）
+- 实现：击杀掉经验宝石、磁吸拾取；经验满升级；升级→游戏暂停→弹出三选一（8~12 张示例卡，覆盖武器/被动/天赋三类、三种稀有度）；选中→进入手牌区（上限 6，满则提示"手牌已满"文案，需先打出）；1~3 键或鼠标选择；HUD 增加手牌栏与"按 1~6 出牌"提示。
+- 验证：玩到升级必弹卡；选卡时世界冻结；选完卡出现在手牌栏；手牌满时弹卡仍可用但提示冲突文案。
+- 验收清单：□ 卡面中文（名/描述/类型/稀有度）□ 稀有度权重可感（普通居多）□ 暂停/恢复无时间跳变 □ 文案零裸中文。
+
+### P5 卡牌效果系统（改：systems/cards.js、data/cards.js、entities/player.js、ui/hud.js；新增武器/被动实现挂点）
+- 实现：手动出牌结算——武器牌装入武器槽（上限 6，各自独立开火：鞭扫/光环/回溯等 3~4 种武器行为）；被动牌（移速/拾取范围/冷却）打出即永久生效可叠层；天赋牌（触发式：击杀爆炸、受伤反伤）挂到 combat.js 事件钩子；HUD 构筑摘要更新。
+- 验证：打出武器牌后自动开火可见；叠两张同名被动数值翻倍；构筑摘要实时变化。
+- 验收清单：□ 三类卡各≥3 张可玩 □ 叠加规则一致 □ 手牌打出有飘字反馈 □ 卡牌数据纯数据驱动（新增卡只改 cards.js + zh-CN.js）。
+
+### P6 波次节奏、Boss、结算与记录（改：systems/spawner.js、game.js、ui/overlays.js；新增 Boss 实体类型于 enemy.js）
+- 实现：波次表驱动（每 2 分钟强度台阶）；第 5/10/15 分钟 Boss 来袭（警告飘字「Boss 来袭」+ 精英怪）；HP 归零→结算界面：存活时间、击杀数、本局卡组列表、最高存活记录；localStorage 键 `cs.bestTime` 读写；Esc 暂停界面。
+- 验证：完整玩一局到死或 12 分钟；结算数据正确；刷新页面后最高记录仍在；Boss 有警告与差异化外形。
+- 验收清单：□ 单局时长落在 10~20 分钟（可调 config）□ 结算全中文 □ 记录持久化 □ 暂停冻结世界且渲染保留。
+
+### P7 触屏适配（改：core/input.js 增 attachTouch；改：ui/hud.js、ui/cardSelect.js、ui/overlays.js 命中区）
+- 实现：检测触摸设备显示虚拟摇杆（左半屏）；手牌/卡牌/按钮全部支持触摸点击（逻辑坐标命中）；按钮命中区放大到 ≥44 逻辑像素；横竖屏均用 letterbox 兼容，超大屏自动限制最大缩放。
+- 验证：手机/平板浏览器打开：摇杆移动、点击选卡、点击出牌、点击结算"再来一局"全流程可玩；无鼠标也可通关一局。
+- 验收清单：□ input.js 仍是对 game/ui 的唯一接口 □ 键盘与触屏可混用 □ 竖屏可玩（虽为横屏设计）□ 无 300ms 点击延迟（touch-action 处理）。
+
+### P8 打磨（新建：core 粒子或并入 floater；systems/audio.js；改：game.js、hud.js）
+- 实现：WebAudio 合成音效（射击/受击/升级/出牌/Boss 警告，振荡器+噪声，无音频文件）；粒子（击杀爆散、升级光圈）；性能核查（对象池覆盖率、离屏剔除、draw 批量化）；已知问题清单文档化（注释或 plans 追加）。
+- 验证：Chrome DevTools 性能面板 30 分钟无帧率衰减；音效开关默认开、可静音；全阶段回归。
+- 验收清单：□ 60fps 稳定（中端机）□ 音效全合成无外部文件 □ R1 决议落地（见 §7）□ 裸中文扫描通过 □ 已知问题清单更新。
+
+---
+
+## 6. 验收总则（每阶段通用）
+1. 控制台零报错零警告。
+2. `rg "[\u4e00-\u9fff]" src/ index.html` 仅命中 `zh-CN.js` 与注释。
+3. 无外部网络请求（DevTools Network 面板为空，除 localhost 本身）。
+4. 每阶段结束给出：打开方式 + 3~5 条肉眼可验证的现象清单。
+
+---
+
+## 7. 已知风险与开放问题
+
+| # | 风险/问题 | 影响 | 建议方案 |
+|---|---|---|---|
+| R1 | **ES 模块 + file:// 双击运行冲突**：Chromium/Firefox 对 `file://` 的 module 脚本强制 CORS，双击 index.html 会白屏报错。这是浏览器安全限制，非代码问题。 | 硬约束 1 与 ES 模块要求冲突 | 三选一：(a) 交付时附一行启动说明 `py -m http.server`（推荐，零改动）；(b) P8 追加"打包成单文件内联 module"的可选产物（手工内联，不算构建工具）；(c) 放弃 ES 模块改传统 script 全局命名空间（违反约束，不推荐）。**需用户在 P8 前拍板**，P1~P7 一律按 ES 模块 + 本地服务器开发。 |
+| R2 | 无限平面 + 大量实体（敌人>300、射弹、飘字）性能 | 帧率下降 | 对象池 + 圆形粗筛碰撞 + 只更新相机视口内实体；P3 起持续压测。 |
+| R3 | 手牌"手动打出"与幸存者节奏的张力：战斗中低头找牌可能被打 | 体验风险 | 手牌栏常驻 HUD 底部、数字键 1~6 盲打；出牌不暂停世界（与选卡暂停区分）；若 P5 试玩反馈差，备选：出牌瞬间短暂子弹时间（config 可调）。 |
+| R4 | 手牌上限 6 满时升级选卡的冲突规则 | 规则空白 | 当前假设：仍可三选一但选中的牌进"待置换区"，打出一张后方可置入；若用户不喜欢可简化为"满则弃新牌并飘字提示"。**开放问题，P4 前确认**。 |
+| R5 | 数值平衡（经验曲线、刷怪密度、卡牌数值）无外部参照 | 单局时长漂移 | 全部数值集中 config.js + cards.js，P6 后做 3 轮试玩调参；不引入任何框架。 |
+| R6 | WebAudio 自动播放策略（浏览器要求用户手势后才能出声） | 音效无声 | 在首次点击/按键的 handler 里 resume AudioContext；P8 处理。 |
+| R7 | localStorage 在 file:// 下部分浏览器按 origin 隔离 | 记录丢失 | 与 R1 同解：本地服务器下稳定；file:// 下至少不报错（try/catch 包裹）。 |
+
+开放问题汇总（不阻塞 P1~P3，阻塞点已标注）：
+1. R1 的最终决议（推荐 a）。
+2. R4 手牌满时的换牌规则（P4 前确认）。
+3. 敌人种类扩展节奏：P3 只做 1 种怪是否可接受，还是 P3 就要 3 种（影响 P3 工作量）。
+
+---
+
+## 8. 里程碑对应
+- M1（P1~P2）：能动、能看、中文 HUD。
+- M2（P3~P4）：核心循环成立（杀怪→升级→选卡）。
+- M3（P5~P6）：完整一局可玩可死可结算。
+- M4（P7~P8）：双端可玩、打磨收尾。
+
+---
+
+## 9. 地牢系统（2026-12-24 追加）
+
+### 第 1 阶段：单房间清怪开门（纯逻辑模块，Node 可独立测试）
+- 范围：房间生成器（矩形墙体 + 地面 + 单个出口门）、波次控制器、门状态机。不接渲染与操作接线（属后续接线阶段）。
+- 文件：`src/dungeon/room.js`、`src/dungeon/waves.js`、`src/dungeon/door.js`、`tests/dungeon.test.mjs`、`src/data/zh-CN.js`（新增 dungeon.* 键）、`package.json`（test 脚本）。
+- 规则：
+  - 进入房间后按波次刷怪；上一波全灭才刷下一波；全部波次清空 → phase=cleared。
+  - 房间内仍有敌人 → 门关闭、不可通行；全清 → 门自动开启、变色，并一次性输出中文提示「本层已清空，可进入下一层」。
+  - 无自动进层：cleared 后 tick/击杀均不推进楼层，必须玩家显式行动。
+  - 相机钳制在房间边界内；房间外不可通行（isWalkable / clampCamera）。
+- 验收清单：
+  - [x] 房间生成：5 段矩形墙 + 地面 + 东侧单门
+  - [x] 波次顺序刷新（部分清怪不刷下一波）
+  - [x] 门状态机：敌在关闭 / 全清开启 + 变色 + 提示仅一次
+  - [x] 不自动进入下一层
+  - [x] 相机钳制与房外阻挡
+  - [x] 文案全部走 zh-CN 表（代码零裸中文）
+  - [x] node --test 用例通过
+- 已知限制：未接入游戏主循环（渲染/移动/相机/提示 UI 为后续接线阶段）；刷怪点仅规划坐标、不创建实体；跨层推进未实现。
+
+### 第 2 阶段：经验与装备掉落（纯逻辑模块，Node 可独立测试）
+- 范围：掉落判定（两段式）、掉落物地图上限、独立装备栏、拾取结算逻辑。不动房间/波次/门文件；游戏主循环接线仍属后续阶段。
+- 文件：`src/dungeon/drops.js`、`src/dungeon/equipment-slots.js`、`src/data/equipment.js`、`src/config.js`（DROP_CONFIG 平衡表）、`src/data/zh-CN.js`（equipment.* 键）、`tests/dungeon-drops.test.mjs`。
+- 规则：
+  - 小怪死亡两段式判定：先以 dropChance=0.53 判定是否掉落，再按权重 gem:45 / equipment:8 判定类型 → 净比率＝经验宝石 45%、装备 8%、不掉落 47%；数值全部集中在 config.js 的 DROP_CONFIG。
+  - 装备与卡牌为两套独立数据结构：卡牌用于升级三选一构筑；装备走独立装备栏（上限 6），满栏拾取时装备留在地面并输出「装备栏已满」。
+  - 地图掉落物上限 120：超限时移除最旧经验宝石腾位，永不移除未拾取装备；全为装备时新掉落不生成。
+  - 经验宝石拾取复用现有 systems/xp.js 的 addXp 累加经验并返回升级数，游戏层据此触发现有三选一界面；装备拾取输出中文「[品质] 名称 — 说明」。
+- 验收清单：
+  - [x] 两段式掉落判定，净比率 45% / 8% / 47%（确定性分支 + 种子分布验证）
+  - [x] 掉落数值集中于 DROP_CONFIG 平衡配置表
+  - [x] 装备与卡牌两套数据结构；独立装备栏、上限 6、满栏中文提示且装备不消失
+  - [x] 掉落物上限 120：超限移最旧宝石、不移装备、全装备时拒绝新掉落
+  - [x] 宝石拾取复用 addXp 并报告升级数（对接现有三选一界面）
+  - [x] 装备拾取显示中文品质/名称/说明；全部掉落文案入 zh-CN 表，代码零裸中文
+  - [x] node --test 用例通过；未触碰房间/门/波次逻辑
+- 已知限制：装备 stats 本阶段仅入库不生效（应用属后续接线阶段）；掉落渲染、拾取范围、UI 横幅属游戏接线阶段；装备品质抽取为均匀分布；Boss 掉落复用同一判定、未单独定义。
+
+### 第 3 阶段：多层线性推进（纯逻辑模块，Node 可独立测试）
+- 范围：FloorRun 层级推进控制器（第 1~5 层线性、无分支）、统一关卡事件、层间切换清理（销毁敌人/未拾取掉落、保留已拾取装备）、层级难度曲线、层数标签接入 HUD。房间/波次/门/掉落模块仅被组合引用、不修改。
+- 文件：`src/dungeon/floors.js`、`src/config.js`（FLOOR_CONFIG 难度曲线）、`src/data/zh-CN.js`（dungeon.floor/enterNext/finished）、`src/ui/hud.js`（drawFloorLabel）、`tests/dungeon-floors.test.mjs`。
+- 规则：
+  - 普通层第 1~5 层线性推进；清完当前层开门（复用门状态机），玩家显式 confirmNextFloor 才进入下一层，无自动进层。
+  - 进入新层时销毁上一层敌人与全部未拾取掉落（经验宝石、地面装备），保留已拾取装备（装备栏跨层持久）；清空引用并发 floor:exit 避免对象泄漏。
+  - 统一关卡事件：run:start / floor:enter / floor:cleared / floor:exit / run:finished，仅 emit，不触碰 DOM。
+  - 难度曲线集中在 FLOOR_CONFIG：enemyCountPerWave(f)=4+2(f-1)、hpMul(f)=1+0.3(f-1)、speedMul(f)=1+0.06(f-1)，随层单调递增。
+  - 层数标签「第 {n} 层」走 zh-CN 表，HUD 由 drawFloorLabel 绘制。
+- 验收清单：
+  - [x] 第 1~5 层线性推进、手动确认进入、不自动进层
+  - [x] 进层销毁上一层敌人与未拾取经验、保留已拾取装备、无对象泄漏
+  - [x] 统一关卡事件、不直接操作 DOM
+  - [x] 难度曲线（数量/血量/移速）集中平衡配置表、随层单调递增
+  - [x] 层数标签接入中文 HUD（zh-CN 表 + drawFloorLabel）
+  - [x] node --test 用例通过；未修改房间/波次/门/掉落文件
+- 已知限制：画布主循环接线（实体渲染、战斗伤害、拾取范围、确认按钮 UI）属后续阶段；「普通层」暗示的特殊层型（精英/Boss 层）未做；各层房间尺寸相同；宝石价值为常量（FLOOR_CONFIG.gemValue）。
+
+### 第 4 阶段：每层分支生成（纯逻辑模块，Node 可独立测试）
+- 范围：分支入口生成（每层 2~3 条矩形通道/门）、分支信息中文展示、分支选择（暂停世界、不销毁房间、兄弟分支不可返回）、分支差异（怪物组合/精英词缀/掉落倾向）全部走配置表。drops/waves 内部实现不动（仅引用其导出函数）。
+- 文件：`src/dungeon/branches.js`、`src/dungeon/floors.js`（接线）、`src/config.js`（BRANCH_CONFIG/ELITE_AFFIXES/enemyBaseDmg）、`src/data/zh-CN.js`（branch.* 键）、`tests/dungeon-branches.test.mjs`。
+- 规则：
+  - 第 1~5 层每层清空后生成 2~3 条分支入口（矩形通道），每条预生成中文信息「名称：说明」（骷髅回廊：近战怪物较多 / 炼金密室：远程怪物较多 / 宝物墓道：装备掉落率提高，怪物更强）。
+  - 分支差异来自 BRANCH_CONFIG 模板：怪物组合（melee/ranged 权重）、精英词缀（ELITE_AFFIXES：swift/tank/fierce）、掉落倾向（dropBias.equipment）、stat 倍率（statMul），无硬编码。
+  - 玩家靠近入口（isNearBranch 纯判定）按确认键或点击后 selectBranch：暂停世界推进（isWorldPaused）、不销毁当前房间；兄弟分支锁定不可返回（reason: locked）。
+  - confirmNextFloor 后下一层敌人按所选分支的组合/词缀/倍率生成、掉落应用装备偏置；未选分支时按原线性规则推进（Phase 3 兼容）。
+- 验收清单：
+  - [x] 每层清空后生成 2~3 条分支入口，中文信息预生成
+  - [x] 不同分支对应不同怪物组合/精英词缀/掉落倾向，全部走配置表
+  - [x] 靠近入口 + 确认/点击选择；已选分支的兄弟分支不可返回
+  - [x] 分支选择暂停世界推进、不销毁当前房间
+  - [x] drops/waves 内部实现零改动
+  - [x] node --test 用例通过（含 Phase 1~3 全部回归）
+- 已知限制：入口渲染、靠近检测与确认键/点击输入属游戏接线阶段（isNearBranch 提供纯判定）；分支模板固定 3 个、随机抽取 2~3 条；templateIds 为确定性注入接口（测试/种子局用）。
+
+### 第 5 阶段：Boss 层与三轮通关（纯逻辑模块，Node 可独立测试）
+- 范围：CampaignRun 战役编排——第 5 层清空后开 Boss 门、Boss 层单场 Boss 战（无分支）、Boss 必掉装备（中文品质/说明）、「第 N 次 Boss 战」计数、三轮地牢（层数重开 + 难度递增）、累计 3 次 Boss 击杀 → 「通关成功」结算（用时/击杀/装备/卡组）、血量归零 → 「血量不足，挑战失败」结算并可重开。
+- 文件：`src/dungeon/campaign.js`、`src/dungeon/floors.js`（仅加法注入 difficultyMul 参数，默认 1）、`src/config.js`（BOSS_CONFIG/ROUND_CONFIG/roundDifficulty）、`src/data/zh-CN.js`（campaign.* 键）、`tests/campaign.test.mjs`。
+- 规则：
+  - 第 5 层清空 → BOSS_DOOR_OPEN 事件，enterBossFloor() 显式进入；进入时销毁上一层（敌人/未拾取掉落）；Boss 层无分支、单场 Boss 战。
+  - Boss 血量随轮次递增：baseHp × (1 + hpMulPerRound × (round-1))；击败必掉 ≥1 件装备，附中文「[品质] 名称 — 说明」；装备栏有空位时自动拾取，满栏则留在地面并随终局清理销毁。
+  - 击败记「第 {n} 次Boss战」；未满 3 次 → nextRound() 显式开启下一轮（层数从 1 重开，数量/血量/移速按 roundDifficulty 递增）；累计 3 次 → 胜利结算。
+  - damagePlayer 使血量 ≤0 → 失败结算（restart() 重开）；结算含用时、击杀数、获得装备（带说明）、卡组。
+  - 掉落/波次/房间/门/分支内部零改动；floors.js 仅加 difficultyMul 注入参数（默认 1，Phase 3/4 行为不变）。
+- 验收清单：
+  - [x] 第 5 层清空开 Boss 门；Boss 层单场 Boss 战、无分支
+  - [x] Boss 必掉 ≥1 件装备并显示中文品质与说明
+  - [x] 「第 N 次Boss战」计数；败后下一轮层数从 1 重开且难度递增
+  - [x] 累计 3 次 Boss 击杀 → 「通关成功」结算（用时/击杀/装备/卡组）
+  - [x] 血量归零 → 「血量不足，挑战失败」结算、可重开
+  - [x] Boss 轮次与通关判定 Node 独立测试，node --test 通过（含 Phase 1~4 回归）
+- 已知限制：Boss 层渲染、Boss AI/移动、血条与结算界面 UI 属游戏接线阶段；卡组由游戏层经 recordCard 记录（与选卡界面接线属接线阶段）；Boss 无技能/阶段，仅为血量容器；nextRound 为显式调用（游戏层可在击败反馈后自动触发）。
+
+### 第 6 阶段：暂停与结算界面（UI 模块：只读状态 + 输入抽象层事件路由，Node 可测试）
+- 范围：地牢暂停面板（Esc）、通关/失败结算界面；全部中文走 zh-CN 表；UI 只读取状态，交互经输入抽象层事件路由返回动作 ID，由游戏层执行。
+- 文件：`src/ui/dungeon-ui.js`、`src/data/zh-CN.js`（campaign.bossFloor/buildLabel/equipmentOwned/controlsLabel/controls/noCards/noEquipment）、`tests/dungeon-ui.test.mjs`。
+- 规则：
+  - 暂停面板：当前轮次+层数（Boss 层显示「Boss 层」）、当前构筑卡牌（聚合 ×n）、已获得装备（品质/名称/说明）、操作说明、继续/重新开始按钮。
+  - 结算界面：通关「通关成功」/ 失败「血量不足，挑战失败」，均含用时/击杀/Boss 次数/抵达轮次/装备/卡组与「重新开始」按钮（Enter 或点击）。
+  - 交互路由：routePauseAction/routeSettlementAction 消费 Esc/点击/确认事件，返回 "resume"/"restart"/null，绝不修改 run 状态。
+- 验收清单：
+  - [x] 暂停面板含层数、构筑卡牌、装备、操作说明，全中文走 zh-CN 表
+  - [x] 通关/失败结算界面补齐，均支持重开
+  - [x] UI 层只读（绘制与路由后状态快照不变）
+  - [x] 交互经输入抽象层事件传递（假输入可测）
+  - [x] node --test 通过（含 Phase 1~5 全部回归）
+- 已知限制：未接线进 game.js 主循环（Esc→暂停→绘制→执行动作的运行时装配属接线阶段）；结算布局面向常规卡组规模，极端长列表可能拥挤按钮；Boss 层暂停显示轮次+「Boss 层」（无层数编号）。
+
+### 第 7 阶段：输入接入与真机验证（输入抽象层完备 + 设备适配 + LAN 访问）
+- 范围：输入抽象层补齐 MoveInput / ConfirmInput / CancelInput / CardSelectInput 四通道；电脑端 WASD/方向键移动、E/空格/回车确认（分支门进入等）、Esc 取消、鼠标点击 UI；手机端虚拟摇杆移动、触屏确认/取消按钮、横屏优先提示、letterbox 等比缩放不失真、禁用双击缩放；局域网真机访问（0.0.0.0 监听 + 输出手机 URL）。战斗/房间/掉落/Boss 轮次模块零改动。
+- 文件：`src/core/input.js`（通道化 + E 键 + 触屏按钮 + handleKeyDown/handleTouchButton 提取为 Node 可测纯逻辑）、`src/ui/hud.js`（drawTouchButtons/drawOrientationHint，加法）、`src/main.js`（横屏提示调用）、`index.html`（touch-action: manipulation）、`src/data/zh-CN.js`（ui.* 键）、`package.json`（dev --bind 0.0.0.0 + lan 脚本）、`tools/lan-url.mjs`、`tests/input.test.mjs`。
+- 规则：
+  - 四通道共用同一 Input 实例：MoveInput（键盘+摇杆统一归一化向量）、ConfirmInput（空格/回车/E + 触屏确认钮）、CancelInput（Esc + 触屏取消钮）、CardSelectInput（数字键 1~9 + 指针点击）。
+  - 触屏按钮按逻辑坐标命中、优先于右半区点击；首次触摸后（touchActive）绘制按钮。
+  - 竖屏显示「建议横屏游玩」提示条；canvas 以 min-scale letterbox 等比缩放（不失真）；viewport user-scalable=no + body touch-action:manipulation 禁用双击缩放。
+  - LAN：python http.server --bind 0.0.0.0；`npm run lan` 输出 http://电脑IP:8080；手机同一 Wi-Fi 直接打开。
+- 验收清单：
+  - [x] 四通道由键盘/鼠标与摇杆/触屏共同喂入，Node 可测
+  - [x] E/空格/回车 → ConfirmInput；Esc → CancelInput；数字键 → CardSelectInput
+  - [x] 触屏确认/取消按钮喂入同一通道；虚拟摇杆喂入 MoveInput
+  - [x] 双击缩放禁用；letterbox 缩放不失真；横屏提示
+  - [x] LAN 0.0.0.0 监听、输出手机 URL
+  - [x] 战斗/房间/掉落/Boss 轮次模块零改动；npm test 全绿（含 Phase 1~6 回归）
+- 已知限制：分支门「靠近+确认进入」需地牢接线阶段消费 ConfirmInput（isNearBranch/selectBranch 已就绪并测试），本阶段完成输入通道与真机访问；触屏按钮位置固定右下；Windows 防火墙可能需手动放行私有网络。
+
+### 第 8 阶段：地牢接线进主循环（场景装配 + 游戏状态接线）
+- 范围：DungeonScene 场景模块（移动碰撞/相机钳制/敌人追踪/战斗/掉落/分支与 Boss 门确认/轮次渲染）+ game.js 地牢状态接线（startDungeon/updateDungeon/暂停/结算/选卡回环）+ 菜单「地牢模式」按钮。地牢逻辑模块（campaign/floors/branches/drops/door/waves/room/equipment）零改动、仅组合引用。
+- 文件：`src/dungeon/scene.js`（新增）、`src/game.js`（dungeon 状态接线）、`src/ui/overlays.js`（菜单地牢按钮）、`src/data/zh-CN.js`（menu.dungeon/campaign.nextRoundHint）、`tests/dungeon-scene.test.mjs`（新增）。
+- 规则：
+  - 菜单「地牢模式」→ startDungeon()：CampaignRun + DungeonScene，状态 "dungeon"。
+  - 场景消费四输入通道：MoveInput 驱动移动（isWalkable 碰撞 + clampCamera）、ConfirmInput 用于分支/Boss 门/轮次推进、Esc 暂停（dungeon-ui 面板 + routePauseAction）、选卡/出牌复用现有 CardEngine 与三选一界面（宝石 → addXp → pendingLevels → cardSelect，chooseCard 回 dungeon）。
+  - 敌人战斗：场景内武器开火（复用 calcDamage/updateProjectile/updateGem 纯函数），击杀经 campaign.killEnemy（波次推进+掉落），Boss 伤害经 campaign.hitBoss；荆棘/爆裂天赋在场景生效。
+  - 胜利/失败：campaign 事件 → scene.result → 状态 "over" → drawVictoryScreen/drawFailureScreen → routeSettlementAction 重开或 Esc 回菜单。
+- 验收清单：
+  - [x] 无头模拟完整三轮通关（每轮 5 层+分支+Boss 门+3 次 Boss → 「通关成功」结算）
+  - [x] 宝石拾取 → 经验 → 升级信号 → 三选一选卡回环
+  - [x] 装备拾取 → 装备栏；满栏提示文案
+  - [x] Esc 暂停面板（dungeon-ui）继续/重开路由
+  - [x] 玩家死亡 → 「血量不足，挑战失败」结算、可重开
+  - [x] 地牢逻辑模块零改动；npm test 全绿（含 Phase 1~7 回归）
+- 已知限制：敌人/Boss 为简单几何视觉（无 sprite 差异）；Boss 无技能/阶段；分支门点击命中用屏幕→世界换算（依赖 letterbox）；场景战斗为独立实现（保证 combat.js 零改动），数值共享配置表。
+
+---
+
+## 10. 装备系统（2026-12-24 追加）
+
+### 第 1 阶段：具体效果、丢弃与悬停详情（逻辑 + UI 模块，Node 可独立测试）
+- 范围：装备携带真实生效效果（统一效果接口 onEquip/onUnequip/onAttack/onHit）；独立装备管理器（拾取/丢弃事件、套装激活）；稀有度四档（颜色/权重集中配置表、掉落概率挂钩）；装备栏 UI（悬停/键盘选择小窗、右键/拖出丢弃 + 二次确认）。房间/波次/Boss 轮次/技能卡零改动。
+- 文件：`src/dungeon/equipment-effects.js`（新增）、`src/dungeon/equipment-manager.js`（新增）、`src/ui/equipment-ui.js`（新增）、`src/data/equipment.js`（11 件装备表重写）、`src/config.js`（EQUIP_QUALITY/EQUIP_SETS）、`src/data/zh-CN.js`（equipment.* 文案）、`src/dungeon/drops.js`（pickEquipmentId 稀有度加权）、`src/core/input.js`（右键 + [ ] 选择通道）、`src/dungeon/scene.js`（装备接线）、`tests/equipment.test.mjs`（新增）、既有装备断言更新。
+- 规则：
+  - 效果接口：flatDamage/critRate/damageReduction 三种处理器各实现 onEquip/onUnequip/onAttack/onHit；拾取与丢弃都走 manager 事件 + 钩子，不绕过。
+  - computeAttack：base×dmgMul → 效果钩子加平添/暴击 → 暴击判定（上限 60%）→ ×2 → 取整；computeIncoming：钩子减伤、保底 1。
+  - 套装：EQUIP_SETS 阈值（龙裔 2/3 件、暗影 2 件），按已装备数量自动激活/失效，效果走同一钩子接口。
+  - 稀有度四档：common 55 / rare 30 / epic 12 / legendary 3 权重，颜色集中 EQUIP_QUALITY；掉落先定稀有度再档内选件（传说明显更低）。
+  - 丢弃：右键装备格或拖出装备格 → 二次确认「确定丢弃该装备？」→ 确定丢弃 / 取消；悬停（鼠标或 [ ] 键盘选择）弹小窗：名称/稀有度/数值效果/系列+数量/已激活套装效果/描述，随光标且不越界。
+- 验收清单：
+  - [x] 装备效果真实生效（攻击/暴击/减伤），拾取后立即作用
+  - [x] 统一效果接口 onEquip/onUnequip/onAttack/onHit，不写在 UI 层
+  - [x] 栏位上限 + 满栏「装备栏已满」
+  - [x] 右键/拖出丢弃 + 二次确认；拾取与丢弃走同一事件集
+  - [x] 悬停/键盘选择小窗全字段、随光标不越界
+  - [x] 稀有度四档颜色集中配置表；掉落概率挂钩稀有度（传说明显更低，统计验证）
+  - [x] 房间/波次/Boss 轮次/技能卡零改动；npm test 全绿
+- 已知限制：装备仅在地牢模式生效（幸存者模式不产生装备）；丢弃确认框不暂停世界；装备效果限战斗三类（攻击/暴击/减伤），无生命/移速类；小窗为固定尺寸布局，极端长文本可能溢出。
+
+### 第 2 阶段：系列羁绊（2026-12-25 追加）
+- 范围：系列/羁绊配置表（成员、阈值、效果全部配置驱动）；新增独立羁绊计算模块（纯逻辑、Node 可独立测试）；稀有度↔阈值平衡规则（普通 2 件 / 史诗 3 件 / 传说 4 件激活，越稀有要求越多、效果越强）；新效果类型 damagePercent（攻击力%）与 critDamage（暴击伤害%）经统一钩子真实生效；装备变动立即重算羁绊并以中文飘字提示激活/失效；悬停小窗显示同系列已持有列表与下一档差额；暂停面板新增「当前羁绊」区域。技能卡/房间/波次/Boss 轮次零改动。
+- 文件：`src/config.js`（SERIES / SERIES_TIER_RULES，移除 EQUIP_SETS）、`src/data/equipment.js`（12 件，成员资格归口 SERIES.members，新增 oathBlade）、`src/dungeon/bonds.js`（新增）、`src/dungeon/equipment-effects.js`（damagePercent/critDamage 处理器 + critMult）、`src/dungeon/equipment-manager.js`（羁绊重构 + bondActivate/bondDeactivate 事件）、`src/ui/equipment-ui.js`（小窗羁绊块）、`src/ui/dungeon-ui.js`（当前羁绊区域）、`src/data/zh-CN.js`（series.* / bond.* / 新效果文案 / oathBlade）、`src/dungeon/scene.js`（羁绊飘字接线）、`tests/bonds.test.mjs`（新增）、`tests/equipment.test.mjs`（更新）。
+- 规则：
+  - 每件装备至少属于一个系列（成员资格支持一件多系列）；所有武器必然挂系列；成员资格由 SERIES.members 集中管理，代码零硬编码系列逻辑。
+  - 四系列：炼金工坊（common，2 件）、星界回响（rare，2/3 件）、龙之心（epic，3 件：攻击力 +15% 与攻击 +6）、暗影誓约（legendary，4 件：攻击力 +25%、暴击伤害 +50%、攻击 +12）。每系列首阈值等于其稀有度档 baseCount（SERIES_TIER_RULES：common 2 / rare 2 / epic 3 / legendary 4）；羁绊强度随稀有度单调递增（effectScore 2 < 8 < 21 < 87，测试验证）。
+  - 羁绊效果真实生效：damagePercent 乘算攻击力、critDamage 提升暴击倍率（默认 2×），与第 1 阶段三类效果共用 onAttack/onHit 钩子；结算顺序为装备效果先、羁绊效果后。
+  - 拾取/丢弃/Boss 掉落同步（syncFromSlots）立即重算羁绊；阈值达成/失效 emit bondActivate/bondDeactivate（含系列、阈值、当前件数），场景转为中文飘字「龙之心 3/3 已激活」/「龙之心 效果已失效」。
+  - 悬停小窗羁绊块：系列名（已持有件数）、已持有同系列装备列表、已激活羁绊效果、「还差 N 件凑成下一档」；小窗高度 232→300 容纳羁绊信息。暂停面板「当前羁绊」区域显示各系列持有数、激活效果与差额件数。
+- 验收清单：
+  - [x] 每件装备、每把武器至少属于一个系列（配置 + 测试断言，itemsWithoutSeries 为空）
+  - [x] 系列成员、阈值、效果全部配置驱动（SERIES + SERIES_TIER_RULES + validateSeriesConfig，零硬编码）
+  - [x] 稀有度↔阈值规则（普通 2 / 史诗 3 / 传说 4）且羁绊强度随稀有度单调递增
+  - [x] 羁绊效果真实生效（damagePercent/critDamage 经钩子进入战斗计算，单测覆盖乘算/暴击倍率/叠加顺序）
+  - [x] 装备变动立即重算羁绊；激活/失效中文飘字提示（场景接线 + 事件测试）
+  - [x] 小窗显示已持有列表与下一档差额；暂停面板「当前羁绊」区域
+  - [x] node --test 覆盖：件数不足不激活 / 阈值刚好激活 / 卸下一件失效 / 多系列同时生效（99/99 全绿，含第 1 阶段回归）
+- 已知限制：灼烧类持续效果（灼烧叠加/龙息爆发）未实现，示例羁绊简化为攻击力%/暴击伤害/攻击加成即时生效；效果按激活顺序结算（装备先、羁绊后），百分比与平添结果依赖顺序；小窗仍为固定 360×300 布局，多系列或极长持有列表可能溢出；rare 档与 common 档共用 baseCount=2（示例仅锚定普通/史诗/传说）；「龙之心」系列按示例成员表不含同名装备 dragonHeart（该件属星界回响），系列名与装备名存在展示重名。
+
+## 11. 技能卡系统改造（2026-12-25 追加）
+
+### 第 1 阶段：固定 6 技能、同名升级至 3 级、移除与复用（逻辑 + UI，Node 可独立测试）
+- 范围：升级三选一卡池固定 6 种技能卡（无第 7 种）；技能栏 6 槽与技能一一对应；选中已拥有同名技能→同槽升 1 级（最高 3 级，满级再选提示「该技能已达最高等级」）；右键技能槽或选中槽后按 Delete/D 键→中文二次确认「确定移除该技能？」→清空槽位与效果+飘字「已移除技能：XXX」，槽位可从 1 级重选；技能效果按配置表分级真实生效并可叠加；暂停面板新增「当前技能（6 槽）」区域；结算界面显示本局技能。装备/羁绊/房间/波次/Boss 轮次模块零改动（战斗复用 player.weapons 与 stacks 既有接口，combat.js/scene.js 战斗代码零改动）。
+- 文件：`src/config.js`（SKILL_CONFIG；移除 HAND_MAX/WEAPON_SLOTS/RARITY_WEIGHTS）、`src/data/skills.js`（新增，6 技能表：名称 key/类型/行为/图标色/分级数值）、`src/systems/skills.js`（新增 SkillSystem：槽位一一对应、drawOptions、pick 升级/满级拒绝、remove、applyAll 武器同步+被动 stacks）、`src/entities/player.js`（recompute 改为读取技能配置表数值；修复 heal 语义）、`src/core/input.js`（Delete/D → consumeSkillRemove 通道）、`src/ui/skill-ui.js`（新增：技能栏、命中、移除确认框与路由）、`src/ui/hud.js`（手牌栏→技能栏+技能计数摘要）、`src/ui/cardSelect.js`（三选一改为技能卡：图标/类型/名称/描述/等级状态）、`src/ui/dungeon-ui.js`（暂停面板「当前技能（6 槽）」区域；暂停按钮下移避免拥挤）、`src/ui/overlays.js`（幸存者结算显示本局技能）、`src/game.js`（SkillSystem 接线、chooseSkill、技能槽输入路由：数字键 1~6/点击选槽、右键与 Delete/D 移除、确认框消费）、`src/data/zh-CN.js`（skill.* 块；移除 card.* 与手牌相关键）、删除 `src/data/cards.js` 与 `src/systems/cards.js`、`tests/skills.test.mjs`（新增）、既有测试与 `tools/smoke-test.mjs` 更新。
+- 规则：
+  - 6 技能：飞刀/鞭扫/守护光环（武器：projectile/arc/aura 行为）+ 迅捷之靴/强韧体魄/锐利研磨（被动：移速/生命上限/伤害）；名称、描述、效果、图标标识全部走 zh-CN 文案表与 data/skills.js 配置表，代码零硬编码。
+  - 槽位与技能一一对应（槽 i ↔ SKILLS[i]）：未习得→选入 1 级（飘字「习得技能：XXX」）；已拥有→同槽升 1 级（飘字「技能升级：XXX 升至 N 级」）；3 级满级再选→「该技能已达最高等级」；6 槽满后任何选取只可能是升级或满级拒绝，不会出现第 7 槽。
+  - 效果真实生效且随等级叠加：武器参数按级取值（飞刀伤害 10/14/18、弹数 1/1/2 等），升级保留开火计时；被动经 stacks 缩放（移速 +10%/级、生命上限 +20/级且习得即回复 20、伤害 +10%/级），数值全部定义在配置表。
+  - 移除：右键技能槽，或数字键/点击选中槽后按 Delete/D → 二次确认 → 确定后清空槽位与全部对应效果、飘字提示；槽位可再次选入同名技能并从 1 级开始；Esc/取消关闭确认框。
+  - 技能与装备两套系统：技能只来自升级三选一，装备只来自怪物掉落；技能叠加只影响技能槽，不触碰装备栏与套装羁绊（测试验证 manager 事件零触发、id 空间不相交）。
+- 验收清单：
+  - [x] 卡池固定 6 种，三选一从 6 种中抽 3 个互异技能，无第 7 种
+  - [x] 6 槽一一对应；同名升级飘字「技能升级：XXX 升至 2 级」；满级拒绝提示
+  - [x] 右键/Delete/D 移除 + 中文二次确认 + 飘字「已移除技能：XXX」；槽位可从 1 级复用
+  - [x] 技能效果真实生效并按级叠加（数值配置表驱动）；暂停面板「当前技能（6 槽）」与各自等级
+  - [x] 技能/装备两系统隔离，技能叠加不触发套装羁绊
+  - [x] node --test 覆盖：同名升到 3 级、3 级后重复选取被拒、移除后槽位可复用、6 槽满时选取处理（112/112 全绿，含装备羁绊与地牢全部回归）
+- 已知限制：D 键与 WASD 右移共用——选中技能槽后按 D 移动会弹出移除确认（Esc/取消可关闭，属需求指定绑定的固有代价）；幸存者模式暂停仍为简洁面板（不列技能，地牢暂停面板已显示）；旧天赋机制（爆裂/荆棘/会心）随旧卡池移除，combat.js 中对应 stacks 分支成为不触发的保留代码；装备确认框打开期间技能移除被抑制（反之亦然），避免双确认框叠加；小窗/确认框布局沿用固定尺寸。
+
+## 12. Boss 之门修复（2026-12-25 追加）
+
+### 第 1 阶段：第 5 层 Boss 之门同源生成、零分支、失败回退（逻辑修复 + 回归测试）
+- 范围：修复两个缺陷——(a) 第 5 层清空后仍调用随机分支生成器（出现骷髅回廊/炼金密室等分支入口）；(b) 「Boss 之门已开启」公告发布时没有对应的 Boss 之门对象（只发公告不建门）。改为：第 5 层清空瞬间生成且仅生成一个 Boss 之门（位于当前房间出口位置），公告与门同源（先建门并确认挂载，再公告）；门创建失败必须报错并回退「门未开启」状态，禁止静默通过。装备/技能卡系统零改动。
+- 文件：`src/dungeon/floors.js`（bossDoor 生命周期：构造/进层/清层重置；最后一层清空走 createBossDoor 而非 generateBranches；创建失败 throw）、`src/dungeon/campaign.js`（_onFinalFloorCleared 校验门存在且 mounted 才切换 bossDoor 状态并发布公告，payload 携带门对象；校验失败 throw）、`src/dungeon/scene.js`（renderRoom 绘制 Boss 之门+中文标识「Boss 层」；Boss 层/轮末绘制竞技场门作为下一轮入口；updateBossDoorConfirm 优先使用 bossDoor.rect）、`tests/boss-door.test.mjs`（新增回归）、`tests/dungeon-branches.test.mjs`（末层测试更新为新行为）。
+- 规则：
+  - 第 1~4 层清空照旧生成 2~3 条分支；第 5 层（普通层最后一层）清空只生成一个 Boss 之门，rect 与房间出口 door 重合，BRANCH_READY 不再触发。
+  - Boss 之门对象：kind/rect/label（zh-CN「Boss 层」）/open/mounted；挂载到 floorRun.bossDoor 与 room.bossDoor 双引用并校验一致；未清空时门不存在且出口碰撞体不可通行（isWalkable doorOpen=false），清空后通道可通行。
+  - 同源保证：createBossDoor 在 FLOOR_CLEARED 事件之前执行；CampaignRun 发布 BOSS_DOOR_OPEN 前校验 door.mounted 与 rect，校验不过 throw「boss-door-missing-at-announcement」且状态保持 floors（门未开启）、零公告；门创建失败 throw「boss-door-create-failed」，同样不静默。
+  - 玩家走到门口按 E/空格（或点击门）进入 Boss 层；Boss 层 floorRun 销毁、分支数为 0，竞技场房间仅含 Boss 与门（roundEnd 时门显示为下一轮入口色）。
+- 验收清单：
+  - [x] 第 5 层清空生成且仅生成 1 个 Boss 之门、分支数 0（BRANCH_READY 仅 4 次）
+  - [x] Boss 层进入后分支数 0、floorRun 销毁
+  - [x] 公告与门同源：公告 payload 携带已挂载门对象；只发公告不建门的路径被校验拦截并报错
+  - [x] 门创建失败：throw 报错、状态回退「门未开启」、零公告（注入失败双路径测试）
+  - [x] 门通道可通行、出口碰撞体、中文标识「Boss 层」；未清空时不可通行（isWalkable 断言）
+  - [x] node --test 回归：117/117 全绿（含战役/场景/分支全部既有测试）；装备与技能卡零改动
+- 已知限制：失败回退依赖 throw 中断（不变量违反属编码错误，正常流程不可达）；RUN_FINISHED payload 的 selectedBranch 字段在末层恒为 null（末层无分支），字段保留以兼容独立 FloorRun 用法；Boss 层竞技场门仅为视觉标识（下一轮入口仍由确认键触发）；门标识复用 campaign.bossFloor 文案「Boss 层」（含空格）。
+
+## 13. 装备拾取修复（2026-12-25 追加）
+
+### 第 1 阶段：掉落可达性、拾取判定与明确反馈（逻辑修复 + 回归测试）
+- 范围：修复「部分装备无法捡取」。排查六项：(a) 拾取迭代中 collect splice 导致跳过相邻掉落物（判定失效）；(b) Boss 掉落生成于 (0,0) 墙体内部、满栏时不可见不可拾取且随 nextRound 销毁（静默丢失）；(c) missing 状态静默无反馈；(d) 掉落点无可行走校验；(e) 拾取半径 24 硬编码偏紧；(f) 同名叠加误判——审计不存在（slots 允许重复），补测试证明。稀有度过滤审计无误拦，补测试证明 12 件全可达。只改掉落物与拾取相关文件；装备栏上限/羁绊重算统一走 manager 事件，不绕过。
+- 文件：`src/config.js`（DROP_CONFIG.pickupRadius 40）、`src/dungeon/drops.js`（新增 resolveDropPoint：可行走校验+重新取点+地板中心兜底）、`src/dungeon/floors.js`（killEnemy 掉落点经 resolveDropPoint）、`src/dungeon/scene.js`（updateDrops 迭代副本修复+Boss 掉落拾取/满栏与 missing 明确飘字+成功「已获得装备：XXX」；onBossDefeated 未拾取 Boss 掉落重定位到 Boss 死亡点附近可行走位置；renderDrops 渲染 Boss 掉落；boss/roundEnd 状态调用 updateDrops；PICKUP_RADIUS 读配置表）、`src/data/zh-CN.js`（equipment.got/missing）、`tests/drop-pickup.test.mjs`（新增回归）。
+- 规则：
+  - 掉落物生成位置必须可行走（isWalkable，玩家半径）：墙体/门外/不可达点一律重新取点（最多 12 次），兜底地板中心；敌人掉落点与 Boss 掉落重定位均走此校验。
+  - 拾取反馈零静默：成功「已获得装备：XXX」；满栏「装备栏已满」（2s 冷却防刷屏，掉落物保留地面）；不可拾取「无法拾取：装备不存在」。
+  - 拾取统一走 manager.pickupFromField：经装备栏上限判定、equip 事件、羁绊立即重算（refreshBonds），悬停小窗每帧从实时 slots 构建自动刷新。
+  - 拾取半径取自 DROP_CONFIG.pickupRadius（40），不再硬编码。
+  - 同帧多个掉落物在半径内时全部可拾取（迭代副本修复）。
+- 验收清单：
+  - [x] 全部稀有度装备各若干件：每件可被拾取（效果生效+小窗刷新）或满栏时给出明确拒绝原因（测试覆盖 12 件×满栏拒绝）
+  - [x] 生成位置断言在可行走区（resolveDropPoint 墙内/门外/房间外/200 随机点 + FloorRun 实际掉落断言）
+  - [x] 拾取判定失效修复：同帧半径内 3 件装备全部拾取（场景级回归）
+  - [x] Boss 掉落不再位于墙体：满栏时重定位到 Boss 死亡点附近、roundEnd 可拾取、场景渲染可见
+  - [x] 满栏/missing 零静默：明确中文飘字；成功飘字「已获得装备：XXX」
+  - [x] 拾取半径配置表化（40）；同名叠加可拾取（含炼金羁绊联动断言）
+  - [x] node --test 回归：128/128 全绿；装备栏上限与羁绊重算不被绕过
+- 已知限制：Boss 掉落重定位/roundEnd 拾取为场景接线，定位逻辑由 resolveDropPoint 单测覆盖（无场景级 Boss 满栏集成测试）；轮次推进（nextRound）仍销毁未拾取的 Boss 掉落——玩家需在 roundEnd 状态自行拾取；同名装备重复计入系列羁绊件数（与第 2 阶段设计一致）；missing 反馈为防御性路径（正常迭代中不可达）；拾取半径放大到 40 后宝石磁吸（90）仍大于装备半径，两者机制独立。
+
+## 14. 技能卡系统改造：解锁库 + 自由装配 + 卡池扩充（2026-12-25 追加）
+
+### 第 1 阶段：从未解锁即隐藏到自由装配（逻辑 + UI + 效果接线，Node 可独立测试）
+- 范围：技能不再初始摊开——初始未拥有任何技能，技能栏只显示空槽与提示「未解锁技能，拾取技能卡后可在此装配」；技能卡成为可拾取掉落物（独立配置 SKILL_DROP_CONFIG + 独立 rng 流，不影响既有装备/宝石掉落序列），拾取后进入「已解锁技能库」且不自动装配；K 键技能面板自由装配/卸下（解锁库与 6 槽完全解耦）；卡池扩充至 13 种（≥12），全部配置驱动、效果真实生效且等级化；暂停面板（地牢+幸存者）显示「已解锁技能库」与「当前装配（6 槽）」。装备羁绊与房间逻辑零改动（扩容背包仅经装备栏上限钩子 isFull(bonus)/add(id, bonus) 生效）。
+- 文件：`src/config.js`（SKILL_DROP_CONFIG、BASIC_WEAPON 初始武器）、`src/data/skills.js`（13 技能表：武器 projectile/arc/aura + 被动 stat + 功能/触发效果，逐级快照）、`src/systems/skills.js`（SkillSystem：unlocked 库 / slots 6 槽 / unlock·equip·unequip·unlockFromField·applyAll 效果聚合）、`src/entities/player.js`（recompute 改读 skillStats）、`src/core/input.js`（K 通道 consumeSkillPanel）、`src/dungeon/drops.js`（pickSkillId、rollDropType/rollEnemyDrop 掉落加成）、`src/dungeon/floors.js`（skillRng 独立流、技能卡掉落、dropChanceBonus/dropRerollChance 二次判定）、`src/dungeon/equipment-slots.js` + `equipment-manager.js`（栏位加成钩子）、`src/dungeon/scene.js`（技能卡拾取、连锁闪电、时间缓步、贪婪吸收、掉落加成同步）、`src/ui/skill-ui.js`（技能栏提示/卸下确认 + 技能面板 overlay 与路由）、`src/ui/cardSelect.js`（三选一改为解锁语义）、`src/ui/dungeon-ui.js` + `overlays.js` + `hud.js`（解锁库/当前装配展示）、`src/game.js`（skillPanel 状态、chooseSkill 改解锁、卸下流程）、`src/data/zh-CN.js`（13 技能名称/描述/三级等级说明 + 全部提示文案）、`tests/skills.test.mjs`（重写）+ 既有测试更新。
+- 规则：
+  - 初始状态：unlocked 空、6 槽全空、技能栏空槽+提示；玩家持有 BASIC_WEAPON 初始武器（非技能卡，保证杀怪→宝石→升级闭环不死锁）。
+  - 解锁 ≠ 装配：技能卡拾取/三选一仅进入解锁库；装配在技能面板（K）点击库条目完成——同名已装配→同槽升 1 级（最高 3 级，满级提示「该技能已达最高等级」），新技能→所选/首个空槽 1 级，6 槽满→「技能栏已满，无法装配」。
+  - 卸下：右键技能槽/面板槽或选中后 Delete/D → 二次确认「确定卸下该技能？」→ 清槽+移除效果+飘字「已卸下技能：XXX」；解锁保留，可重新从 1 级装配。
+  - 13 技能真实效果：飞刀/鞭扫/守护光环（武器按级参数经 player.weapons 双模式生效）；迅捷之靴/强韧体魄/锐利研磨/磁力核心/献祭契约（skillStats 经 recompute 生效，献祭以生命上限换伤害）；扩容背包（装备栏 +1/+2/+3 经拾取上限钩子）；贪婪之触（掉落率+8%/级经 floors 同步、L2 拾取范围、L3 满栏 25% 吸收装备回复生命）；幸运骰（掉落 15/30/45% 二次判定）；连锁闪电（攻击概率跳跃闪电，场景钩子）；时间缓步（受击减速周围敌人，场景钩子）。
+  - 解耦：解锁库/槽位/装配/卸下/等级各自独立；装备拾取/丢弃不触发技能事件（测试断言）；技能 id 与装备 id 不相交。
+  - 文案：13 技能名称/描述/三级等级说明与全部提示走 zh-CN 表；飘字「已解锁技能：XXX，可在技能面板装配」「已卸下技能：XXX」等。
+- 验收清单：
+  - [x] 初始无技能、技能栏空槽+中文提示；基础武器保证闭环
+  - [x] 技能卡掉落进入解锁库且不自动装配（独立配置与 rng 流，既有掉落序列不变）
+  - [x] 6 槽一槽一技能可自由装配；同名同槽升级至 3 级；满级拒绝提示；6 槽满拒绝提示
+  - [x] 右键/Delete/D 卸下 + 二次确认「确定卸下该技能？」+ 飘字；卸下后解锁保留、槽位可从 1 级复用
+  - [x] 13 技能全部配置驱动、效果真实生效且等级化（武器/被动/功能/触发四类钩子，单测覆盖数值）
+  - [x] 暂停面板显示「已解锁技能库」与「当前装配（6 槽）」（地牢+幸存者）
+  - [x] 解耦测试：装备变动零技能事件、id 空间不相交；node --test 139/139 全绿（含装备羁绊/房间/Boss 门全部回归）
+- 已知限制：连锁闪电/时间缓步/贪婪吸收仅在地牢场景生效（幸存者模式 combat.js 未接触发钩子）；幸运骰的「随机事件」落地为掉落二次判定（分支生成属房间逻辑不可动）；贪婪之触 L3「不消耗栏位」落地为满栏时概率吸收装备并回复生命（语义适配，避免改动装备栏内部）；初始武器 BASIC_WEAPON 非技能卡（防死锁设计）；幸存者模式无技能卡掉落（仅地牢 floors 产出），幸存者经三选一解锁；技能面板与暂停面板极端长列表（13 解锁+6 装配+满装备）可能拥挤按钮。
+
+## 15. 掉落曲线调整：稀有度随层数递增（2026-12-25 追加）
+
+### 第 1 阶段：层数稀有度修正配置表 + Boss 稀有度下限（配置 + 判定 + 回归测试）
+- 范围：修复史诗掉率偏低、稀有度不随层数变化。经验掉落整体概率保持 45% 且与层数无关；装备掉落基础概率保持 8%，但装备内部稀有度分布随层数上移（配置表驱动，掉落函数零层数硬编码）；Boss 必掉装备且稀有度下限不低于史诗。只改掉落配置与掉落判定相关文件，装备/技能/房间/羁绊逻辑零改动。
+- 文件：`src/config.js`（EQUIP_QUALITY 权重 55/30/12/3 → 50/28/18/4；新增 DROP_RARITY_BY_FLOOR 每层一档权重覆盖表 + DROP_RARITY_BOSS 仅史诗/传说）、`src/dungeon/drops.js`（baseRarityWeights/rarityWeightsForFloor 表查询；pickEquipmentId(rng, rarityWeights)、rollEnemyDrop(rng, bonus, rarityWeights) 接收权重而非判层）、`src/dungeon/floors.js`（killEnemy 两处 rollEnemyDrop 传入 rarityWeightsForFloor(this.floor)）、`src/dungeon/campaign.js`（Boss 掉落传入 DROP_RARITY_BOSS）、`tests/drop-curve.test.mjs`（新增回归）、`tests/equipment.test.mjs` + `tests/campaign.test.mjs`（权重与 Boss 稀有度断言更新）。
+- 规则：
+  - 经验/装备两判定独立：dropChance 0.53 门 + typeWeights{gem 45, equipment 8} 不变 → 经验净率恒 45%、装备净率恒 8%，与层数无关；稀有度只作用于装备内部的档位选择。
+  - 层数稀有度全走配置表 DROP_RARITY_BY_FLOOR（每层一档）：第 1~2 层普通为主（50/47）；第 3~4 层稀有/史诗明显提高（稀有 32/33、史诗 22/26）；第 5 层史诗/传说进一步提高（史诗 32、传说 14）。掉落函数仅做表查询（rarityWeightsForFloor），无层数 if 判断。
+  - 史诗/传说权重随层数严格单调递增（史诗 18→20→22→26→32→65，传说 4→5→6→7→14→35）；每档四档合计恒 100%。
+  - Boss 层 DROP_RARITY_BOSS = {普通 0, 稀有 0, 史诗 65, 传说 35}：稀有度下限不低于史诗（永不掉普通/稀有），必掉至少 1 件（BOSS_CONFIG.dropCount）。
+  - 基础权重（EQUIP_QUALITY）按示例目标调整为普通 50/稀有 28/史诗 18/传说 4（史诗档相对原配置提高）。
+- 验收清单：
+  - [x] 经验掉落率任意层数恒 45%（±2%，1/2/3/4/5/Boss 各 10000 次模拟断言）；装备基础率恒 8%（±1%）
+  - [x] 稀有度随层数单调递增（史诗/传说配置权重严格递增 + 模拟高稀有占比 1<3<5<Boss）
+  - [x] 四档合计 100%（每层 + Boss + 基础权重断言）
+  - [x] 层数修正全走配置表（rarityWeightsForFloor 表查询测试，掉落函数无层数硬编码）
+  - [x] Boss 必掉装备且稀有度下限 ≥ 史诗（5000 次抽取零普通/稀有 + campaign 测试 epic/legendary 断言）
+  - [x] 经验与装备判定独立互不影响；node --test 149/149 全绿（含既有掉落/装备/羁绊/战役回归）
+- 已知限制：示例「原配置 60/28/10/2」与实际旧配置（55/30/12/3）不符，按示例目标值 50/28/18/4 落地；稀有档权重在第 5 层/Boss 层回落（30/0），单调性仅约束史诗与传说档（符合「史诗与传说权重进一步提高」）；DROP_RARITY_BY_FLOOR 以数字键 1~5 索引，超出表范围的层数回退基础权重（当前 totalFloors=5 不触发）；模拟断言用种子化 rng，统计容差 ±2%/±1% 基于 10000 次抽样。
+
+## 16. 技能拾取升级修复：同名优先升级 + 等级持久化 + 去重迁移（2026-12-25 追加）
+
+### 第 1 阶段：拾取判定重构、等级映射、去重、悬停预览（逻辑 + UI + 回归测试）
+- 范围：修复「捡到相同技能没有升级」Bug。拾取技能卡按唯一 ID 依序判定（未解锁→自动入槽 1 级/满栏入库；已解锁已装配→同槽升级；已解锁未装配→补齐装配保留等级/满栏提示腾槽；满级→拒绝）；等级持久化（卸下不重置、重装保留）；同一技能绝不入两槽 + 启动去重迁移；等级真实生效即时重算；暂停/技能面板显示「Lv.X/3」+ 悬停当前/下一级预览。只改技能拾取/解锁库/技能槽/等级应用相关文件，装备羁绊、房间、掉落生成与 Boss 逻辑零改动。
+- 根因：旧 SkillSystem 槽位存 {id, level} 且等级只存在于槽内——拾取走 unlockFromField 仅「解锁入库」从不升级；卸下即丢失等级；无去重保护。故同名拾取既可能重复解锁、又可能（在面板手动装配时）占用第二空槽，且无任何升级效果。
+- 文件：`src/systems/skills.js`（重写：levels 映射持久化等级、slots 存 ID、gainSkill 四分支判定、equip/unequip/pickupFromField/dedupeSlots、applyAll 读 levels）、`src/ui/skill-ui.js`（slot.id→slot ID、levelLabel 带 max、drawSkillTooltip 悬停预览、skillGainFloaterSpec 共享飘字规格）、`src/ui/hud.js` + `src/ui/dungeon-ui.js` + `src/ui/overlays.js`（槽位 ID 化 + Lv.X/3 显示）、`src/game.js`（chooseSkill 改 gainSkill、showSkillGainFloater、checkDedupNotice 启动迁移提示、面板卸下/装配飘字）、`src/dungeon/scene.js`（技能卡拾取改 pickupFromField + 共享飘字规格）、`src/data/zh-CN.js`（got/storedFull/needSlot/deduped/nextLevel、levelLabel→Lv.{level}/{max}，移除 unlocked/alreadyUnlocked/acquired/slotsFull）、`tests/skills.test.mjs`（重写）+ `tests/dungeon-ui.test.mjs`（levelLabel max）。
+- 规则：
+  - 拾取判定（gainSkill，按唯一 ID）：满级→maxed「该技能已达最高等级」；未解锁→unlock 置 1 级（vigor 类 healOnAcquire 即回复）+ 有空槽自动装入「已获得技能：XXX（1级）」/无空槽仅入库「技能栏已满，已存入技能库，可在技能面板装配」；已解锁已装配→同槽 +1 级「技能升级：XXX 升至 N 级」（不新增/不占用其他槽）；已解锁未装配→有空槽按保留等级补齐装配/无空槽「技能已解锁，请先在技能面板腾出槽位」。
+  - 等级持久化：levels 映射独立于槽位；卸下仅清槽（解锁与等级保留），重新装配恢复原等级；同一技能绝不入两槽（gainSkill 命中已装配即升级而非新增）。
+  - 去重迁移：dedupeSlots 保留首条、其余卸回解锁库（等级不变即最高），构造时调用 + startRun/startDungeon 检查 dedupedCount 飘字「检测到重复技能，已自动整理」。
+  - 等级真实生效：applyAll 在每次拾取/装配/卸下/升级后重算武器参数（levels[level-1]）、skillStats（recompute）、activeEffects 与 equipSlotBonus，非仅改显示。
+  - 显示：暂停/技能面板/技能栏「Lv.X/3」；悬停技能槽/面板条目弹 drawSkillTooltip 显示当前等级效果 + 下一级预览。
+  - 卸下：右键技能槽/面板槽或选中后 Delete/D → 二次确认「确定卸下该技能？」→ 清槽 + 飘字「已卸下技能：XXX」，解锁与等级保留。
+- 验收清单：
+  - [x] 首次拾取自动入槽 1 级；同名拾取升 2/3 级（同槽）；满级重复拾取被拒并提示
+  - [x] 满栏拾取新技能进库不装配（stored）；已解锁未装配补齐装配保留等级；满栏 needSlot 提示
+  - [x] 卸下不删解锁不重置等级，重装保留原等级；右键 + 二次确认「确定卸下该技能？」
+  - [x] 同一技能绝不入两槽；重复槽位去重迁移仅剩一条且保留等级 + 启动提示
+  - [x] 等级真实生效即时重算（武器参数/属性/触发效果随等级变化，单测覆盖）
+  - [x] 暂停/技能面板「Lv.X/3」+ 悬停当前/下一级预览
+  - [x] node --test 151/151 全绿（含装备羁绊/房间/掉落/Boss 全部回归）；装备羁绊、房间、掉落生成、Boss 逻辑零改动
+- 已知限制：游戏未持久化技能状态（仅存 bestTime），「旧存档重复」迁移为防御性机制（dedupeSlots + 启动检查已实现并测试，但无实际存档加载路径触发）；去重「保留等级最高」在等级映射下天然满足（同技能重复槽共享同一等级）；满级技能卡拾取仍会被消耗（不保留在地面）；悬停预览依赖指针位置，移动端无悬停（可改用面板内嵌说明）；三选一 recordCard 仅记录首次解锁（acquired/stored），升级不再计入卡组。
+
+## 17. 装备卸下确认弹窗修复（2026-12-25 追加）
+
+### 第 1 阶段：弹窗显式关闭条件 + 世界暂停 + 键盘等效（UI 修复 + 回归测试）
+- 范围：修复「右键卸下装备时确认弹窗消失太快、按钮无法点击」。弹窗改为显式关闭条件控制的模态：仅确认/取消按钮点击、Esc、Enter、或点击弹窗框外（主动移开/取消）关闭；禁止短计时器自动消失、禁止悬停刷新覆盖；弹窗期间冻结世界（玩家/敌人/掉落物/计时），UI 正常响应鼠标，关闭后恢复；命中区域与可见按钮一致、层级高于画布与悬停小窗；关闭原因写入中文文案。只改 UI 弹窗与装备卸下相关文件，不动掉落、房间、技能卡与装备羁绊逻辑。
+- 根因：(a) input.js 的 mousedown 对所有按键（含右键）都置 pointer.clicked/down，右键开弹窗时污染点击状态并与拖拽 dragIndex 纠缠，导致弹窗状态被下一帧的点击/拖拽/悬停刷新意外覆盖；(b) scene.updateUi 中弹窗与拖拽、悬停小窗、分支/门确认逻辑耦合，无独立模态隔离；(c) 弹窗期间世界不暂停（玩家可移动/受击/计时推进），状态变化间接冲掉弹窗；(d) 无 Enter 确认、无明确的关闭原因文案。
+- 文件：`src/core/input.js`（mousedown 仅左键 e.button===0 置 down/clicked，右键只经 contextmenu 置 rightClicked）、`src/ui/equipment-ui.js`（新增 confirmDialogRect，confirmRects 由其派生；drawDropConfirm 与 confirmDialogRect 对齐；routeDropConfirm 增加 Enter 确认 + 点击框外取消）、`src/data/zh-CN.js`（equipment.unequipped「已卸下装备：{name}」、equipment.cancelled「已取消」，confirmDrop 改「确定卸下该装备？」，移除 dropped）、`src/dungeon/scene.js`（update 弹窗期间冻结世界；updateUi 模态解耦：弹窗打开时只走 routeDropConfirm 并提前返回，右键仅对已占用槽开弹窗；closeEquipConfirm 按原因写飘字）、`tests/equipment.test.mjs`（routeDropConfirm 新行为 + zh 键更新）、新增 `tests/equip-confirm.test.mjs`（场景级回归）。
+- 规则：
+  - 关闭条件（routeDropConfirm）：Esc→cancel；Enter→confirm；点击「确定」→confirm；点击「取消」→cancel；点击弹窗框外→cancel（主动移开/取消）；框内非按钮点击与纯悬停→不关闭。无任何计时器、无悬停刷新覆盖。
+  - 世界暂停：confirmTarget 置位期间 scene.update 跳过玩家/敌人/武器/弹道/掉落/Boss/计时更新，仅保留 updateUi（响应鼠标）与飘字/粒子/特效；关闭后恢复正常推进。
+  - 层级与命中：drawDropConfirm 在 renderEquipmentUi 最后绘制（高于画布与悬停小窗）；悬停小窗在弹窗打开时抑制（不抢占点击、不重建闪烁）；confirmRects 命中区域与可见按钮一致。
+  - 关闭原因文案：confirm→「已卸下装备：XXX」+ manager.drop（装备回背包/卸下且羁绊重算）；cancel/移开→「已取消」，装备保留原位。
+  - 键盘等效：Enter 确认、Esc 取消（与按钮一致）。
+- 验收清单：
+  - [x] 弹窗仅由按钮/Esc/Enter/点击框外关闭；无计时器自动消失；纯悬停与框内点击不关闭（多帧回归断言弹窗持续）
+  - [x] 弹窗期间世界冻结（计时/生命不变），关闭后恢复推进（场景级回归）
+  - [x] 命中区域与可见按钮一致、层级高于画布与悬停小窗；悬停小窗弹窗期间不抢占点击
+  - [x] 确认→装备卸下（manager.drop）+ 羁绊重算（dragon 3→2 件羁绊失效）；取消→装备保留原位、羁绊不变
+  - [x] Enter 确认 / Esc 取消；右键空槽不开弹窗
+  - [x] node --test 158/158 全绿（含装备/羁绊/房间/掉落/技能/Boss 全部回归）；掉落、房间、技能卡、装备羁绊逻辑零改动
+- 已知限制：「玩家主动移开装备槽」落地为点击弹窗框外取消（主动-dismiss）——纯悬停移开关闭与居中确认/取消按钮几何 incompatible（指针必须离开装备槽才能到达居中按钮），故未采用悬停移开关闭；弹窗保持居中布局（未随装备槽移动）；世界暂停期间飘字/粒子/特效仍更新（非 gameplay 元素）；战役在弹窗期间不会结束（世界冻结故玩家无法死亡/Boss 无法被击），无弹窗与结算重叠边界。
+
+## 18. 满栏替换交互（2026-12-25 追加）
+
+### 第 1 阶段：装备栏满时接触掉落的「待替换」面板（拾取/面板/小窗 + 回归测试）
+- 范围：装备栏已满且玩家接触装备掉落物时，不直接拾取、不静默失败，触发「待替换」状态：世界暂停 + 弹出替换面板。左侧显示待拾取装备完整详情（与悬停小窗同一套 buildTooltipData：名称/稀有度/数值效果/所属系列与凑齐数/已激活羁绊/描述），右侧显示当前装备栏全部已装备项（每项可悬停查看完整详情）。点击已装备项→确认「用【新】替换【旧】？」→旧装备掉落地原位置、新装备入该槽、立即重算羁绊并飘字；「放弃拾取」按钮/Esc→关闭面板、不卸下任何装备、掉落物保留、提示「已放弃拾取」。替换走 manager.swapEquipment（同一套装备事件与羁绊重算，不绕过栏位上限）。只改装备拾取/替换面板与悬停小窗相关文件，不动技能卡与房间逻辑。
+- 文件：`src/dungeon/equipment-manager.js`（新增 swapEquipment：槽内替换 + syncFromSlots 重算羁绊 + emit swap 事件，不改变槽数=不绕过上限）、`src/data/zh-CN.js`（fullReplaceHint/panelTitle/pendingTitle/currentTitle/abandonButton/replaceConfirm/abandoned/replaced/emptySlot）、`src/ui/equipment-ui.js`（新增 replacePanelLayout/drawEquipmentDetails/drawReplaceConfirm/drawReplacePanel/routeReplacePanel/routeReplaceConfirm）、`src/dungeon/scene.js`（replacePanel/replaceConfirm 状态；update 面板暂停块；updateDrops 满栏分支开面板；updateUi 面板守卫；updateReplacePanel/executeReplace/abandonReplace；renderEquipmentUi 面板渲染与悬停小窗抑制）、新增 `tests/equip-replace.test.mjs`、更新 `tests/drop-pickup.test.mjs`（满栏场景测试改为断言面板）。
+- 规则：
+  - 触发：满栏（isFull）+ 接触掉落（PICKUP_RADIUS）→ replacePanel={dropId, equipmentId, field}，世界暂停（update 跳过玩家/敌人/掉落/计时），updateUi 守卫，悬停小窗抑制。
+  - 面板：左=待拾取装备详情（buildTooltipData 全字段），右=6 槽已装备项（悬停 drawTooltip 完整详情），放弃按钮；无可替换项（items 空）时仅详情+放弃、不显示替换列表、不报错。
+  - 替换：点击已装备项→replaceConfirm→「用【新】替换【旧】？」→确认（yes/Enter）→ field.collect 新掉落 + manager.swapEquipment（槽内替换、syncFromSlots 重算羁绊、emit swap）+ 旧装备 field.add 回落地原位置（cd 防立即重触发）+ 飘字「已替换装备：XXX」；羁绊变化经 manager bondActivate/bondDeactivate 事件→场景飘字。
+  - 放弃：放弃按钮/Esc→abandonReplace（清面板、掉落物保留、飘字「已放弃拾取」），不卸下任何装备。
+  - 面板期间鼠标只作用于面板（routeReplacePanel/routeReplaceConfirm 独占消费；框外点击被吞没不关闭；Esc=放弃）；不可被悬停小窗或公告顶掉。
+  - 贪婪之触 L3 自动吸收（salvage）仍优先于面板触发（不动技能卡）；未触发时开面板。
+- 验收清单：
+  - [x] 满栏接触→不直接拾取、面板打开、掉落物保留（场景级回归）
+  - [x] 左侧待拾取详情完整（名称/稀有度/效果/系列凑齐数/激活羁绊/描述）；右侧已装备项可悬停查看详情
+  - [x] 替换→旧装备落地原位置、新装备入槽、羁绊重算（dragon 3→2 失效）、飘字；不绕过栏位上限（槽数不变）
+  - [x] 放弃/Esc→装备栏与地面掉落物不变、提示「已放弃拾取」
+  - [x] 面板期间世界冻结、鼠标只作用于面板、不可被悬停小窗/公告顶掉
+  - [x] 无可替换项→仅详情+放弃、不报错
+  - [x] 全部文案进 zh-CN；node --test 169/169 全绿（含装备/羁绊/房间/掉落/技能/Boss 全部回归）；技能卡与房间逻辑零改动
+- 已知限制：贪婪之触 L3 自动吸收优先于面板（不动技能卡），满栏接触时若吸收触发则不开面板；「旧装备掉落地原位置」落地为接触掉落点（新装备原位，玩家附近），旧装备本在槽位无地面原位置；放弃/替换后涉事掉落物 cd=5 防立即重触发，玩家久留原地约 5 秒后面板会重开；面板为固定布局（1000×540），极端长系列持有列表在左栏可能拥挤；替换确认复用居中 yes/no 按钮（覆盖在面板之上）。
+
+## 19. 受击血量显示修复（2026-12-25 追加）
+
+### 第 1 阶段：血量单一数据源 + 血条同步 + 受击反馈（逻辑修复 + 回归测试）
+- 范围：修复「受到伤害时看不到血量下降」。统一伤害流：敌人攻击 → 护甲/减伤/羁绊/装备计算（computeIncoming）→ 扣血（player.applyDamage）→ 受击事件（飘字/音效/震屏/红光）→ UI 与声音响应。HUD 只读 player.hp（单一数据源），不自行推断血量。血条规则：中文「血量：X / Y」、实时缩短、受击白闪、延迟血条（0.4s 追赶）、低于 30% 警示色脉冲。受击反馈四件套：无敌帧闪烁 + 震屏 + 受击音效 + 红光边缘，连续受击不卡顿（无敌帧 0.6s 防连击）。血量永不为负，归零进入失败结算「血量不足，挑战失败」。只改玩家受击/伤害结算/HUD 受击反馈相关文件，装备羁绊、房间、掉落、技能卡零改动。
+- 根因：地牢模式 scene.damagePlayer 扣减 campaign.playerHp，而 HUD（hud.js drawHud）读取 player.hp / player.stats.maxHp——两套血量存储从不同步，地牢模式血条永远不动；幸存者模式 combat.hurtPlayer 直接扣 p.hp 故正常。
+- 文件：`src/config.js`（新增 HP_FEEDBACK{flashTime 0.15, trailTime 0.4, warnRatio 0.3}、HIT_FEEDBACK{shakeTime 0.18, shakeMag 6, glowTime 0.22}、HIT_COLORS{hurt}）、`src/entities/player.js`（新增 hpTrail/hpFlash 字段、applyDamage(amount)、updateHitFeedback(dt)；recompute 钳制 hpTrail；heal 即时追赶 trail；update 内衰减反馈）、`src/dungeon/campaign.js`（新增 setPlayerHp(hp) 钳制 [0, playerMaxHp] 并触发失败；damagePlayer(amount) 改为委托 setPlayerHp，保持既有返回契约）、`src/dungeon/scene.js`（damagePlayer 统一流：applyDamage → setPlayerHp 同步 → shake/hitGlow → 飘字/音效；updatePlayer 与暂停分支衰减反馈；render 应用震屏偏移）、`src/systems/combat.js`（hurtPlayer 改走 applyDamage + shake/hitGlow + HIT_COLORS）、`src/ui/hud.js`（血条重写：延迟 trail 条 + 主条 + 白闪叠加 + <30% 脉冲警示色 + 非负钳制 + 「血量：」标签；新增 shakeOffset 共享助手与红光边缘晕影）、`src/game.js`（shake/hitGlow 字段与衰减；drawWorld 震屏偏移）、`src/data/zh-CN.js`（hud.hp「生命」→「血量：」）、新增 `tests/hp-feedback.test.mjs`。
+- 规则：
+  - 单一数据源：player.hp 为显示与结算唯一权威；地牢 campaign.playerHp 经 setPlayerHp 每次受击同步（restart/结算逻辑不变）；HUD 只读 player.hp，不推断。
+  - 血条：背景条 → 延迟 trail 条（#ffab91，以 maxHp/trailTime 速率追赶，治疗即时对齐）→ 主条（正常 #e53935；≤30% 脉冲 #ff1744/#ff8a80）→ 受击白闪叠加（hpFlash 0.15s 衰减）；文本「血量：X / Y」非负钳制。
+  - 受击反馈：无敌帧闪烁（既有）+ 震屏（shakeTime 0.18s，幅度 6px 随机抖动，render 时偏移相机并还原）+ 受击音效（既有 sfx("hurt")）+ 红光边缘晕影（glowTime 0.22s，drawHud 绘制）；四者独立衰减，连续受击经无敌帧 0.6s 节流不卡顿。
+  - 伤害流：敌人接触 → computeIncoming（装备/羁绊减伤钩子，保底 1）→ applyDamage 扣 player.hp（clamp ≥0）→ 受击事件（飘字「-{v}」#ff5252 + 音效 + 震屏 + 红光）→ campaign.setPlayerHp 同步 → HUD 下一帧读取显示；归零 → campaign._failed → 结算「血量不足，挑战失败」。
+  - 幸存者模式与地牢模式共用 applyDamage/updateHitFeedback/shakeOffset，反馈行为一致。
+- 验收清单：
+  - [x] 受击 15 点：player.hp −15、campaign.playerHp 同步 −15、血条比例同步、受击事件（飘字/震屏/红光/白闪）触发
+  - [x] 减伤钩子生效：20 点伤害经 damageReduction 5 → 实扣 15（最终值结算）
+  - [x] 血量归零 → 失败结算「血量不足，挑战失败」、hp 钳制 0 不出现负数
+  - [x] 延迟血条 0.4s 内追赶（trailTime）、白闪 0.15s 衰减、治疗即时对齐、暂停/弹窗期间反馈继续衰减
+  - [x] HUD 文本「血量：X / Y」直读 player.hp（capture-ctx 断言渲染文本与 trail>主条宽度）
+  - [x] 幸存者模式受击同路径（updateEnemies → hurtPlayer → applyDamage 断言）
+  - [x] node --test 175/175 全绿；装备羁绊、房间、掉落、技能卡零改动
+- 已知限制：需求提及的暴击/格挡/吸血受击特殊飘字色——当前玩家受击流无暴击/格挡/吸血机制（吸血仅贪婪之触吸收回复，属治疗非受击），故 HIT_COLORS 仅含 hurt 一档，特殊档预留配置位；震屏为相机偏移实现，暂停/面板期间相机被钳制逻辑每帧重算不受影响；红光晕影绘制于 drawHud 起始，暂停/选卡面板叠加时边缘仍可见（0.22s 内快速衰减）；trail 条与背景条同宽时视觉区分依赖主条覆盖（正常游玩中 trail>主条仅出现在受击后 0.4s 内）。
+
+## 20. 技能槽右键卸下修复（2026-12-25 追加）
+
+### 第 1 阶段：确认面板持久化、世界暂停、信息完整（UI 修复 + 回归测试）
+- 范围：修复「鼠标移到已满技能槽时右键无反应、无法删除技能」。确认面板改为显式关闭条件控制的模态：已装配槽（含满级）右键打开；仅「确认删除」/「取消」按钮点击、Enter/Esc、点击面板框外、或指针进入面板后移出面板区域关闭；禁止短计时器自动消失、不被悬停小窗顶掉（面板打开期间 tooltip 抑制）。面板放大为 560×380：技能中文名、当前等级 Lv.X/3、当前级完整效果、下一级预览（满级显示「已达最高等级」）、「确认删除」「取消」两按钮；层级高于画布与悬停小窗、命中区域与可见按钮一致、可鼠标点击。面板打开期间暂停世界推进（幸存者+地牢），UI 正常响应。确认→卸下+清槽+移除效果+重算属性+飘字「已移除技能：XXX」，解锁库保留可重装；取消→无任何变化+飘字「已取消」。键盘等效：选中槽后 Delete/D 弹同一面板，Enter 确认/Esc 取消。空槽右键不弹面板、不报错（要求 1 与要求 6 矛盾，经用户确认按测试规格要求 6 执行）。装备羁绊、房间、掉落、Boss 逻辑零改动。
+- 根因：game.js handleSkillInput/updateSkillPanel 在面板打开（skillUnequip 置位）后的下一帧无条件执行 skillUnequip = null——routeSkillUnequipConfirm 无用户动作时返回 null，面板状态仍被清空，面板仅存续 1 帧即被dismiss，表现为「右键无反应」。旧面板还偏小（480×200）且仅有标题+名称，缺等级/效果/下一级预览，无 Enter/框外点击/移出关闭，无世界暂停，无取消反馈。
+- 文件：`src/ui/skill-ui.js`（skillConfirmRects 常量→skillConfirmDialogRect()/skillConfirmRects() 函数；drawSkillUnequipConfirm(ctx, skills, skillId) 重绘 560×380 大面板；routeSkillUnequipConfirm(input, entered) 增 Enter 确认、框外点击取消、进入过面板后移出取消）、`src/game.js`（handleSkillInput/updateSkillPanel 仅在显式动作时清除 + skillUnequipEntered 武装 + 取消飘字；updatePlaying/updateDungeon 面板打开期间世界暂停分支；equipBusy 扩展至 replacePanel 打开时抑制右键；resetRun/closeSkillPanel 重置 skillUnequipEntered）、`src/dungeon/scene.js`（update 增 skillUnequip 暂停分支，宽松判空兼容测试 stub）、`src/data/zh-CN.js`（confirmUnequip→「确定移除该技能？」、unequipped→「已移除技能：{name}」、新增 cancelled/removeYes/removeNo/maxLevelHint）、`tests/skills.test.mjs`（路由测试重写 + zh 键扩充）、新增 `tests/skill-unequip.test.mjs`。
+- 规则：
+  - 打开/关闭：已装配槽（含满级）右键→打开；空槽右键→不弹、不报错；关闭仅由按钮点击/Enter/Esc/框外点击/进入过面板后移出触发；无计时器、无悬停刷新覆盖。
+  - 移出防误关：技能栏在屏幕底部、面板居中，打开瞬间指针必在面板外——指针进入面板后才置武装（skillUnequipEntered），武装后移出才取消，杜绝打开即被顶掉。
+  - 世界暂停：幸存者模式 updatePlaying 面板打开时跳过世界推进（计时/玩家/敌人/弹道），仅更新飘字/粒子/特效/受击反馈；地牢模式 updateDungeon + scene.update 暂停分支冻结 campaign 计时与敌人行动；game.elapsed 同步冻结；UI 与路由正常响应。
+  - 确认：skills.unequip 清槽，applyAll 移除效果并重算（武器列表/skillStats/属性），飘字「已移除技能：XXX」；解锁库与等级保留，重装恢复原等级。
+  - 取消：无任何变化，飘字「已取消」。
+  - 键盘：数字键/点击选中槽 → Delete/D 弹同一面板；Enter 确认 / Esc 取消。
+- 验收清单：
+  - [x] 满级技能槽右键→面板打开且连续 30 帧不自动关闭、槽位不变、计时冻结
+  - [x] 点击「确认删除」→槽位清空、武器效果移除（仅剩初始武器）、解锁库保留、等级保留 3、飘字「已移除技能：飞刀」
+  - [x] 点击「取消」→槽位/等级无变化、飘字「已取消」
+  - [x] Enter 确认 / Esc 取消；Delete/D 对选中槽弹同一面板
+  - [x] 空槽右键→不打开、不报错（5 帧回归）
+  - [x] 面板信息完整（名称/Lv.X/3/当前效果/下一级预览或「已达最高等级」）、命中区域=可见按钮、悬停小窗面板期间抑制
+  - [x] 地牢模式世界冻结（campaign 计时/血量 30 帧不变）、确认后照常卸下
+  - [x] node --test 183/183 全绿；SCAN CLEAN；SMOKE OK；build OK；装备羁绊/房间/掉落/Boss 零改动
+- 已知限制：移出关闭需指针先武装（进入过面板），指针若从未进入面板则需按钮/Esc/Enter 关闭（避免打开瞬间因几何位置被误关，属必要取舍）；装备替换面板（replacePanel）与卸下确认（confirmTarget）打开期间右键被抑制，避免双模态叠加；面板为固定 560×380 居中布局，极长效果文本在面板内换行；D 键与 WASD 右移共用（既有局限：按 D 会右移并弹出面板）；确认删除后槽位选中态（skillSelectedIndex）重置，需重新选中。
+
+## 21. 战斗特效增强：技能等级分级表现（2026-12-25 追加）
+
+### 第 1 阶段：FX 配置表 + 分级特效 + hit-stop/震屏 + 降级（新增 fx 系统 + 接线 + 回归测试）
+- 范围：所有攻击必须有可见特效（近战挥砍弧光、远程弹道拖尾、命中火花/溅血粒子、暴击额外闪光与数字放大），特效参数全部走配置表 FX_CONFIG，不写死在逻辑里。技能等级越高特效越强：1 级基础、2 级粒子/范围/拖尾明显提升、3 级独立大招级表现（更大范围光效、屏幕轻微震动、拖尾叠加、命中额外爆发粒子与短暂停帧 hit-stop、中文大招飘字如「龙息爆发」「连锁闪电·满级」）。3 级特效与普通攻击显著区分（尺寸更大、颜色更亮、持续更久）。特效系统独立于战斗数值：FX_CONFIG.enabled 关闭后游戏逻辑完全不受影响；性能不足按配置降级（quality low：粒子减半、关闭震屏），自动降级监测（fps EMA < 30 → low），不崩溃。Boss 与精英怪（affix）受击特效增强一档（tiers.boss）。特效文案进 zh-CN 表。伤害公式（calcDamage/computeAttack/computeIncoming）、装备羁绊、房间、掉落逻辑零改动。
+- 文件：`src/config.js`（FX_CONFIG：enabled/quality/autoDegrade/degradeFps/particleScale/shakeEnabled/shakeTime/hitStopMax/hitStopCooldown/ultimateCooldown/crit/tiers 1|2|3|boss——每档含 particles/muzzle/sparkRadius/life/glow/sizeScale/floaterScale/shake/hitStop/burst/trail/trailLen/trailWidth/slashWidth/slashLife/slashColor/pulseLife）、`src/systems/fx.js`（新增：fxEnabled/fxQuality/fxShakeEnabled/fxTier/fxLevelOf/fxParticleCount/spawnHitSparks/spawnMuzzleFx/spawnCritFlash/spawnBurstFx/applyShake/applyHitStop/floaterSize/ultimateFloaterSpec/playUltimateFloater/noteFrame 自动降级）、`src/entities/particles.js`（spawnBurst：速度/寿命/半径opts化）、`src/entities/projectile.js`（drawProjectiles 按档拖尾：2 级单段、3 级双段叠加+光晕）、`src/systems/combat.js`（damageEnemy 增 fxLevel/skillId 参数：火花/溅血/暴击闪光/爆发/震屏/hit-stop/放大数字/大招飘字；killEnemy 增强爆散；updateWeapons 武器按级：弹道标记+枪口粒子、弧线分级弧光、光环分级脉冲环；updateProjectiles 传递 fxLevel/skillId；hurtPlayer 补 shakeMag；drawEffects 分级弧光+3 级双圈+脉冲环渲染）、`src/dungeon/scene.js`（damageEnemyRecord/applyHit 同套 fx 接线，Boss 受击走 tiers.boss；updateWeapons/updateProjectiles/maybeChain/killRecord 接线；hitStop 冻结分支；render 震屏幅度；renderProjectiles 复用 drawProjectiles；renderEffects 分级渲染）、`src/game.js`（hitStop/fxHitStopCd/shakeMag/fxUltCd 字段；updatePlaying/updateDungeon 冻结分支（skillUnequip 或 hitStop 期间世界暂停、UI 正常）；noteFrame 每帧调用；drawWorld 震屏幅度）、`src/ui/hud.js`（shakeOffset 增幅度参数）、`src/systems/skills.js`（武器 def 增 level 字段供 fxLevelOf 读取）、`src/data/zh-CN.js`（fx.level3「{name}·满级」+ fx.ultimate.knife/whip/aura/chain/slow 大招名）、新增 `tests/fx.test.mjs`。
+- 规则：
+  - 分级：fxTier(level, enhanced)——enhanced（Boss/精英）一律 tiers.boss；否则按武器 def.level 取 1/2/3 档；基础武器无 level → 1 档。每档粒子数/范围/寿命/拖尾/弧光/脉冲全在 FX_CONFIG.tiers。
+  - 3 级大招表现：命中触发 spawnBurstFx 额外爆发粒子 + applyShake（4px/0.15s）+ applyHitStop（0.05s，全局 0.45s 冷却防连击卡顿）+ playUltimateFloater（每技能 2s 冷却，zh-CN 大招名或「{name}·满级」回退）。
+  - 命中特效：spawnHitSparks（档位光色火花 + 敌人色溅血）；暴击追加 spawnCritFlash + 数字放大（crit.floaterScale 1.45 × 档位 floaterScale）；死亡爆散按增强档计数。
+  - 关闭/降级：fxEnabled() false 时所有 spawn/flags 直通 no-op、飘字尺寸回退基础值、逻辑数值不变；quality low 时粒子 ×0.5、震屏关闭（hit-stop 保留，代价低）；noteFrame fps EMA < degradeFps 自动降为 low。
+  - hit-stop 冻结：game.hitStop > 0 期间 updatePlaying/updateDungeon 走冻结分支（世界/计时暂停、飘字/粒子/特效/UI 输入照常），scene.update 同步冻结分支；stub game 无字段时宽松跳过。
+  - 弹道拖尾：drawProjectiles 按档画拖尾（2 级 1 段、3 级 2 段叠加 + 光晕圈），fx 关闭时回退纯色圆点。
+- 验收清单：
+  - [x] FX_CONFIG 配置表驱动全部特效参数（tiers 1/2/3/boss 单调递增断言：粒子/范围/寿命/拖尾/弧光）
+  - [x] 模拟 1/2/3 级命中→粒子数递增（8 < 18 < 52）；3 级触发 hit-stop（≤0.07s）与震屏标志（shake/shakeMag > 0）
+  - [x] 暴击→额外闪光粒子 + 数字放大（29 > 15）+ 金色
+  - [x] 3 级大招飘字按冷却播放（首次/冷却内抑制/冷却后重播），zh-CN 表解析（龙息爆发/连锁闪电·满级/回退「{name}·满级」）
+  - [x] Boss 与精英受击走 tiers.boss（1 级技能命中 Boss 也触发震屏+hit-stop）
+  - [x] FX 关闭→伤害数值精确不变、零粒子、零震屏、零 hit-stop、飘字回退基础尺寸；quality low→粒子减半、震屏关闭、hit-stop 保留
+  - [x] 自动降级：fps EMA < 30 → quality low；hit-stop 冻结世界一帧后恢复（Game 集成）
+  - [x] node --test 193/193 全绿；SCAN CLEAN；SMOKE OK；build OK；伤害公式/装备羁绊/房间/掉落零改动
+- 已知限制：hit-stop 与震屏为全局 game 字段，多来源（3 级技能/Boss/精英）竞争同一 shake 计时器（后触发者覆盖幅度，属可接受的表现层取舍）；大招飘字冷却基于 game.elapsed（暂停/面板期间计时冻结→冷却同步冻结）；自动降级为单向（降后不自动回升，需刷新或改配置）；fps EMA 初值 60，模块级状态跨局保持（测试文件内已复位）；拖尾为速度反向直线段（非历史轨迹采样），高速转向时拖尾方向瞬时切换；1 级弹道无拖尾（trail 0），以枪口粒子+命中火花保证可见性；幸存者模式无精英 affix 字段（精英增强仅地牢生效，Boss 增强两模式通用）。
+
+## 22. 装备套装羁绊华丽特效（2026-12-25 追加）
+
+### 第 1 阶段：羁绊激活/升档/失效特效 + 常驻表现 + 面板联动（FX 接线 + 回归测试）
+- 范围：羁绊激活或升档播放明显高于普通拾取的表现——角色身上系列主题光环/符文环、屏幕边缘泛起稀有度颜色、粒子环绕、短暂金色闪屏、较大中文公告（如「龙之心 · 三相共鸣 已激活」）；四档稀有度（普通/稀有/史诗/传说）在光环大小、粒子密度、震屏、音效上逐档增强，传说激活允许全屏短时特效；羁绊生效期间常驻表现（脚下光环、环绕粒子、武器附魔光、装备栏图标高亮）与临时特效区分；卸下失效播放「熄灭」反向特效（灰色收缩环+散逸粒子）与提示「龙之心 效果已失效」；拾取/丢弃/替换面板确认替换后羁绊变化立即播放特效（事件同步驱动，不等下一帧/下次受击）；特效参数全走配置表 BOND_FX，可按性能降级（复用 FX quality：粒子减半、震屏关闭），FX 关闭时逻辑不受影响；公告/失效提示/共鸣名/系列名全进 zh-CN 表。伤害公式、房间、掉落逻辑零改动。
+- 文件：`src/config.js`（BOND_FX：tiers common/rare/epic/legendary——auraRadius/color/particles/orbit/ringLife/shake/flash/edge/edgeTime/announceSize/sfx/fullScreen 逐档递增，break 熄灭参数、announceLife/flashTime/fullTime/auraPulse）、`src/data/zh-CN.js`（bond.announce「{set} · {res} 已激活」、bond.announcePlain 回退、series.{id}.resonance1/2 共鸣名：炼金共鸣/星轨二重奏/星轨三重奏/三相共鸣/四影归一）、`src/systems/audio.js`（bond/bondEpic/bondLegend/bondBreak 合成音效，逐档增强）、`src/dungeon/scene.js`（bondFx 状态；onEquipmentEvent 分派 playBondActivate/playBondBreak：公告飘字+粒子爆发+符文环 effect+burst 覆盖+震屏+金色闪屏+边缘泛光+传说全屏+sfx；updateBondFx 计时衰减；drawBondAura 常驻脚下光环/环绕粒子/武器附魔光；drawBondScreenFx 边缘/闪屏/全屏；renderEffects 增 bondRing 扩散双环与 bondBreakRing 收缩环；render 接线）、`src/ui/equipment-ui.js`（drawEquipmentBar 羁绊激活系列图标高亮边框，fxEnabled 门控）、新增 `tests/bond-fx.test.mjs`。
+- 规则：
+  - 激活/升档：manager bondActivate 事件（payload 保持 {seriesId, threshold, held} 不变，档位/共鸣名由场景经 SERIES 配置派生，不破坏既有 deepEqual 测试）→ 公告飘字（有共鸣名用「系列 · 共鸣 已激活」，否则回退「{set} {held}/{need} 已激活」）+ 档位粒子爆发 + bondRing 符文环 + burst 状态覆盖（升档特效覆盖旧特效）+ applyShake（档位幅度）+ 金色闪屏（档位强度）+ 边缘泛光（稀有度色）+ 传说全屏 + 档位音效。
+  - 常驻：drawBondAura 每帧读 manager.bondState()，激活系列绘制脚下脉冲光环（档位半径/颜色）+ 环绕粒子（档位密度）+ 武器附魔光（朝向尖端）；装备栏图标对激活系列成员画档位色高亮边框；与临时特效（burst/ring/闪屏/公告）明确区分。
+  - 失效：bondDeactivate → 「熄灭」反向特效（灰色收缩环 bondBreakRing + 散逸粒子 + 下滑音效）+ 提示「{set} 效果已失效」；部分阈值仍激活时常驻光环保留。
+  - 联动即时性：特效全部在 manager 事件回调内同步触发（pickupFromField/drop/swapEquipment→syncFromSlots/refreshBonds→emit→onEquipmentEvent），替换面板确认替换当帧即播放，不等下一帧或受击。
+  - 降级/关闭：粒子数经 fxParticleCount（quality low ×0.5）、震屏经 fxShakeEnabled（low 关闭）、公告飘字保留（信息性）；FX_CONFIG.enabled=false 时粒子/环/闪屏/震屏/音效全灭、羁绊数值与事件照常。
+- 验收清单：
+  - [x] 拾取 2 件炼金→激活公告「炼金工坊 · 炼金共鸣 已激活」（档位字号）+ burst/ring/粒子/闪屏 + 震屏 0（普通档）
+  - [x] 拾取第 3 件星界→升档公告「星轨三重奏」、burst 对象覆盖旧 burst（timer 重置）、2/3 档同时激活
+  - [x] 卸下第 3 件→失效提示「星界回响 效果已失效」+ bondBreakRing 熄灭环 + 散逸粒子，常驻 2 档光环保留
+  - [x] 传说 4 件→全屏特效（bondFx.full>0）+ 震屏 + 「四影归一」公告
+  - [x] 替换面板确认替换→当帧羁绊特效立即刷新（新 bondRing、新公告、burst 覆盖），不等下一帧
+  - [x] 四档 auraRadius/particles/shake/sfx 单调增强、传说独占 fullScreen；quality low 粒子减半
+  - [x] FX 关闭→羁绊数值照常生效（减伤 2/攻击 3）、公告保留、零粒子/零环/零闪屏/零震屏
+  - [x] node --test 200/200 全绿；SCAN CLEAN；SMOKE OK；build OK；伤害公式/房间/掉落零改动
+- 已知限制：共鸣名为每系列每阈值静态配置（新增阈值需同步加 resonance 键，缺失时回退 announcePlain）；常驻光环为程序化椭圆+粒子（非 sprite/符文纹理）；多系列同时激活时光环叠加绘制（半径/颜色不同可区分）；图标高亮为静态边框（无脉冲动画）；bondFx 计时器在主更新路径衰减，确认/替换面板冻结期间暂停（面板关闭后恢复）；幸存者模式无装备故无羁绊特效（装备系统仅地牢）；音效为 WebAudio 合成（静音开关沿用全局 M 键）。
+
+## 23. 装备效果注册与装备栏上限修复（2026-12-25 追加）
+
+### 第 1 阶段：效果接口排查 + 扩容效果 + 上限/UI/满栏同步 + 调试日志（Bug 修复 + 回归测试）
+- 范围：修复「部分装备拾取后不触发效果」，重点「扩容背包类装备拾取后装备栏不增加」。逐项排查装备效果接口（onEquip/onUnequip/onAttack/onHit 真实被调用；onStatChange 不存在于当前接口——审计结论，扩容同步经 capBonus 实时读取实现）；禁止只显示图标与描述而不注册效果。新增 slotBonus 效果类型（幸运符 +1 格，1 件 +1 格）：拾取立即增加上限、卸下恢复；上限变化同步刷新装备栏 UI（槽位数动态）、替换面板（当前装备列表动态）与满栏判定（cap+bonus），杜绝「上限变了 UI 没变」「满栏时拾取仍被拒」。所有效果在拾取/丢弃/替换/羁绊变动四条路径正确挂载/卸载（幂等、无重复叠加、无残留）。Boss 掉落自动拾取路径（collectEquipment 绕过 manager）经场景 onBossDefeated → syncFromSlots 补注册效果与羁绊。每次装备变动输出可开关中文调试日志（EQUIP_LOG）：「已装备：XXX，效果已生效」「已卸下：XXX，效果已移除」。房间、掉落、技能卡逻辑零改动。
+- 根因：(a) campaign._onBossDefeated 经 takeBossEquipment → collectEquipment 把 Boss 掉落直接 slots.add——绕过 manager：不激活物品效果、不重算羁绊、不含扩容加成 →「拾取后不触发效果」；(b) 装备栏 UI（equipBarRects）与替换面板（replacePanelLayout）写死 DROP_CONFIG.equipmentSlotCap=6，不含任何加成 → 扩容后「上限变了 UI 没变」、第 7 件不可见/不可点；(c) collectEquipment/isFull/add 默认 bonus=0 → 有加成时满栏判定仍按基础上限拒收（「满栏时拾取仍被拒」）；(d) 装备效果类型中不存在扩容类（扩容仅靠技能卡 pack 的 equipSlotBonus，且 pickupFromField 只读技能加成）。
+- 文件：`src/config.js`（EQUIP_LOG{enabled:false}）、`src/dungeon/equipment-effects.js`（slotBonus handler：onEquip/onUnequip 调整 equipState.slotBonus，防御 undefined）、`src/data/equipment.js`（luckyCharm 增 slotBonus 1——示例扩容装备，12 件表不变）、`src/dungeon/equipment-slots.js`（EquipmentSlots 增 bonus 字段；isFull/add 默认 bonus=this.bonus → collectEquipment 路径自动含加成）、`src/dungeon/equipment-manager.js`（equipState 增 slotBonus 初始化+归一；capBonus()=equipState.slotBonus+player.equipSlotBonus；syncSlotBonus() 写 slots.bonus；activateEffect/deactivateEffect/syncFromSlots/drop 末尾同步；pickupFromField 改读 capBonus()；equip/drop/swapEquipment 经 logChange 输出调试日志）、`src/ui/equipment-ui.js`（equipBarRects(bonus)/replacePanelLayout(bonus) 动态槽数；drawEquipmentBar/drawReplacePanel/routeReplacePanel 传 manager.capBonus()）、`src/dungeon/scene.js`（updateUi/renderEquipmentUi 用 capBonus 矩形；onSkillEvent 同步 syncSlotBonus（pack 升级即刷新上限）；onBossDefeated 增 manager.syncFromSlots() 补注册 Boss 自动拾取）、`src/data/zh-CN.js`（equipment.effect.slotBonus「装备栏 +{v} 格」、luckyCharm desc 更新、equipLog.equipped/unequipped）、`tests/equipment.test.mjs`（equipState deepEqual 增 slotBonus:0）、`tests/bond-fx.test.mjs`（替换面板测试两段式填充适配 +1 格上限）、新增 `tests/equip-cap.test.mjs`。
+- 规则：
+  - 效果接口审计：onEquip/onUnequip（activateEffect/deactivateEffect）、onAttack（computeAttack）、onHit（computeIncoming）均真实调用；onStatChange 不存在（未引入死钩子）；每件装备的每条效果都在 EFFECT_HANDLERS 注册（表校验测试保证）。
+  - 扩容：slotBonus 1 件 +1 格；上限=基础 6+装备 slotBonus+技能 equipSlotBonus；拾取/卸下即时生效并同步 slots.bonus（满栏判定）、装备栏槽位数、替换面板列表、悬停命中。
+  - 四路径挂载/卸载：拾取（pickupFromField→equip→activateEffect）、丢弃（drop→deactivateEffect）、替换（swapEquipment→syncFromSlots 全量重算，幂等无叠加）、羁绊变动（refreshBonds 仅重算 bond:* 效果，不与 item 效果互相污染）；Boss 自动拾取经 onBossDefeated→syncFromSlots 补注册。
+  - 调试日志：EQUIP_LOG.enabled 开启时 equip/drop/swap 输出 console 中文日志（t 表文案）；默认关闭；测试验证开关两侧行为。
+  - collectEquipment（Boss 掉落/遗留路径）经 slots.bonus 自动含加成，满栏判定不再误拒。
+- 验收清单：
+  - [x] 拾取幸运符→capBonus +1、equipState.slotBonus 1、装备栏矩形 7、drawEquipmentBar 背景槽 7、第 7 件拾取成功（不误拒）
+  - [x] 卸下→capBonus 0、UI 恢复 6 槽
+  - [x] 重复同步不叠加：syncFromSlots×2 后 slotBonus 仍 1；第二件 +1 得 2；卸一件得 1
+  - [x] 替换触发卸载/挂载各一次：swap 0→slotBonus 0，swap 回→1，槽内恰 1 件
+  - [x] 全部 12 件示例装备逐一拾取→equipState 六字段与表效果逐项吻合、item 效果注册在 activeEffects
+  - [x] 调试日志开关：开启→「已装备：铁剑，效果已生效」/「已卸下：…」；关闭→零输出
+  - [x] 满栏判定用 cap+bonus：7 件（含幸运符）后第 8 件才拒收并保留掉落；技能加成（equipSlotBonus=2）与装备加成合并为 3 → 9 槽
+  - [x] Boss 自动拾取路径：collectEquipment 后 syncFromSlots 补注册（slotBonus 0→1）
+  - [x] node --test 208/208 全绿；SCAN CLEAN；SMOKE OK；build OK；房间/掉落/技能卡逻辑零改动
+- 已知限制：onStatChange 钩子不存在于当前接口（审计结论；扩容同步经 capBonus 实时读取+每帧 UI 渲染实现，未引入无调用方的死钩子）；调试日志覆盖 manager 驱动的变动（拾取/丢弃/替换），Boss 自动拾取经 syncFromSlots 静默补注册（不逐件输出日志）；floors.takeEquipment/campaign.takeEquipment 为遗留路径（运行时无调用方），经 slots.bonus 现已含加成但仍绕过 manager 效果注册——运行时主路径为 manager.pickupFromField 与 onBossDefeated 补注册；幸运符为唯一扩容示例装备（12 件表与系列归属未动，新增装备会破坏表长度/系列校验测试）；替换面板行布局在极端加成（pack L3+幸运符=10 件）下 5 行仍在面板高度内。
+
+## 24. 怪物系统扩展：强度递增、种类分化、远程攻击（2026-12-25 追加）
+
+### 第 1 阶段：层数/分支怪物池 + 真实远程攻击 + 精英词缀（怪物生成重构 + 回归测试）
+- 范围：怪物强度随层数单调递增（血量/伤害/移速/经验按层配置，第 1~5 层+Boss 层+第二轮起更高，数值集中平衡配置表）；种类随层解锁（1 层仅普通近战、2 层+冲锋、3 层+远程与精英、4~5 层最全），每层按可用池随机；分支决定怪物池与词缀权重（骷髅回廊=近战/冲锋、炼金密室=远程/投射、宝物墓道=精英词缀概率最高）；远程怪必须真实远程攻击（定时发射投射物、弹道拖尾、命中玩家造成伤害，冷却/弹速/伤害走配置）；精英词缀（迅捷/坚壁/凶猛/护盾/分裂/燃烧）随层数与分支出现、效果真实生效、中文名称显示；Boss 层伤害随轮次递增。只改怪物生成/怪物池/分支映射/远程攻击相关文件，装备、技能卡与房间门逻辑零改动。
+- 根因（旧实现缺陷）：地牢敌人仅有 kind="melee"/"ranged" 行为标签且远程怪无任何攻击手段（与近战同样追身，纯站远处）；全部敌人共用同一基础属性（无种类分化）；伤害/经验不随层数增长；词缀仅 3 种且无名称显示、护盾/分裂/燃烧未实现；分支 composition 用 melee/ranged 粗粒度键。
+- 文件：`src/config.js`（DUNGEON_ENEMY_TYPES 四种类型表：crawler/charger/spitter/brute——基础属性+behavior+charge/ranged 参数全配置化；FLOOR_ENEMY_CONFIG：unlockFloor{1,2,3,4}+eliteUnlockFloor=3+floors 1~5/boss 的 hpMul/dmgMul/speedMul/xpMul 单调表；ELITE_AFFIXES 扩至 6 种含 nameKey+damageReduce/split*/burn* 参数；BRANCH_CONFIG 模板改类型池 composition+词缀权重；ROUND_CONFIG.dmgMulPerRound+roundDifficulty.dmgMul）、`src/dungeon/floors.js`（rollEnemyKind 按层解锁池过滤+分支权重、无分支均匀池；spawnWaveEnemies 按类型基础属性×层倍率×轮次倍率×分支 statMul×词缀倍率，词缀受 eliteUnlockFloor 门控；分裂词缀死亡生成子体+waves.addExtra 记账；宝石经验值=gemValue×类型 xp×层 xpMul）、`src/dungeon/waves.js`（addExtra：子体计入 remaining，cleared 回 fighting 防带怪通关）、`src/dungeon/scene.js`（updateEnemies 行为分派：charge 冲锋爆发/ranged 保持距离+定时发射投射物（弹速/伤害/冷却/射程全配置）/接触伤害+燃烧词缀施加 DoT；updateEnemyShots 弹道命中玩家经 damagePlayer；updateBurn DoT 经 setPlayerHp 结算；renderEnemyShots 复用 drawProjectiles（fxLevel 2 拖尾）；renderEnemies 词缀中文名标签+类型色；damageEnemyRecord 护盾减伤+最终值飘字；onBossEnter Boss 伤害×轮次 dmgMul；hitStop 冻结分支改为仅冻结世界模拟、分支/门/回合确认路由照常）、`src/data/zh-CN.js`（enemy.crawler/charger/spitter/brute 中文名+affix 六词缀中文名；分支描述更新）、`tests/floor-enemies.test.mjs`（新增）、`tests/dungeon-floors.test.mjs`+`tests/dungeon-branches.test.mjs`+`tests/campaign.test.mjs`（适配新表/新字段）。
+- 规则：
+  - 强度：每层 hpMul/dmgMul/speedMul/xpMul 单调递增（1.0→2.2/1.0→1.7/1.0→1.24/1.0→2.15，boss 档最高）；轮次 dmgMulPerRound 0.15 叠加；宝石经验随类型 xp×层 xpMul 增长。
+  - 解锁池：unlockFloor crawler 1/charger 2/spitter 3/brute 4；rollEnemyKind 先按层过滤再按分支 composition 加权（权重全零回退均匀池）；第 1 层恒为 crawler；词缀门控 eliteUnlockFloor=3。
+  - 分支池：骷髅回廊{crawler 0.55, charger 0.45}+swift/fierce 0.15；炼金密室{spitter 0.7, crawler 0.3}+swift/burn 0.25；宝物墓道{crawler 0.35, charger 0.25, brute 0.4}+tank/shield/split 0.4（最高）+装备偏向 0.3。
+  - 远程攻击：spitter 保持距离（>220 接近、<121 远离、之间驻停），冷却 2.2s 发射投射物（弹速 250、伤害 6、射程 560），弹道带拖尾（fxLevel 2），命中玩家经 damagePlayer（无敌帧/减伤/荆棘反馈照常），荆棘可回弹至源怪。
+  - 词缀效果：swift/speedMul、tank/hpMul、fierce/dmgMul、shield/受伤×0.65、split/死亡分裂 2 子体（40% 血、1.2 速、无词缀防链裂）+waves 记账、burn/接触后 3s 燃烧 DoT 4/s（经 setPlayerHp 结算可致死）；词缀中文名渲染于怪头顶。
+  - hit-stop 冻结分支仅冻结世界模拟（敌人/弹道/武器/DoT），分支选择/门确认/回合确认与 UI 路由照常（修复精英词缀击杀触发 hitStop 后确认路由被冻结的停滞）。
+- 验收清单：
+  - [x] 第 1 层池仅 crawler（普通近战）；后期分支 composition 在第 1 层也只出 crawler；词缀门控 >1
+  - [x] 第 3 层炼金密室刷 spitter（远程行为），定时发射投射物（弹速/伤害=配置值、fxLevel≥2 拖尾）并命中玩家扣血
+  - [x] 三分支怪物池集合互异：骷髅⊆{crawler,charger}、炼金∋spitter、宝物∋brute；宝物词缀概率最高
+  - [x] 强度单调：floors 表四列逐层严格递增（boss 最高）；轮次 dmgMul/hpMul 递增；200 样本平均复合强度逐层递增
+  - [x] 护盾减伤实算（10→6.5）；分裂死亡生成 2 子体（40% 血、无词缀）且楼层不清关；燃烧接触后 DoT 持续扣血
+  - [x] 词缀中文名渲染（迅捷/坚壁/凶猛/护盾/分裂/燃烧）+敌人类型色/中文名进 zh-CN 表
+  - [x] Boss 伤害×轮次 dmgMul；精英击杀触发 hitStop 后分支/门确认路由不停滞
+  - [x] node --test 215/215 全绿；SCAN CLEAN；SMOKE OK；build OK；装备/技能卡/房间门逻辑零改动
+- 已知限制：Boss 轮次仍只刷 Boss 本体（无小怪增援——waves/boss 架构使然，floors.boss 档倍率已配置备用）；Boss 移速不随轮次增长（仅 hp/dmg）；投射物无墙体碰撞（寿命内直线飞行）；燃烧 DoT 仅由接触施加（投射物不附带词缀效果）；分裂子体同样掉落（ loot 略增，属词缀收益设计）；hitStop 冻结窗口（≤0.07s）内 flushFrame 仍可能丢失该窗口内按下的确认键（0.45s 冷却下极罕见）；词缀中文名标签在怪群密集时可能重叠；幸存者模式 ENEMY_TYPES 未动（两套怪物表独立）。
+
+## 25. 敌方攻击特效：前摇预警与命中反馈（2026-12-25 追加）
+
+### 第 1 阶段：攻击前摇预警 + 命中反馈增强 + 精英/Boss 分化（FX 接线 + 回归测试）
+- 范围：确保每一次敌人攻击玩家都被清晰看到。近战挥砍弧光/蓄力闪光前摇、远程发射枪口闪光与弹道拖尾；纯色块敌人以前摇期形状（弧/环）+颜色（闪光）+缩放（体量脉冲）表示预警。玩家受击沿用既有「血量下降+飘字+闪烁」，命中另加火花粒子+屏幕轻微震动（配置化、可降级），连续受击有无敌帧闪烁不卡死。精英与 Boss 攻击明显区别于普通怪：更大预警区（×1.4/×1.8）、更亮颜色、精英专属环形投射物（更大+fxLevel 3 叠加拖尾+光晕）、命中额外爆发粒子。特效参数（前摇时长/拖尾/粒子数/震动强度）全走 ENEMY_FX 配置表，可按性能降级；关闭特效不影响伤害判定（前摇时序属玩法常量，FX 仅控制视觉）。敌方预警/命中文案进 zh-CN 表。伤害公式、装备、房间、掉落逻辑零改动。
+- 根因（旧实现缺陷）：敌人攻击零预警——近战接触即扣血、远程发射无枪口闪光、冲锋无蓄力闪光；玩家受击只有飘字/震屏/红晕，无命中火花；精英/Boss 攻击与普通怪无视觉差异。
+- 文件：`src/config.js`（ENEMY_FX：windup melee 0.35/charge 0.3/ranged 0.25/boss 0.5 + reachBonus 16/strikeGrace 8/whiffCd 0.45；telegraph 四色+arcWidth；hit sparks/color/eliteBurst/bossBurst/shake{time 0.16, mag 5}；ranged muzzleTime/muzzleSparks；elite telegraphMul 1.4/projectileMul 1.35/projectileColor；boss telegraphMul 1.8）、`src/data/zh-CN.js`（enemy.windup「蓄力」）、`src/dungeon/scene.js`（updateEnemies 前摇状态机：近战挥砍弧光前摇→命中/落空，冲锋蓄力闪光→冲刺，远程蓄力环→枪口闪光+投射物；finishEnemyWindup/fireEnemyShot（精英环形投射物 fxLevel 3）；updateBoss 前摇+站立蓄力；damagePlayer 命中火花+精英/Boss 爆发+配置化震屏（fxShakeEnabled 门控）；renderEnemies 前摇弧/环+体量脉冲+闪光+精英「蓄力」标签；renderBoss 大幅弧光+「蓄力」；renderEffects 枪口闪光环；updateBurn 粒子 FX 门控）、`src/entities/enemy.js`（幸存者 Enemy：windup/facing 字段、前摇期停步、draw 前摇弧光+闪光+Boss 放大）、`src/systems/combat.js`（updateEnemies 前摇流程：进入范围起前摇→到期命中/落空；hurtPlayer 命中火花+Boss 爆发+配置化震屏门控）、`src/entities/projectile.js`（shape "ring" 精英投射物：环形描边+内核）、`tests/enemy-attack-fx.test.mjs`（新增）、`tests/hp-feedback.test.mjs`+`tests/floor-enemies.test.mjs`（前摇时序适配）。
+- 规则：
+  - 前摇时序为玩法常量（FX 开关不影响）：近战进入触及范围+就绪→前摇 0.35s（停步+弧光渐涨+体量脉冲）→到期若在触及+8px 内且无敌帧外则命中，否则落空（0.45s 冷却）；远程就绪→蓄力环 0.25s→枪口闪光+投射物；冲锋→蓄力闪光 0.3s→冲刺；Boss→0.5s 大幅弧光+「蓄力」标签。
+  - 命中反馈：damagePlayer/hurtPlayer 加火花粒子（ENEMY_FX.hit.sparks，quality 降级减半）+精英/Boss 额外爆发（eliteBurst/bossBurst）+震屏（ENEMY_FX.hit.shake，fxShakeEnabled 门控降级关闭）；既有飘字/闪烁/红晕/无敌帧不变，连续受击经无敌帧 0.6s 节流不卡死。
+  - 精英/Boss 分化：预警区 ×1.4/×1.8、颜色 eliteColor/bossColor 更亮、精英远程投射物 ring 外形+半径 ×1.35+fxLevel 3（双段拖尾+光晕）、命中额外爆发粒子；Boss 命中 bossBurst 22 粒。
+  - 降级/关闭：粒子经 fxParticleCount（low ×0.5）、震屏经 fxShakeEnabled（low 关闭）、前摇视觉经 fxEnabled 门控；FX_CONFIG.enabled=false 时伤害判定/前摇时序/命中扣血完全不变（测试断言 hp 92 精确一致、零粒子、零震屏）。
+- 验收清单：
+  - [x] 近战：前摇标志（windup>0, kind melee）→30 帧内命中扣血 8、火花粒子、震屏标志；前摇期不扣血
+  - [x] 远程：蓄力前摇标志→枪口闪光 effect→投射物（弹速/伤害=配置值、fxLevel≥2 拖尾）→命中扣血+震屏+火花
+  - [x] 精英远程：ring 外形、半径 ×1.35、fxLevel 3、精英色；命中精英爆发粒子
+  - [x] Boss：前摇标志（kind boss）→命中扣血 12+爆发粒子+震屏；前摇期站立蓄力
+  - [x] 幸存者近战：前摇标志→25 帧内命中扣血 8+火花+震屏
+  - [x] FX 关闭：前摇时序保留、扣血精确（92）、零粒子、零震屏——伤害流程不受影响
+  - [x] 配置表驱动：前摇/倍率/粒子/震屏参数均在 ENEMY_FX；quality low 粒子减半
+  - [x] node --test 222/222 全绿；SCAN CLEAN；SMOKE OK；build OK；伤害公式/装备/房间/掉落零改动
+- 已知限制：前摇使近战/Boss 攻击可躲（命中判定在到期瞬间按 strikeGrace 8px 宽容结算），属玩法变化（需求要求预警，预警必然伴随可反应窗口）；落空后 0.45s 冷却再蓄力，贴脸持续卡位可被反复白嫖（设计取舍）；幸存者模式无远程/精英怪（ENEMY_TYPES 仅近战+Boss），前摇仅近战/Boss 档；投射物仍无墙体碰撞；精英「专属外形」以环形描边+尺寸+颜色区分（非独立 sprite）；前摇视觉在 FX 关闭时不渲染但时序保留（关闭特效的玩家看不到预警——符合「关闭不影响判定」语义）；震屏归一化沿用 HIT_FEEDBACK.shakeTime（ENEMY_FX 震屏 0.16s 略短于归一基准 0.18s，衰减曲线轻微差异，视觉无感）。
+
+## 26. 清层宝箱三选一 + 统一丢弃/放弃消失规则（2026-12-25 追加）
+
+### 第 1 阶段：地牢宝箱三选一 + 消失规则统一（宝箱系统 + 拾取/放弃面板 + 回归测试）
+- 范围：每层小怪清空、门自动开启后房间中央生成宝箱（中文「地牢宝箱」+「按E开启」提示，可触摸点击）；开箱后周围生成 3 个可视化装备选项（图标+中文名+稀有度颜色+悬停完整详情），选中 1 个其余 2 个立即消失，选择走既有装备拾取事件与羁绊重算。生成规则：稀有度沿用当前层权重、至少 1 件不低于稀有、第 5 层（Boss 层）必出 1 件史诗以上、不占地面掉落上限（独立 chestField）。统一消失规则：右键丢弃→直接消失不落地；地面装备接触→「拾取/放弃」面板，放弃→销毁不落地；宝箱未选→销毁；仅未交互的自然掉落留地面。放弃/丢弃不给经验；提示「已丢弃装备：XXX」「已放弃拾取」进 zh-CN。宝箱生成/三选一/消失全走 CHEST_CONFIG 与统一装备事件，不绕过上限与羁绊重算。房间门、技能卡、Boss 轮次逻辑零改动。
+- 根因（旧实现缺陷）：地面装备接触即直接拾取（无拾取/放弃选择）；替换面板「放弃」仅关面板、掉落物留地面 cd=5 可反复触发；无宝箱系统；丢弃文案为「已卸下装备」。
+- 文件：`src/config.js`（CHEST_CONFIG：optionCount 3/minRank 1/bossFloor 5/bossMinRank 2/reach/选项卡尺寸间距）、`src/dungeon/chest.js`（新增 rollChestEquipment：层权重不重复挑选+保底替换最低稀有度件）、`src/data/zh-CN.js`（chest.name「地牢宝箱」/prompt「按E开启」、equipment.pickupTitle/pickupYes/pickupNo、unequipped→「已丢弃装备：{name}」、confirmDrop→「确定丢弃该装备？」）、`src/ui/equipment-ui.js`（drawPickupConfirm/routePickupConfirm（Esc 取消、Enter/是→拾取、否→放弃销毁、框外取消）、chestOptionLayout、routeReplacePanel/routeReplaceConfirm 的 Esc 改为 cancel（关面板留掉落，放弃按钮才销毁））、`src/dungeon/scene.js`（chest/chestOptions/chestField/chestFloor/chestCenter/pickupConfirm 状态；syncChest 首帧初始化+换层重置；updateChest 生成/开启（近距消费确认键防与门/分支路由争抢）；openChest 三选项入 chestField+金色爆发；updateChestOptions 悬停/点击/数字键选择；selectChestOption 销毁未选两件+满栏走替换面板+否则 pickupFromField；updateDrops 装备接触改拾取/放弃面板（满栏仍走贪婪回收/替换面板）；tryFullPickup 抽取；updatePickupConfirm 放弃→collect 销毁；abandonReplace 改为销毁待拾取掉落；executeReplace 旧装备落地面 field（chestField 来源时不积压）；update() 增 pickupConfirm 冻结分支；renderChest 宝箱+选项卡+悬停详情；onBossEnter 清宝箱）、`tests/chest.test.mjs`（新增 9 条）、drop-pickup/dungeon-scene/equip-replace 测试适配。
+- 规则：
+  - 宝箱：清层后房间中央生成；近距 E 或点击开启；开启→chestField（独立 DropField，不占地面 maxDropsOnMap）生成 3 件不重复装备；选项卡=图标+名称+稀有度色边框+悬停 buildTooltipData 完整详情；数字键 1-3 或点击选择。
+  - 生成：rarityWeightsForFloor 层权重；保底——无稀有以上时替换最低稀有度件为稀有+；第 5 层保底史诗+；选择走 pickupFromField（上限/事件/羁绊重算全不绕过），满栏时转替换面板（chestField 为来源，旧装备落地面）。
+  - 消失统一：丢弃（manager.drop）不落地；地面放弃（pickupConfirm 否/替换面板放弃按钮）collect 销毁；宝箱未选两件 collect 销毁；Esc/框外=取消（掉落留地面 cd=5）；仅未交互自然掉落留地面。
+  - 提示：丢弃「已丢弃装备：XXX」、放弃「已放弃拾取」、拾取「已获得装备：XXX」均 zh-CN 表；放弃/丢弃无经验。
+  - 输入路由：确认键按「近距才消费」原则（宝箱/门各自仅在近距时消费 confirm），bossDoor 分支宝箱先于门路由，防相互吞键。
+- 验收清单：
+  - [x] 清层后房间中央存在宝箱（坐标=房间中心），「地牢宝箱」「按E开启」文案可解析
+  - [x] 开箱生成 3 个不重复选项，地面掉落数不变（不占上限），chestField 3 件
+  - [x] 选 1 后其余 2 销毁（chestField 0）、装备入栏、拾取飘字
+  - [x] 换层后宝箱/选项/chestField 重置
+  - [x] 右键丢弃→装备出栏、地面无新增掉落、「已丢弃装备」飘字
+  - [x] 地面装备放弃→掉落销毁（field.find null）、无入栏、「已放弃拾取」飘字
+  - [x] 第 5 层宝箱选项含史诗+（200 次生成单测+场景集成）；1-4 层含稀有+（400 次单测）
+  - [x] 替换面板放弃→销毁（旧行为留地面已改）；Esc 取消留地面
+  - [x] node --test 231/231 全绿；SCAN CLEAN；SMOKE OK；build OK；房间门/技能卡/Boss 轮次零改动
+- 已知限制：「Boss 层宝箱」解释为第 5 层（Boss 门所在层）——Boss 轮次竞技场不刷宝箱（不动 Boss 轮次逻辑）；替换面板「放弃」语义由「留地面 cd 重触发」改为「销毁」（需求 4 统一规则，equip-replace 测试已更新）；宝箱选项悬停详情复用装备栏 tooltip（360×300）；选中时若满栏，未选两件已销毁、所选进入替换面板（放弃替换则三件全失）；宝箱开启消费确认键采用近距门控，与分支/门路由共存（同帧多消费者按近距优先）；chestField 不随存档持久（换层/开箱即清）。
+
+## 27. 地图障碍物系统：三类障碍 + 主题驱动 + 连通性 + 伪2.5D渲染（2026-12-25 追加）
+
+### 第 1 阶段：障碍物生成/碰撞/渲染层次（纯 Canvas，无外部图片）
+- 范围：房间内生成三类障碍物——阻挡型（大石头/枯木/石柱/水塘/断柱/石棺：不可通行、圆-矩形碰撞、阻挡子弹与近战挥砍）、半阻挡型（矮灌木/骨堆：减速通过 0.55、不挡子弹）、可破坏型（木箱/玻璃罐/实验台/金堆：受击数次破碎，概率掉落经验/装备走既有 rollEnemyDrop 判定）。障碍物由房间主题配置驱动（OBSTACLE_CONFIG.themes 五主题各自权重表与数量区间：草地/骷髅回廊/炼金密室/宝物墓道/Boss 房少量石柱）；主题跟随所选分支（effects.templateId）+ Boss 竞技场固定 boss 主题。生成约束：不覆盖门口（含接近区）、宝箱点/玩家出生点（房间中心）、怪物出生点（波次规划点双向避让）；生成后连通性校验（网格 BFS：关键点可达 + 孤立死区 ≤ maxIsolatedCells），失败重取点（genAttempts 次，兜底无障碍）。渲染层次（伪2.5D）：地面→地面贴花（确定性草簇/碎石 hash 撒点）→掉落物→矮障碍（半阻挡，实体下方）→角色与怪物→高障碍（阻挡/可破坏，实体上方）→特效/粒子/飘字；每个障碍物底部椭圆阴影+顶部高光。圆-矩形碰撞：玩家 isWalkable 阻挡+半阻挡减速+卡住推出；怪物追击 pushOutCircleRect 推挤（确定性沿边滑动不抖动）+半阻挡减速。弹道（玩家+敌方）被阻挡型拦截（可破坏型受玩家弹损伤血）；近战弧光/光环线段-矩形判定遮挡（障碍后的敌人不命中）+挥砍/脉冲可 damageObstacle。可破坏物破碎：中文飘字「{name} 已破碎」+粒子+rollEnemyDrop 掉落（宝石值随层 xpMul）。所有障碍物中文名进 zh-CN 表。怪物强度、装备羁绊、技能卡、掉落概率逻辑零改动。
+- 文件：`src/config.js`（OBSTACLE_CONFIG：cell/avoidRadius/maxIsolatedCells/genAttempts/semiSlow + themes 五主题 weights/count + types 12 种 kind/w/h/height/color/hi/hp）、`src/dungeon/obstacles.js`（新增：mulberry32、obstacleRect/circleRectHit/segmentRectHit/pointBlockedByObstacle/obstacleAt/slowFactorAt/pushOutCircleRect/rollObstacleType/doorApproachRect/checkConnectivity（网格 BFS+关键点+孤立阈值）/generateObstacles（主题权重取点+门口/关键点/互斥约束+连通校验+重试兜底））、`src/dungeon/room.js`（room 增 theme/obstacles 字段；isWalkable 增阻挡/可破坏障碍圆-矩形判定，半阻挡通行）、`src/dungeon/branches.js`（effects 增 templateId 驱动房间主题）、`src/dungeon/floors.js`（enterFloor：room.theme=所选分支 templateId 或 grassland；waves.start 后以独立种子生成障碍，避让中心/门关键点/波1出生点）、`src/dungeon/waves.js`（_planPoints 避障重试）、`src/dungeon/scene.js`（Boss 竞技场 boss 主题障碍；renderRoom 地面贴花；renderObstacles 低/高两层+drawObstacle 12 种造型（阴影+高光+破损裂纹）；render 层次接线；updatePlayer 半阻挡减速+卡住推出；updateEnemies 半阻挡减速+pushOut 推挤；updateProjectiles/updateEnemyShots 弹道拦截（obstacleRoom：Boss 状态用竞技场）；updateWeapons 弧光/光环线段遮挡+可破坏挥砍伤害；damageObstacle（扣血→破碎飘字/粒子→rollEnemyDrop 掉落）；segmentBlocked/obstacleRoom 助手）、`src/data/zh-CN.js`（obstacle 12 名+broken）、`tests/obstacles.test.mjs`（新增 7 条）、enemy-attack-fx/floor-enemies 测试清障保确定性。
+- 规则：
+  - 三类：blocking（通行阻挡+挡弹+挡近战 LOS）、semi（减速 0.55+不挡弹）、destructible（阻挡+受击 hp-- → 0 破碎掉落）。
+  - 主题：grassland（rock/deadTree/pond/shrub/crate）、skeletonCorridor（bonePile/brokenPillar/deadTree/crate）、alchemyChamber（glassJar/experimentTable/shrub/crate）、treasureVault（sarcophagus/goldPile/rock/shrub）、boss（stonePillar 2-4）；主题=所选分支 templateId（floor 1 grassland）；Boss 竞技场固定 boss。
+  - 约束：门口接近区矩形+关键点（中心/门/出生点）半径 26 避让；障碍互斥间距 8；连通性 BFS 校验失败重试 6 次兜底空障碍。
+  - 碰撞：玩家圆-矩形（isWalkable 分轴滑动）；怪物 pushOut 确定性推挤（沿边滑动无抖动）；弹道圆-矩形拦截；近战线段-矩形遮挡。
+  - 渲染：地→贴花→掉落→矮障碍→实体→高障碍→特效；阴影椭圆+顶部高光；破损裂纹。
+  - 掉落：rollEnemyDrop（既有判定，概率不变）+ resolveDropPoint（避障落点）+ 宝石值 gemValue×层 xpMul。
+- 验收清单：
+  - [x] 五主题关键点（门/中心/出生点）全部不被覆盖（逐主题断言）
+  - [x] 连通性校验通过（关键点可达+孤立死区≤阈值）+关键点 isWalkable
+  - [x] 阻挡型拦截子弹（敌人无伤）+阻挡行走（rock 中心不可走、旁侧可走）
+  - [x] 可破坏物 hp 归零销毁+「木箱 已破碎」飘字+掉落判定触发（宝石入 field）
+  - [x] 半阻挡减速（slowFactor<1）+不挡行走+阻挡型 pushOut 推出
+  - [x] 主题表类型合法+12 种中文名可解析+broken 文案可解析
+  - [x] 楼层 grassland 主题生成≥count[0] 个障碍、Boss 竞技场≤count[1]、波次出生点可走
+  - [x] node --test 238/238 全绿；SCAN CLEAN；SMOKE OK；build OK；怪物强度/装备羁绊/技能卡/掉落概率零改动
+- 已知限制：连通性网格 24px 粗校验，小于格的细缝死区不拦截（maxIsolatedCells 30 容忍装饰性小 pockets）；Boss 状态渲染仍用 floorRun 房间背景（既有行为，障碍判定经 obstacleRoom 切到竞技场）；Boss 本体无 pushOut（可视觉重叠石柱，不影响伤害判定）；怪物绕障为 pushOut 滑动（非 A* 寻路，复杂障碍群可能绕行保守）；可破坏物仅受玩家弹道/近战伤害（敌方弹道只拦截不损伤）；贴花为确定性 hash 撒点（非手绘素材）；主题切换依赖分支选择（未选分支的楼层为 grassland）；障碍物不随楼层存档持久（每层重新生成）。
+## 28. 主题怪物阵容 + 玩家角色全面重绘（2026-12-25 追加）
+### 第 1 阶段：主题怪 roster / 真实远程攻击 / 多部件 Canvas 角色美术（纯 Canvas，无外部图片）
+- 范围：五个主题各自拥有专属怪物阵容（草地 bug 啃叶甲虫+butterfly 鳞粉蝶；骷髅回廊 skeleton 骷髅兵+archer 骷髅弓手；炼金密室 slime 腐蚀史莱姆+alchemist 炼金术士；宝藏墓道 gargoyle 石像鬼+curseMage 诅咒法师），每主题至少一近战/冲锋+一远程；远程怪真实发射投射物（弹速/伤害/冷却/射程/形状全配置：powder 鳞粉/arrow 箭/potion 毒瓶/homing 追踪球），炼金术士毒瓶命中或到期生成毒液池（半径 42/dps 3/持续 4s，站内持续掉血经 setPlayerHp 结算），诅咒法师弹按 turn 3.2 转向追踪玩家；解锁规则由 unlockFloor 按类型改为 unlockBehavior 按行为（melee 1/charge 1/ranged 3），分支 composition 改为 close/ranged 两类权重；Boss 进场围绕 Boss 生成 BOSS_MINION_COUNT=4 只主题怪（取自上一层主题池、第 5 层属性×轮次倍率、无词缀），Boss 分支同步跑 updateEnemies/updateEnemyShots/updatePools，小怪可被玩家武器/弹道击杀（killRecord 兼容 floorRun 为 null 的 Boss 状态：本地标记死亡并从 bossMinions 移除）；玩家角色由单一圆+朝向线重绘为多部件小人（头/躯干/双臂/双腿/武器+脚底椭圆阴影），行走摆腿（walkPhase 按 PLAYER_ART.walkSpeed 累加）、攻击挥砍动画（attackAnim=0.28s，武器高光+弧光斩击轨迹）、朝向翻转（cos(facing)<0 镜像）、受击闪烁保留；怪物渲染改 drawMonster 八种多部件造型（甲虫六足+触须爬行摆动、蝶扇翅悬停+鳞粉光点、骷髅 skull+肋骨、弓手 Skeleton+弓、史莱姆挤压形变+ belly 高光、炼金术士长袍+毒瓶、石像鬼翼扇+角+红眼、诅咒法师兜帽+法珠浮动），全部保留脚底阴影与蓄力预警圈/词缀标签；弹道渲染按 shape 区分（arrow 杆+箭头、potion 瓶身+瓶口、homing 核+脉动环、powder 四粒鳞粉）；武器开火（projectile/boomerang/arc，地牢与幸存者两模式）触发 attackAnim。
+- 根因（旧实现缺陷）：怪物只有颜色+半径的圆，五主题无差异；远程怪只有「spitter」一种且无弹形/毒池/追踪；玩家是单圆+线，无行走/攻击/朝向表现；unlockFloor 按类型解锁与主题阵容不匹配。
+- 文件：`src/config.js`（THEME_MONSTERS 四主题八怪：nameKey/behavior/hp/speed/dmg/radius/xp/sway/hover/charge/ranged/art + monsterDef 跨主题查找；PLAYER_ART 多部件参数；BOSS_MINION_COUNT；FLOOR_ENEMY_CONFIG.unlockBehavior 替换 unlockFloor；BRANCH_CONFIG composition 改 close/ranged；ELITE_AFFIXES.split.splitType 改 bug）、`src/dungeon/floors.js`（rollEnemyKind 按房间主题池+行为解锁+composition 权重；spawnWaveEnemies/gemValueForFloor 走 monsterDef）、`src/dungeon/scene.js`（bossMinions/lastTheme/enemyPools 状态；spawnBossMinions；onBossEnter/onRoundStart/syncChest 清理弹道毒池并记录主题；updateEnemies 行为分派扩展至 Boss 小怪（obstacleRoom 障碍判定）；fireEnemyShot 弹形/homing/poison；updateEnemyShots 追踪转向+毒池生成；spawnPoisonPool/updatePools/renderPools；updateWeapons 触发 attackAnim；drawMonster 八造型；renderEnemies 兼容 bossMinions；updateProjectiles Boss 状态打小怪；killRecord 兼容 Boss 状态）、`src/entities/player.js`（walkPhase/moving/attackAnim 字段+update 衰减；draw 多部件重绘保留受击闪烁）、`src/entities/projectile.js`（drawProjectiles 按 shape 渲染 arrow/potion/homing/powder）、`src/systems/combat.js`（幸存者模式开火触发 attackAnim）、`src/data/zh-CN.js`（八怪中文名）、`tests/theme-monsters.test.mjs`（新增 6 条）、`tests/floor-enemies/dungeon-floors/dungeon-branches/enemy-attack-fx/campaign/dungeon-scene` 测试适配新表。
+- 规则：
+  - 主题池：房间主题=所选分支 templateId（未选=grassland）；rollEnemyKind 先按 unlockBehavior 过滤再按 composition（close=melee/charge，ranged=ranged）加权，无分支时均匀池。
+  - 远程：windup 0.25s 预警圈→发射；keepDistance 内悬停（hover 不移动）或保持距离；弹到期/命中玩家生成毒池（仅 alchemist）；homing 每帧向玩家转向。
+  - 毒池：椭圆渲染+脉动环，站内 dps 结算，寿命到期移除；换层/Boss 进场清空。
+  - Boss 小怪：4 只环形分布（半径 150），主题怪池随机，第 5 层属性×roundDifficulty；受玩家弹道/武器伤害，死亡本地移除（不计 campaign.kills）。
+  - 玩家美术：阴影→腿（摆动）→躯干（高光）→臂→头（高光）→武器（攻击时高光+斩击弧）；invuln 闪烁逻辑不变。
+- 验收清单：
+  - [x] 四主题各≥2 怪、至少一 close 一 ranged、kind 跨主题唯一、monsterDef 可查
+  - [x] floor 2 掷不出 ranged；unlockBehavior.ranged 层起可掷出
+  - [x] 炼金术士弹带 poison，毒池扣血且到期清空
+  - [x] 诅咒法师弹 homing>0 且速度向玩家转向
+  - [x] Boss 进场生成 4 只主题小怪（环形 100<d<200、affix null），可击杀移除
+  - [x] 玩家 idle/移动/攻击/反向/受击五状态渲染不抛错
+  - [x] node --test 244/244 全绿；SCAN CLEAN；SMOKE OK；build OK；房间门/技能卡/装备羁绊/掉落概率零改动
+- 已知限制：小怪死亡不计入 campaign.kills 与宝石掉落（Boss 状态 floorRun 为 null，走本地移除）；毒池不随存档持久（换层即清）；homing 弹无寿命内上限修正（life=range/speed+0.5 自然到期）；drawMonster 为程序化造型（非 sprite 素材），动画频率由 art.anim 配置；幸存者模式仍用旧 ENEMY_TYPES（crawler/runner/brute/boss），仅共享玩家新美术与 attackAnim；Boss 小怪不受障碍 LOS 遮挡判定以外的复杂寻路（pushOut 滑动同既有限制）。
+## 29. 开局选人界面 + 三角色系统（2026-12-25 追加）
+### 第 1 阶段：选人流程 / 角色配置表 / 专属技能槽 / 角色右键技能 / 召唤物（纯逻辑与表现分离）
+- 范围：游戏启动先进入中文选人界面（三卡片：蓝系法师/红系战士/绿系精灵，展示名称、定位、初始武器、技能说明、一句背景与血/暴/移速），选定写入存档（cs.character），重开不再询问；主菜单提供「更换角色」入口，二次确认「确定更换角色？将清空当前局内进度」后清空局内并回到选人。三角色共享属性框架（血量/攻击/暴击/移速/防具栏/技能槽），差异全部走 CHARACTERS 配置表；第 1 槽固定为角色专属自动平A（法师=法球 projectile、战士=手刀 arc 无投射物、精灵=弓箭 summonBow 由召唤物执行），不可卸下（unequip(0) locked）、不可拾取/覆盖（gainSkill exclusive locked、drawOptions 排除 exclusive）、随角色升级自动 1→3 级且真实生效（伤害/频率/范围随等级），悬停显示 Lv.N/3 与下一级预览、满级显示已达最高等级。右键技能统一走角色技能事件：右键第 1 槽或空处触发当前角色技能（冷却提示飘字），右键仅 2~6 槽走卸下流程。法师「连锁闪电」：半径 280 内必定连锁至多 3 目标、伤害吃暴击率、初始伤害高于法球平A、跳跃弧光特效+命中爆发；战士「血战」：持续 6s 内造成伤害按 25% 转化回血、红色回血飘字+HUD 中文倒计时；精灵「双生召唤」：补第二只召唤物、持续 8s 全召唤物锁血+增伤 1.5 倍、结束后虚弱 5s（攻速/伤害下降）并中文提示恢复；召唤物血量=精灵本体、归零进入休整自动回血、回满自动重返战斗（中文状态提示）。特效按角色区分：连锁弧光+命中爆发、吸血红数字、召唤物弓箭拖尾（fxLevel 2）与倒地/复活表现、专属 3 级触发 3 级大招特效（fxLevelOf=3 → ultimate floater）。暂停面板（地牢与幸存者）同步显示当前角色、专属技能等级、已装配技能。
+- 根因（旧实现缺陷）：无选人流程；初始平A为全局 BASIC_WEAPON 不区分角色；技能槽无「固定第 1 槽专属技能」概念；无召唤物与角色右键技能；暴击仅靠 stacks 无角色基值。
+- 文件：`src/config.js`（CHARACTERS/CHARACTER_ORDER/CHARACTER_SKILL_CONFIG：chainLightning/bloodBattle/twinSummon/summon 参数、STORAGE_CHARACTER_KEY）、`src/data/skills.js`（mageOrb/warriorSlash/elfBow 专属技能三级参数）、`src/core/storage.js`（loadCharacter/saveCharacter）、`src/entities/player.js`（characterId/charSkillCd/bloodBattle/summonLock；recompute 走角色基值+critChance/armorSlots/skillSlots）、`src/systems/skills.js`（setCharacter/exclusiveId/exclusiveLevel/levelUpExclusive；slots[0] 固定、unequip(0) locked、gainSkill exclusive locked、drawOptions 排除 exclusive、applyAll 角色化武器种子与 summonBow 跳过）、`src/entities/summon.js`（Summon 类：跟随/弓箭平A/接触受伤/倒地回血/虚弱/锁血 + drawSummon）、`src/systems/character.js`（makeSummon/applyLifesteal/updateCharacterTimers/exclusiveDamage/triggerCharacterSkill/summonContext）、`src/systems/combat.js`（calcDamage 角色暴击基值、damageEnemy 吸血钩子、drawEffects chainArc）、`src/dungeon/equipment-effects.js`（computeAttack 角色暴击基值）、`src/dungeon/scene.js`（summons/combatTargets/updateCharacterSystems/updateSummons/renderSummons；onRoundStart 精灵初始召唤；damageEnemyRecord/applyHit 吸血钩子；floors/boss 分支角色系统更新；renderEffects chainArc）、`src/game.js`（charSelect 状态与路由、更换角色确认、characterContext/triggerCharSkill/updateSummons、handleSkillInput 右键分流、升级专属技能钩子、drawWorld 召唤物渲染）、`src/ui/charSelect.js`（新增：卡片/路由/更换确认框）、`src/ui/overlays.js`（uiRects.switchChar、drawMenu 角色行+更换按钮+确认框、drawPause 角色行）、`src/ui/dungeon-ui.js`（drawPausePanel 角色段）、`src/ui/hud.js`（血战倒计时）、`src/systems/fx.js`（drawChainArc）、`src/data/zh-CN.js`（char/charSelect/summon/专属技能/状态/倒计时文案；旧触发技能 chain 改名「感应闪电」避免与法师技能重名）、`tests/characters.test.mjs`（新增 7 条）、`tests/dungeon-scene.test.mjs` 适配存档角色。
+- 规则：
+  - 选人：无存档→charSelect；点击/1~3 选定→saveCharacter→menu；更换角色→二次确认→清局内→charSelect。
+  - 专属槽：slots[0] 固定专属技能；unequip/gainSkill/pickup 均拒绝；升级走 levelUpExclusive（addXp 升级钩子，地牢与幸存者均挂）。
+  - 右键：槽 1 或空处→角色技能（冷却/无目标中文飘字）；槽 2~6→卸下确认。
+  - 角色技能：连锁闪电≤3 目标吃暴击；血战 25% 吸血+倒计时；双生召唤锁血增伤→结束虚弱→恢复提示；召唤物倒地回满复活提示。
+  - 特效：chainArc 跳跃弧光、吸血红飘字、召唤物箭拖尾与倒地/复活、专属 3 级 ultimate 特效。
+- 验收清单：
+  - [x] 选人后角色固定且存档生效；重开不再询问（2 条测试）
+  - [x] 三角色属性差异正确（血量/暴击/移速走配置表）
+  - [x] 连锁闪电至多 3 目标且吃暴击、伤害高于法球平A、冷却生效
+  - [x] 血战期间回血数值正确（40 伤害回 10）、关闭后不回血
+  - [x] 召唤物归零倒地→自动回满→重返战斗；锁血期间不掉血；结束虚弱→恢复提示
+  - [x] 第 1 槽不可卸下/不可拾取覆盖；drawOptions 不含专属技能
+  - [x] 专属技能 1→3 级真实生效（武器参数与 fxLevel 变化）
+  - [x] node --test 254/254 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：召唤物仅精灵拥有且每轮一只（双生召唤补至两只）；召唤物接触受伤为简化判定（半径接触+0.6s 冷却）；锁血为「不受伤害」而非「血量固定值」；连锁闪电不吃装备羁绊钩子以外的加成（走 computeAttack 含羁绊钩子，幸存者模式走 calcDamage 不含羁绊钩子——两模式伤害管线既有差异）；更换角色清空局内进度但不保留存档最佳成绩；旧触发技能「chain」中文名改为「感应闪电」以避免与法师专属技能重名（仅文案，逻辑不变）。
+## 30. 清层宝箱一次性开启修复（2026-12-25 追加）
+### 第 1 阶段：宝箱实体一次性状态 + 三选一面板一次性 + 异常迁移清理
+- 范围：修复「清层宝箱可无限开启」：宝箱实体增加 opened 一次性标记；开启瞬间置标记、同帧销毁实体并写 chestOpenedFloor 层守卫（该层不再 respawn）；三选一面板一次性——选中/Esc 关闭/玩家离开区域（超出 reach+80）即关闭且未选两件直接 collect 消失（不落地）；换层/Boss 进场/回合重开统一 clearChestFlow 清理残影与残留选项；启动与回合开始执行 migrateChestState：发现「已开启但未销毁」的宝箱实体即清理并中文提示「已清理异常宝箱」；世界内遇到残留 opened 实体时销毁并提示「该宝箱已开启」且不再重生。新增 chest.alreadyOpened / chest.cleaned 文案。
+- 根因：旧实现 openChest 仅置 chest=null，而 fr.state 仍为 cleared，updateChest 的 spawn 分支（`if (fr.state === "cleared") spawnChest`）每帧重新生成宝箱；面板也无关闭/离开路径与一次性守卫。
+- 文件：`src/dungeon/scene.js`（chest.opened 标记+chestOpenedFloor 层守卫+openChest 前置守卫+opened 实体销毁提示；updateChestOptions 增加 Esc 关闭与离开区域关闭；closeChestOptions/clearChestFlow/migrateChestState；onRoundStart/onBossEnter/syncChest 清理接线）、`src/data/zh-CN.js`（chest.alreadyOpened/chest.cleaned）、`tests/chest-once.test.mjs`（新增 6 条：连续触碰 10 次仅一次三选一且实体销毁；离开区域关闭不落地；Esc 关闭不落地；跨层无残留；旧存档异常宝箱迁移清理不产装备；残留 opened 实体销毁提示不重生）。
+- 规则：开启上限 1 次/层；面板关闭（选中/取消/离开）后未选装备消失；死亡/换层/Boss/重开均清理；迁移仅移除实体与选项、不产装备。
+- 验收清单：
+  - [x] 同一箱子连续触碰 10 次 → 仅生成一次三选一、chest 实体销毁、chestOpenedFloor 守卫生效
+  - [x] 离开区域/Esc → 面板关闭、未选两件消失、地面无新增掉落
+  - [x] 开箱后跨层 → 无残留选项与选项场
+  - [x] 旧异常宝箱 → migrateChestState 清理 + 「已清理异常宝箱」提示、不产装备
+  - [x] node --test 260/260 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：宝箱状态不跨会话持久（存档仅最佳成绩与角色），迁移为会话内防御性守卫；离开区域阈值 reach+80 为固定值；面板打开期间 Esc 仅关面板不暂停（模态语义）。

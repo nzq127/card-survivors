@@ -139,6 +139,8 @@ export class DungeonScene {
     this.chestField = new DropField();
     this.chestFloor = -1;
     this.chestCenter = null;
+    this.chestOpenedFloor = -1;
+    this.migrateChestState();
     this.campaign.on(CAMPAIGN_EVENTS.ROUND_START, (p) => this.onRoundStart(p));
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_DOOR_OPEN, () => this.onBossDoorOpen());
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_ENTER, (p) => this.onBossEnter(p));
@@ -170,6 +172,9 @@ export class DungeonScene {
     this.player.invuln = 0;
     this.projectiles = [];
     this.enemyShots = [];
+    this.chestOpenedFloor = -1;
+    this.clearChestFlow();
+    this.migrateChestState();
     this.enemyPools = [];
     this.bossMinions = [];
     this.summons = [];
@@ -262,8 +267,7 @@ export class DungeonScene {
     this.projectiles = [];
     this.enemyShots = [];
     this.enemyPools = [];
-    this.chest = null;
-    this.chestOptions = null;
+    this.clearChestFlow();
     this.bossEntity = {
       x: this.player.x + 260,
       y: this.player.y,
@@ -1571,6 +1575,16 @@ export class DungeonScene {
       return;
     }
     if (this.chest) {
+      if (this.chest.opened) {
+        makeFloater(this.floaters, this.chest.x, this.chest.y - 30, t("chest.alreadyOpened"), {
+          color: "#ffb300",
+          size: 15,
+          life: 1.6,
+        });
+        this.chestOpenedFloor = fr.floor;
+        this.chest = null;
+        return;
+      }
       if (this.pickupConfirm || this.replacePanel) return;
       const rect = { x: this.chest.x - 26, y: this.chest.y - 20, w: 52, h: 40 };
       const near = rectReach(rect, this.player.x, this.player.y, CHEST_CONFIG.reach);
@@ -1583,18 +1597,21 @@ export class DungeonScene {
       }
       return;
     }
-    if (fr.state === "cleared") this.spawnChest(fr);
+    if (fr.state === "cleared" && this.chestOpenedFloor !== fr.floor) this.spawnChest(fr);
   }
 
   spawnChest(fr) {
     const room = fr.room;
     const cx = room.floor.x + room.floor.w / 2;
     const cy = room.floor.y + room.floor.h / 2;
-    this.chest = { x: cx, y: cy };
+    this.chest = { x: cx, y: cy, opened: false };
     this.chestCenter = { x: cx, y: cy };
   }
 
   openChest(fr) {
+    if (!this.chest || this.chest.opened) return;
+    this.chest.opened = true;
+    this.chestOpenedFloor = fr.floor;
     const floor = fr.floor;
     const minRank = floor === CHEST_CONFIG.bossFloor ? CHEST_CONFIG.bossMinRank : CHEST_CONFIG.minRank;
     const ids = rollChestEquipment(this.combatRng, floor, CHEST_CONFIG.optionCount, minRank);
@@ -1616,6 +1633,10 @@ export class DungeonScene {
 
   updateChestOptions() {
     const opts = this.chestOptions;
+    if (Input.consumeCancel()) {
+      this.closeChestOptions();
+      return;
+    }
     const rects = chestOptionLayout(this.chestCenter, opts.drops.length);
     const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
     let hover = -1;
@@ -1633,6 +1654,37 @@ export class DungeonScene {
     }
     const digit = Input.consumeDigit();
     if (digit >= 1 && digit <= rects.length) this.selectChestOption(digit - 1);
+    const dist = Math.hypot(this.player.x - this.chestCenter.x, this.player.y - this.chestCenter.y);
+    if (dist > CHEST_CONFIG.reach + 80) this.closeChestOptions();
+  }
+
+  closeChestOptions() {
+    const opts = this.chestOptions;
+    if (!opts) return;
+    for (const drop of opts.drops) this.chestField.collect(drop.id);
+    this.chestOptions = null;
+  }
+
+  clearChestFlow() {
+    this.chest = null;
+    this.chestOptions = null;
+    this.chestField = new DropField();
+    this.chestCenter = null;
+  }
+
+  migrateChestState() {
+    if (this.chest && this.chest.opened) {
+      const fr = this.campaign.floorRun;
+      if (fr) this.chestOpenedFloor = fr.floor;
+      this.clearChestFlow();
+      makeFloater(this.floaters, this.player.x, this.player.y - 60, t("chest.cleaned"), {
+        color: "#ffb300",
+        size: 15,
+        life: 2.0,
+      });
+      return true;
+    }
+    return false;
   }
 
   selectChestOption(index) {

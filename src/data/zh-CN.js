@@ -67,6 +67,8 @@ const TEXT = {
   chest: {
     name: "地牢宝箱",
     prompt: "按E开启",
+    alreadyOpened: "该宝箱已开启",
+    cleaned: "已清理异常宝箱",
   },
   obstacle: {
     rock: { name: "大石头" },
