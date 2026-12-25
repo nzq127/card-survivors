@@ -1,0 +1,590 @@
+import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK } from "./config.js";
+import { loadBest, saveBest, storageDegraded } from "./core/storage.js";
+import { t } from "./data/zh-CN.js";
+import { Input } from "./core/input.js";
+import { Camera } from "./core/camera.js";
+import { compact } from "./core/pool.js";
+import { Player } from "./entities/player.js";
+import { makeFloater, updateFloaters, drawFloaters } from "./entities/floater.js";
+import { updateParticles, drawParticles } from "./entities/particles.js";
+import { makeGem, updateGem, drawGems } from "./entities/gem.js";
+import { drawProjectiles } from "./entities/projectile.js";
+import { addXp } from "./systems/xp.js";
+import { Spawner } from "./systems/spawner.js";
+import { SkillSystem } from "./systems/skills.js";
+import { updateWeapons, updateEnemies, updateProjectiles, updateEffects, drawEffects } from "./systems/combat.js";
+import { sfx } from "./systems/audio.js";
+import { drawHud, shakeOffset } from "./ui/hud.js";
+import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
+import { skillSlots, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect } from "./ui/skill-ui.js";
+import { drawMenu, drawPause, drawResult, uiRects, inRect } from "./ui/overlays.js";
+import { DungeonScene } from "./dungeon/scene.js";
+import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
+import { noteFrame } from "./systems/fx.js";
+
+export class Game {
+  constructor() {
+    this.camera = new Camera();
+    this.state = "menu";
+    this.floaters = [];
+    this.particles = [];
+    this.effects = [];
+    this.lastMuted = Input.muted;
+    this.bestTime = loadBest();
+    this.newRecord = false;
+    this.storageNoticeShown = false;
+    this.resetRun();
+  }
+
+  resetRun() {
+    this.player = new Player();
+    this.skills = new SkillSystem(this.player);
+    this.enemies = [];
+    this.projectiles = [];
+    this.gems = [];
+    this.spawner = new Spawner();
+    this.kills = 0;
+    this.elapsed = 0;
+    this.pendingLevels = 0;
+    this.newRecord = false;
+    this.dungeonMode = false;
+    this.scene = null;
+    this.skillHoverIndex = -1;
+    this.skillSelectedIndex = -1;
+    this.skillUnequip = null;
+    this.skillUnequipEntered = false;
+    this.skillEquipSlot = -1;
+    this.stateBeforePanel = null;
+    this.shake = 0;
+    this.shakeMag = HIT_FEEDBACK.shakeMag;
+    this.hitGlow = 0;
+    this.hitStop = 0;
+    this.fxHitStopCd = 0;
+    this.fxUltCd = {};
+  }
+
+  startRun() {
+    this.resetRun();
+    this.state = "playing";
+    this.checkDedupNotice();
+    sfx("click");
+  }
+
+  startDungeon() {
+    this.resetRun();
+    this.dungeonMode = true;
+    this.scene = new DungeonScene(this);
+    this.state = "dungeon";
+    this.checkDedupNotice();
+    sfx("click");
+  }
+
+  checkDedupNotice() {
+    if (this.skills.dedupedCount > 0) {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 60, t("skill.deduped"), {
+        color: "#ffb300",
+        size: 16,
+        life: 2.0,
+      });
+      this.skills.dedupedCount = 0;
+    }
+  }
+
+  gameOver() {
+    if (this.state === "over") return;
+    this.state = "over";
+    sfx("death");
+    if (this.elapsed > this.bestTime) {
+      this.bestTime = this.elapsed;
+      this.newRecord = true;
+      saveBest(this.elapsed);
+      if (storageDegraded() && !this.storageNoticeShown) {
+        this.storageNoticeShown = true;
+        makeFloater(this.floaters, this.player.x, this.player.y - 60, t("hud.storageMemory"), {
+          color: "#ffb300",
+          size: 15,
+          life: 2.5,
+        });
+      }
+    }
+  }
+
+  update(dt) {
+    Input.updateMove();
+    noteFrame(dt);
+    if (Input.muted !== this.lastMuted) {
+      this.lastMuted = Input.muted;
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t(Input.muted ? "hud.muted" : "hud.unmuted"), {
+        color: "#cfd8dc",
+        size: 16,
+        life: 1.2,
+      });
+    }
+    switch (this.state) {
+      case "menu":
+        this.updateMenu();
+        break;
+      case "playing":
+        this.updatePlaying(dt);
+        break;
+      case "dungeon":
+        this.updateDungeon(dt);
+        break;
+      case "cardSelect":
+        this.updateCardSelect();
+        break;
+      case "skillPanel":
+        this.updateSkillPanel();
+        break;
+      case "paused":
+        this.updatePaused();
+        break;
+      case "over":
+        this.updateOver();
+        break;
+    }
+    Input.flushFrame();
+  }
+
+  updateMenu() {
+    if (Input.consumeConfirm()) {
+      this.startRun();
+      return;
+    }
+    if (Input.pointer.clicked) {
+      if (inRect(uiRects.start, Input.pointer)) {
+        this.startRun();
+        return;
+      }
+      if (inRect(uiRects.dungeon, Input.pointer)) {
+        this.startDungeon();
+      }
+    }
+  }
+
+  updatePlaying(dt) {
+    if (Input.consumeSkillPanel()) {
+      this.openSkillPanel();
+      return;
+    }
+    this.fxHitStopCd = Math.max(0, (this.fxHitStopCd || 0) - dt);
+    if (this.skillUnequip !== null || this.hitStop > 0) {
+      this.hitStop = Math.max(0, this.hitStop - dt);
+      this.handleSkillInput();
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      updateEffects(this.effects, dt);
+      this.player.updateHitFeedback(dt);
+      return;
+    }
+    this.elapsed += dt;
+    this.shake = Math.max(0, this.shake - dt);
+    this.hitGlow = Math.max(0, this.hitGlow - dt);
+    this.player.update(dt, Input.move);
+    this.camera.follow(this.player);
+    this.spawner.update(dt, this);
+    updateWeapons(this, dt);
+    updateEnemies(this, dt);
+    updateProjectiles(this, dt);
+    this.updateGems(dt);
+    updateFloaters(this.floaters, dt);
+    updateParticles(this.particles, dt);
+    updateEffects(this.effects, dt);
+
+    this.handleSkillInput();
+    if (Input.consumeCancel()) {
+      this.state = "paused";
+      return;
+    }
+    if (this.pendingLevels > 0) this.openCardSelect();
+  }
+
+  floaterList() {
+    return this.dungeonMode && this.scene ? this.scene.floaters : this.floaters;
+  }
+
+  handleSkillInput() {
+    const rects = skillSlots();
+    const slot = hitSkillSlot(rects, Input.pointer);
+    this.skillHoverIndex = slot;
+    if (this.skillUnequip !== null) {
+      Input.consumeRightClick();
+      const dlg = skillConfirmDialogRect();
+      if (inRect(dlg, Input.pointer)) this.skillUnequipEntered = true;
+      const action = routeSkillUnequipConfirm(Input, this.skillUnequipEntered);
+      if (action === "confirm") {
+        const res = this.skills.unequip(this.skillUnequip);
+        if (res.status === "unequipped") {
+          makeFloater(
+            this.floaterList(),
+            this.player.x,
+            this.player.y - 50,
+            t("skill.unequipped", { name: t(`skill.${res.skillId}.name`) }),
+            { color: "#90caf9", size: 16, life: 1.4 }
+          );
+        }
+        this.skillUnequip = null;
+        this.skillSelectedIndex = -1;
+        this.skillUnequipEntered = false;
+      } else if (action === "cancel") {
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.cancelled"), {
+          color: "#b0bec5",
+          size: 16,
+          life: 1.2,
+        });
+        this.skillUnequip = null;
+        this.skillSelectedIndex = -1;
+        this.skillUnequipEntered = false;
+      }
+      return;
+    }
+    const digit = Input.consumeDigit();
+    if (digit >= 1 && digit <= SKILL_CONFIG.slotCount) this.skillSelectedIndex = digit - 1;
+    if (Input.pointer.clicked && slot !== -1 && this.skills.slots[slot]) {
+      this.skillSelectedIndex = slot;
+    }
+    const equipBusy =
+      this.dungeonMode && this.scene && (!!this.scene.confirmTarget || !!this.scene.replacePanel);
+    if (equipBusy) return;
+    if (slot !== -1 && this.skills.slots[slot] && Input.pointer.rightClicked) {
+      Input.consumeRightClick();
+      this.skillUnequip = slot;
+      this.skillSelectedIndex = slot;
+      this.skillUnequipEntered = false;
+      return;
+    }
+    if (
+      Input.consumeSkillRemove() &&
+      this.skillSelectedIndex >= 0 &&
+      this.skills.slots[this.skillSelectedIndex]
+    ) {
+      this.skillUnequip = this.skillSelectedIndex;
+      this.skillUnequipEntered = false;
+    }
+  }
+
+  openSkillPanel() {
+    this.stateBeforePanel = this.state;
+    this.state = "skillPanel";
+    sfx("click");
+  }
+
+  closeSkillPanel() {
+    this.state = this.stateBeforePanel || "playing";
+    this.stateBeforePanel = null;
+    this.skillUnequip = null;
+    this.skillUnequipEntered = false;
+    this.skillEquipSlot = -1;
+  }
+
+  skillPanelUi() {
+    return {
+      selectedSlot: this.skillEquipSlot,
+      confirmSkill:
+        this.skillUnequip !== null && this.skills.slots[this.skillUnequip]
+          ? this.skills.slots[this.skillUnequip]
+          : null,
+    };
+  }
+
+  updateSkillPanel() {
+    if (Input.consumeSkillPanel()) {
+      this.closeSkillPanel();
+      return;
+    }
+    if (this.skillUnequip !== null) {
+      const dlg = skillConfirmDialogRect();
+      if (inRect(dlg, Input.pointer)) this.skillUnequipEntered = true;
+      const action = routeSkillUnequipConfirm(Input, this.skillUnequipEntered);
+      if (action === "confirm") {
+        const res = this.skills.unequip(this.skillUnequip);
+        if (res.status === "unequipped") {
+          makeFloater(
+            this.floaterList(),
+            this.player.x,
+            this.player.y - 40,
+            t("skill.unequipped", { name: t(`skill.${res.skillId}.name`) }),
+            { color: "#90caf9", size: 18, life: 1.4 }
+          );
+        }
+        this.skillUnequip = null;
+        this.skillEquipSlot = -1;
+        this.skillUnequipEntered = false;
+      } else if (action === "cancel") {
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.cancelled"), {
+          color: "#b0bec5",
+          size: 16,
+          life: 1.2,
+        });
+        this.skillUnequip = null;
+        this.skillEquipSlot = -1;
+        this.skillUnequipEntered = false;
+      }
+      return;
+    }
+    if (Input.consumeSkillRemove() && this.skillEquipSlot >= 0 && this.skills.slots[this.skillEquipSlot]) {
+      this.skillUnequip = this.skillEquipSlot;
+      return;
+    }
+    const action = routeSkillPanelAction(Input, this.skills);
+    if (!action) return;
+    if (action.type === "close") {
+      this.closeSkillPanel();
+      return;
+    }
+    if (action.type === "unequip") {
+      this.skillUnequip = action.slotIndex;
+      return;
+    }
+    if (action.type === "slotClick") {
+      this.skillEquipSlot = this.skillEquipSlot === action.slotIndex ? -1 : action.slotIndex;
+      return;
+    }
+    if (action.type === "equip") {
+      const res = this.skills.equip(action.skillId, this.skillEquipSlot);
+      const name = t(`skill.${action.skillId}.name`);
+      const list = this.floaterList();
+      if (res.status === "equipped") {
+        makeFloater(list, this.player.x, this.player.y - 40, t("skill.got", { name, level: res.level }), {
+          color: "#c5e1a5",
+          size: 18,
+          life: 1.4,
+        });
+        this.skillEquipSlot = -1;
+      } else if (res.status === "upgraded") {
+        makeFloater(list, this.player.x, this.player.y - 40, t("skill.upgraded", { name, level: res.level }), {
+          color: "#90caf9",
+          size: 18,
+          life: 1.4,
+        });
+      } else if (res.status === "maxed") {
+        makeFloater(list, this.player.x, this.player.y - 40, t("skill.maxed"), {
+          color: "#ffb300",
+          size: 16,
+          life: 1.4,
+        });
+      } else if (res.status === "needSlot") {
+        makeFloater(list, this.player.x, this.player.y - 40, t("skill.needSlot"), {
+          color: "#ffb300",
+          size: 16,
+          life: 1.4,
+        });
+      } else if (res.status === "locked") {
+        makeFloater(list, this.player.x, this.player.y - 40, t("skill.locked", { name }), {
+          color: "#ef9a9a",
+          size: 16,
+          life: 1.4,
+        });
+      }
+    }
+  }
+
+  updateDungeon(dt) {
+    if (Input.consumeSkillPanel()) {
+      this.openSkillPanel();
+      return;
+    }
+    this.fxHitStopCd = Math.max(0, (this.fxHitStopCd || 0) - dt);
+    if (this.skillUnequip !== null || this.hitStop > 0) {
+      this.hitStop = Math.max(0, this.hitStop - dt);
+      this.handleSkillInput();
+      this.scene.update(dt);
+      return;
+    }
+    this.elapsed += dt;
+    this.shake = Math.max(0, this.shake - dt);
+    this.hitGlow = Math.max(0, this.hitGlow - dt);
+    this.kills = this.scene.campaign.kills;
+    this.handleSkillInput();
+    this.scene.update(dt);
+    if (this.scene.result) {
+      this.state = "over";
+      sfx(this.scene.result === "victory" ? "levelup" : "death");
+      return;
+    }
+    if (this.scene.pendingLevels > 0) {
+      this.pendingLevels = this.scene.consumePendingLevels();
+      this.openCardSelect();
+      return;
+    }
+    if (Input.consumeCancel()) {
+      this.state = "paused";
+    }
+  }
+
+  updateGems(dt) {
+    for (const g of this.gems) {
+      if (!g.alive) continue;
+      if (updateGem(g, dt, this.player)) {
+        const ups = addXp(this.player, g.value);
+        if (ups > 0) {
+          this.pendingLevels += ups;
+          sfx("levelup");
+        }
+      }
+    }
+    compact(this.gems);
+    if (this.gems.length > 400) this.gems.splice(0, this.gems.length - 400);
+  }
+
+  openCardSelect() {
+    this.pendingLevels--;
+    this.skills.drawOptions();
+    this.state = "cardSelect";
+    makeFloater(this.floaterList(), this.player.x, this.player.y - 70, t("floater.levelUp"), {
+      color: "#ffd54f",
+      size: 26,
+      life: 1.5,
+      vy: -20,
+    });
+  }
+
+  updateCardSelect() {
+    const digit = Input.consumeDigit();
+    if (digit >= 1 && digit <= 3) {
+      this.chooseSkill(digit - 1);
+      return;
+    }
+    if (Input.pointer.clicked) {
+      const rects = cardSelectRects();
+      for (let i = 0; i < 3; i++) {
+        if (inRect(rects[i], Input.pointer)) {
+          this.chooseSkill(i);
+          return;
+        }
+      }
+    }
+  }
+
+  showSkillGainFloater(res) {
+    const spec = skillGainFloaterSpec(res);
+    if (!spec) return;
+    makeFloater(this.floaterList(), this.player.x, this.player.y - 40, spec.text, {
+      color: spec.color,
+      size: 18,
+      life: 1.5,
+    });
+  }
+
+  chooseSkill(i) {
+    const skillId = this.skills.options[i];
+    if (!skillId) return;
+    const res = this.skills.gainSkill(skillId);
+    if (res.status === "unknown") return;
+    sfx("card");
+    if (res.status === "acquired" || res.status === "stored") {
+      if (this.dungeonMode && this.scene) this.scene.campaign.recordCard(skillId);
+    }
+    this.showSkillGainFloater(res);
+    if (this.pendingLevels > 0) this.openCardSelect();
+    else this.state = this.dungeonMode ? "dungeon" : "playing";
+  }
+
+  updatePaused() {
+    if (this.dungeonMode && this.scene) {
+      const action = routePauseAction(Input);
+      if (action === "resume") {
+        this.state = "dungeon";
+        return;
+      }
+      if (action === "restart") {
+        this.startDungeon();
+      }
+      return;
+    }
+    if (Input.consumeCancel() || Input.consumeConfirm()) {
+      this.state = "playing";
+      return;
+    }
+    if (Input.pointer.clicked) {
+      if (inRect(uiRects.resume, Input.pointer)) {
+        this.state = "playing";
+        return;
+      }
+      if (inRect(uiRects.pauseMenu, Input.pointer)) this.state = "menu";
+    }
+  }
+
+  updateOver() {
+    if (this.dungeonMode && this.scene) {
+      const action = routeSettlementAction(Input);
+      if (action === "restart") {
+        this.startDungeon();
+        return;
+      }
+      if (Input.consumeCancel()) this.state = "menu";
+      return;
+    }
+    if (Input.consumeConfirm()) {
+      this.startRun();
+      return;
+    }
+    if (Input.pointer.clicked) {
+      if (inRect(uiRects.retry, Input.pointer)) {
+        this.startRun();
+        return;
+      }
+      if (inRect(uiRects.overMenu, Input.pointer)) this.state = "menu";
+    }
+  }
+
+  render(ctx) {
+    if (this.state === "menu") {
+      drawMenu(ctx, this);
+      return;
+    }
+    if (this.dungeonMode && this.scene) {
+      if (this.state === "over") {
+        if (this.scene.result === "victory") drawVictoryScreen(ctx, this.scene.campaign);
+        else drawFailureScreen(ctx, this.scene.campaign);
+        return;
+      }
+      this.scene.render(ctx);
+      drawHud(ctx, this);
+      if (this.state === "cardSelect") drawCardSelect(ctx, this);
+      else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
+      else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);
+      return;
+    }
+    this.drawWorld(ctx);
+    drawHud(ctx, this);
+    if (this.state === "cardSelect") drawCardSelect(ctx, this);
+    else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
+    else if (this.state === "paused") drawPause(ctx, this.skills);
+    else if (this.state === "over") drawResult(ctx, this);
+  }
+
+  drawWorld(ctx) {
+    const cam = this.camera;
+    const sh = shakeOffset(this.shake, this.shakeMag);
+    cam.x += sh.x;
+    cam.y += sh.y;
+    const gs = 120;
+    const left = cam.x - VIEW_W / 2;
+    const right = cam.x + VIEW_W / 2;
+    const top = cam.y - VIEW_H / 2;
+    const bottom = cam.y + VIEW_H / 2;
+    ctx.strokeStyle = "rgba(255,255,255,0.05)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = Math.floor(left / gs) * gs; x <= right; x += gs) {
+      ctx.moveTo(cam.sx(x), 0);
+      ctx.lineTo(cam.sx(x), VIEW_H);
+    }
+    for (let y = Math.floor(top / gs) * gs; y <= bottom; y += gs) {
+      ctx.moveTo(0, cam.sy(y));
+      ctx.lineTo(VIEW_W, cam.sy(y));
+    }
+    ctx.stroke();
+
+    drawGems(ctx, this.gems, cam);
+    for (const e of this.enemies) e.draw(ctx, cam);
+    drawProjectiles(ctx, this.projectiles, cam);
+    this.player.draw(ctx, cam);
+    drawEffects(ctx, this.effects, cam);
+    drawParticles(ctx, this.particles, cam);
+    drawFloaters(ctx, this.floaters, cam);
+    cam.x -= sh.x;
+    cam.y -= sh.y;
+  }
+}

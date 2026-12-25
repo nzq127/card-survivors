@@ -1,0 +1,400 @@
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
+
+export const PLAYER = {
+  radius: 16,
+  speed: 220,
+  maxHp: 100,
+  magnet: 90,
+  invulnTime: 0.6,
+};
+
+export const HP_FEEDBACK = { flashTime: 0.15, trailTime: 0.4, warnRatio: 0.3 };
+
+export const HIT_FEEDBACK = { shakeTime: 0.18, shakeMag: 6, glowTime: 0.22 };
+
+export const HIT_COLORS = { hurt: "#ff5252" };
+
+export const FX_CONFIG = {
+  enabled: true,
+  quality: "high",
+  autoDegrade: true,
+  degradeFps: 30,
+  particleScale: { high: 1, low: 0.5 },
+  shakeEnabled: { high: true, low: false },
+  shakeTime: 0.15,
+  hitStopMax: 0.07,
+  hitStopCooldown: 0.45,
+  ultimateCooldown: 2.0,
+  crit: { flashParticles: 8, flashColor: "#fff59d", floaterScale: 1.45 },
+  tiers: {
+    1: { particles: 5, muzzle: 3, sparkRadius: 24, life: 0.35, glow: "#ffd166", sizeScale: 1, floaterScale: 1, shake: 0, hitStop: 0, burst: 0, trail: 0, trailLen: 0, trailWidth: 0, slashWidth: 6, slashLife: 0.18, slashColor: "#ffffff", pulseLife: 0 },
+    2: { particles: 12, muzzle: 6, sparkRadius: 40, life: 0.5, glow: "#ffb300", sizeScale: 1.5, floaterScale: 1.1, shake: 0, hitStop: 0, burst: 0, trail: 1, trailLen: 0.07, trailWidth: 1.2, slashWidth: 9, slashLife: 0.24, slashColor: "#ffe082", pulseLife: 0.3 },
+    3: { particles: 24, muzzle: 10, sparkRadius: 64, life: 0.75, glow: "#ff7043", sizeScale: 2.2, floaterScale: 1.25, shake: 4, hitStop: 0.05, burst: 16, trail: 2, trailLen: 0.1, trailWidth: 1.6, slashWidth: 14, slashLife: 0.34, slashColor: "#ffab40", pulseLife: 0.45 },
+    boss: { particles: 32, muzzle: 12, sparkRadius: 84, life: 0.9, glow: "#ce93d8", sizeScale: 2.8, floaterScale: 1.4, shake: 6, hitStop: 0.07, burst: 22, trail: 2, trailLen: 0.12, trailWidth: 1.8, slashWidth: 16, slashLife: 0.38, slashColor: "#f48fb1", pulseLife: 0.5 },
+  },
+};
+
+export const SKILL_CONFIG = { slotCount: 6, maxLevel: 3 };
+
+export const SKILL_DROP_CONFIG = { chance: 0.07 };
+
+export const BASIC_WEAPON = { id: "basic", behavior: "projectile", params: { damage: 8, cooldown: 1.1, speed: 500, count: 1, pierce: 1 } };
+
+export const XP = { base: 6, growth: 1.15 };
+export function xpNeed(level) {
+  return Math.round(XP.base * Math.pow(XP.growth, level - 1));
+}
+
+export const SPAWN = {
+  ringRadius: 820,
+  baseInterval: 1.5,
+  minInterval: 0.28,
+  intervalDecay: 0.0035,
+  maxEnemies: 350,
+};
+
+export const BOSS_TIMES = [300, 600, 900];
+
+export const ENEMY_TYPES = {
+  crawler: { hp: 20, speed: 70, dmg: 8, radius: 14, color: "#8bc34a", xp: 1 },
+  runner: { hp: 12, speed: 135, dmg: 6, radius: 11, color: "#ffca28", xp: 1 },
+  brute: { hp: 70, speed: 45, dmg: 16, radius: 22, color: "#e53935", xp: 3 },
+  boss: { hp: 650, speed: 58, dmg: 25, radius: 42, color: "#ab47bc", xp: 20 },
+};
+
+export const THEME_MONSTERS = {
+  grassland: {
+    bug: {
+      nameKey: "enemy.bug.name", behavior: "charge", hp: 22, speed: 78, dmg: 8, radius: 13, xp: 1, sway: 1,
+      charge: { triggerRange: 300, cooldown: 2.4, duration: 0.55, speedMul: 2.2 },
+      art: { body: "#7cb342", belly: "#aed581", accent: "#33691e", anim: 9 },
+    },
+    butterfly: {
+      nameKey: "enemy.butterfly.name", behavior: "ranged", hp: 14, speed: 85, dmg: 6, radius: 12, xp: 2, hover: true,
+      ranged: { cooldown: 2.0, projectileSpeed: 230, damage: 5, radius: 5, color: "#f48fb1", shape: "powder", keepDistance: 200, range: 520 },
+      art: { body: "#f48fb1", wing: "#ce93d8", accent: "#ffffff", anim: 14 },
+    },
+  },
+  skeletonCorridor: {
+    skeleton: {
+      nameKey: "enemy.skeleton.name", behavior: "melee", hp: 24, speed: 70, dmg: 9, radius: 14, xp: 1,
+      art: { body: "#eceff1", accent: "#90a4ae", anim: 6 },
+    },
+    archer: {
+      nameKey: "enemy.archer.name", behavior: "ranged", hp: 16, speed: 60, dmg: 7, radius: 13, xp: 2,
+      ranged: { cooldown: 2.2, projectileSpeed: 280, damage: 6, radius: 4, color: "#d7ccc8", shape: "arrow", keepDistance: 230, range: 560 },
+      art: { body: "#eceff1", accent: "#8d6e63", anim: 6 },
+    },
+  },
+  alchemyChamber: {
+    slime: {
+      nameKey: "enemy.slime.name", behavior: "melee", hp: 26, speed: 55, dmg: 8, radius: 15, xp: 1,
+      art: { body: "#66bb6a", belly: "#a5d6a7", accent: "#2e7d32", anim: 5 },
+    },
+    alchemist: {
+      nameKey: "enemy.alchemist.name", behavior: "ranged", hp: 15, speed: 58, dmg: 7, radius: 13, xp: 2,
+      ranged: { cooldown: 2.4, projectileSpeed: 210, damage: 5, radius: 6, color: "#9ccc65", shape: "potion", keepDistance: 240, range: 540, poison: { radius: 42, dps: 3, life: 4 } },
+      art: { body: "#7e57c2", accent: "#9ccc65", anim: 7 },
+    },
+  },
+  treasureVault: {
+    gargoyle: {
+      nameKey: "enemy.gargoyle.name", behavior: "charge", hp: 40, speed: 60, dmg: 12, radius: 17, xp: 3,
+      charge: { triggerRange: 320, cooldown: 2.6, duration: 0.6, speedMul: 2.4 },
+      art: { body: "#78909c", accent: "#b0bec5", anim: 4 },
+    },
+    curseMage: {
+      nameKey: "enemy.curseMage.name", behavior: "ranged", hp: 18, speed: 55, dmg: 8, radius: 13, xp: 3,
+      ranged: { cooldown: 2.6, projectileSpeed: 200, damage: 7, radius: 6, color: "#ba68c8", shape: "homing", keepDistance: 260, range: 600, homing: { turn: 3.2 } },
+      art: { body: "#4a148c", accent: "#ba68c8", anim: 8 },
+    },
+  },
+};
+
+export function monsterDef(kind) {
+  for (const theme of Object.values(THEME_MONSTERS)) {
+    if (theme[kind]) return theme[kind];
+  }
+  return null;
+}
+
+export const PLAYER_ART = {
+  headR: 7, headColor: "#ffcc80", headHi: "#ffe0b2",
+  bodyColor: "#42a5f5", bodyHi: "#90caf9", bodyW: 12, bodyH: 12,
+  armColor: "#ffcc80", armW: 4, armH: 9,
+  legColor: "#1e88e5", legW: 4, legH: 10,
+  weaponColor: "#cfd8dc", weaponHi: "#ffffff", weaponLen: 14,
+  shadowR: 13, walkSpeed: 11, attackTime: 0.28,
+};
+
+export const BOSS_MINION_COUNT = 4;
+
+export const FLOOR_ENEMY_CONFIG = {
+  unlockBehavior: { melee: 1, charge: 1, ranged: 3 },
+  eliteUnlockFloor: 3,
+  floors: {
+    1: { hpMul: 1.0, dmgMul: 1.0, speedMul: 1.0, xpMul: 1.0 },
+    2: { hpMul: 1.3, dmgMul: 1.15, speedMul: 1.06, xpMul: 1.25 },
+    3: { hpMul: 1.6, dmgMul: 1.3, speedMul: 1.12, xpMul: 1.5 },
+    4: { hpMul: 1.9, dmgMul: 1.5, speedMul: 1.18, xpMul: 1.8 },
+    5: { hpMul: 2.2, dmgMul: 1.7, speedMul: 1.24, xpMul: 2.15 },
+    boss: { hpMul: 2.6, dmgMul: 1.9, speedMul: 1.3, xpMul: 2.5 },
+  },
+};
+
+export const RARITY_COLORS = { common: "#9aa5b1", rare: "#4f8ef7", epic: "#b45cf0" };
+
+export const DROP_CONFIG = {
+  dropChance: 0.53,
+  typeWeights: { gem: 45, equipment: 8 },
+  maxDropsOnMap: 120,
+  equipmentSlotCap: 6,
+  pickupRadius: 40,
+};
+
+export const FLOOR_CONFIG = {
+  totalFloors: 5,
+  wavesPerFloor: 3,
+  enemyBaseHp: 20,
+  enemyBaseSpeed: 70,
+  enemyBaseDmg: 8,
+  gemValue: 1,
+  enemyCountPerWave: (f) => 4 + 2 * (f - 1),
+  hpMul: (f) => 1 + 0.3 * (f - 1),
+  speedMul: (f) => 1 + 0.06 * (f - 1),
+};
+
+export const ELITE_AFFIXES = {
+  swift: { nameKey: "enemy.affix.swift.name", speedMul: 1.25 },
+  tank: { nameKey: "enemy.affix.tank.name", hpMul: 1.5 },
+  fierce: { nameKey: "enemy.affix.fierce.name", dmgMul: 1.4 },
+  shield: { nameKey: "enemy.affix.shield.name", damageReduce: 0.35 },
+  split: { nameKey: "enemy.affix.split.name", splitCount: 2, splitHpMul: 0.4, splitSpeedMul: 1.2, splitType: "bug" },
+  burn: { nameKey: "enemy.affix.burn.name", burnDps: 4, burnTime: 3 },
+};
+
+export const BRANCH_CONFIG = {
+  minCount: 2,
+  maxCount: 3,
+  entrance: { w: 90, h: 60, gap: 24 },
+  templates: [
+    {
+      id: "skeletonCorridor",
+      composition: { close: 0.7, ranged: 0.3 },
+      eliteAffixes: ["swift", "fierce"],
+      affixChance: 0.15,
+      dropBias: { equipment: 0 },
+      statMul: { hp: 1, speed: 1 },
+    },
+    {
+      id: "alchemyChamber",
+      composition: { close: 0.3, ranged: 0.7 },
+      eliteAffixes: ["swift", "burn"],
+      affixChance: 0.25,
+      dropBias: { equipment: 0 },
+      statMul: { hp: 1, speed: 1.1 },
+    },
+    {
+      id: "treasureVault",
+      composition: { close: 0.6, ranged: 0.4 },
+      eliteAffixes: ["tank", "shield", "split"],
+      affixChance: 0.4,
+      dropBias: { equipment: 0.3 },
+      statMul: { hp: 1.3, speed: 1 },
+    },
+  ],
+};
+
+export const BOSS_CONFIG = {
+  baseHp: 400,
+  hpMulPerRound: 0.5,
+  dropCount: 1,
+};
+
+export const ROUND_CONFIG = {
+  hpMulPerRound: 0.25,
+  dmgMulPerRound: 0.15,
+  speedMulPerRound: 0.1,
+  countMulPerRound: 0.15,
+};
+
+export function roundDifficulty(round) {
+  return {
+    hpMul: 1 + ROUND_CONFIG.hpMulPerRound * (round - 1),
+    dmgMul: 1 + ROUND_CONFIG.dmgMulPerRound * (round - 1),
+    speedMul: 1 + ROUND_CONFIG.speedMulPerRound * (round - 1),
+    countMul: 1 + ROUND_CONFIG.countMulPerRound * (round - 1),
+  };
+}
+
+export const EQUIP_QUALITY = {
+  common: { color: "#9aa5b1", weight: 50 },
+  rare: { color: "#4f8ef7", weight: 28 },
+  epic: { color: "#b45cf0", weight: 18 },
+  legendary: { color: "#ffb300", weight: 4 },
+};
+
+export const ENEMY_FX = {
+  windup: {
+    melee: 0.35,
+    charge: 0.3,
+    ranged: 0.25,
+    boss: 0.5,
+    reachBonus: 16,
+    strikeGrace: 8,
+    whiffCd: 0.45,
+  },
+  telegraph: {
+    meleeColor: "#ff8a65",
+    eliteColor: "#ffd54f",
+    bossColor: "#e1bee7",
+    muzzleColor: "#4fc3f7",
+    arcWidth: 5,
+  },
+  hit: {
+    sparks: 8,
+    color: "#ff5252",
+    eliteBurst: 14,
+    eliteColor: "#ffd54f",
+    bossBurst: 22,
+    bossColor: "#e1bee7",
+    shake: { time: 0.16, mag: 5 },
+  },
+  ranged: {
+    muzzleTime: 0.18,
+    muzzleSparks: 5,
+  },
+  elite: {
+    telegraphMul: 1.4,
+    projectileMul: 1.35,
+    projectileColor: "#ffd54f",
+  },
+  boss: {
+    telegraphMul: 1.8,
+  },
+};
+
+export const OBSTACLE_CONFIG = {
+  cell: 24,
+  avoidRadius: 26,
+  maxIsolatedCells: 30,
+  genAttempts: 6,
+  semiSlow: 0.55,
+  themes: {
+    grassland: { count: [6, 9], weights: { rock: 3, deadTree: 2, pond: 2, shrub: 3, crate: 2 } },
+    skeletonCorridor: { count: [6, 9], weights: { bonePile: 3, brokenPillar: 3, deadTree: 1, crate: 1 } },
+    alchemyChamber: { count: [6, 9], weights: { glassJar: 3, experimentTable: 2, shrub: 1, crate: 1 } },
+    treasureVault: { count: [6, 9], weights: { sarcophagus: 3, goldPile: 2, rock: 1, shrub: 1 } },
+    boss: { count: [2, 4], weights: { stonePillar: 2 } },
+  },
+  types: {
+    rock: { kind: "blocking", w: 58, h: 46, height: 26, color: "#78909c", hi: "#b0bec5" },
+    deadTree: { kind: "blocking", w: 30, h: 30, height: 42, color: "#6d4c41", hi: "#8d6e63" },
+    stonePillar: { kind: "blocking", w: 34, h: 34, height: 50, color: "#90a4ae", hi: "#cfd8dc" },
+    pond: { kind: "blocking", w: 78, h: 56, height: 6, color: "#4fc3f7", hi: "#b3e5fc" },
+    bonePile: { kind: "semi", w: 46, h: 34, height: 10, color: "#eceff1", hi: "#ffffff" },
+    brokenPillar: { kind: "blocking", w: 30, h: 30, height: 20, color: "#78909c", hi: "#a7b6bf" },
+    glassJar: { kind: "destructible", hp: 2, w: 30, h: 34, height: 28, color: "#80deea", hi: "#e0f7fa" },
+    experimentTable: { kind: "destructible", hp: 3, w: 58, h: 36, height: 22, color: "#8d6e63", hi: "#a1887f" },
+    sarcophagus: { kind: "blocking", w: 66, h: 40, height: 24, color: "#607d8b", hi: "#90a4ae" },
+    goldPile: { kind: "destructible", hp: 2, w: 46, h: 32, height: 14, color: "#ffb300", hi: "#ffe082" },
+    shrub: { kind: "semi", w: 42, h: 30, height: 12, color: "#66bb6a", hi: "#a5d6a7" },
+    crate: { kind: "destructible", hp: 2, w: 34, h: 34, height: 24, color: "#a1887f", hi: "#bcaaa4" },
+  },
+};
+
+export const CHEST_CONFIG = {
+  optionCount: 3,
+  minRank: 1,
+  bossFloor: 5,
+  bossMinRank: 2,
+  reach: 56,
+  optionW: 132,
+  optionH: 92,
+  optionGap: 24,
+  optionY: 78,
+};
+
+export const EQUIP_LOG = { enabled: false };
+
+export const BOND_FX = {
+  tiers: {
+    common: { auraRadius: 30, color: "#9aa5b1", particles: 10, orbit: 4, ringLife: 1.1, shake: 0, flash: 0.12, edge: 0.25, edgeTime: 0.6, announceSize: 22, sfx: "bond", fullScreen: false },
+    rare: { auraRadius: 42, color: "#4f8ef7", particles: 18, orbit: 6, ringLife: 1.4, shake: 2, flash: 0.2, edge: 0.4, edgeTime: 0.8, announceSize: 24, sfx: "bond", fullScreen: false },
+    epic: { auraRadius: 56, color: "#b45cf0", particles: 28, orbit: 8, ringLife: 1.7, shake: 3, flash: 0.3, edge: 0.55, edgeTime: 1.0, announceSize: 26, sfx: "bondEpic", fullScreen: false },
+    legendary: { auraRadius: 72, color: "#ffb300", particles: 40, orbit: 12, ringLife: 2.1, shake: 5, flash: 0.45, edge: 0.75, edgeTime: 1.2, announceSize: 28, sfx: "bondLegend", fullScreen: true },
+  },
+  break: { particles: 10, ringLife: 0.7, color: "#78909c", sfx: "bondBreak" },
+  announceLife: 2.4,
+  flashTime: 0.3,
+  fullTime: 0.5,
+  auraPulse: 3.0,
+};
+
+export const DROP_RARITY_BY_FLOOR = {
+  1: { common: 50, rare: 28, epic: 18, legendary: 4 },
+  2: { common: 47, rare: 28, epic: 20, legendary: 5 },
+  3: { common: 40, rare: 32, epic: 22, legendary: 6 },
+  4: { common: 34, rare: 33, epic: 26, legendary: 7 },
+  5: { common: 24, rare: 30, epic: 32, legendary: 14 },
+};
+
+export const DROP_RARITY_BOSS = { common: 0, rare: 0, epic: 65, legendary: 35 };
+
+export const SERIES_TIER_RULES = {
+  common: { baseCount: 2 },
+  rare: { baseCount: 2 },
+  epic: { baseCount: 3 },
+  legendary: { baseCount: 4 },
+};
+
+export const SERIES = {
+  alchemy: {
+    tier: "common",
+    nameKey: "series.alchemy.name",
+    members: ["woodenShield", "ironSword"],
+    thresholds: [
+      { count: 2, effects: [{ type: "damageReduction", value: 1 }, { type: "flatDamage", value: 1 }] },
+    ],
+  },
+  astral: {
+    tier: "rare",
+    nameKey: "series.astral.name",
+    members: ["swiftBoots", "luckyCharm", "dragonHeart"],
+    thresholds: [
+      { count: 2, effects: [{ type: "critRate", value: 0.04 }] },
+      { count: 3, effects: [{ type: "damagePercent", value: 0.08 }] },
+    ],
+  },
+  dragon: {
+    tier: "epic",
+    nameKey: "series.dragon.name",
+    members: ["dragonShortSword", "dragonChestguard", "dragonEyeRing"],
+    thresholds: [
+      {
+        count: 3,
+        effects: [{ type: "damagePercent", value: 0.15 }, { type: "flatDamage", value: 6 }],
+      },
+    ],
+  },
+  shadow: {
+    tier: "legendary",
+    nameKey: "series.shadow.name",
+    members: ["shadowFang", "shadowCloak", "voidEdge", "oathBlade"],
+    thresholds: [
+      {
+        count: 4,
+        effects: [
+          { type: "damagePercent", value: 0.25 },
+          { type: "critDamage", value: 0.5 },
+          { type: "flatDamage", value: 12 },
+        ],
+      },
+    ],
+  },
+};
+
+export const STORAGE_KEY = "cs.bestTime";
+
+export const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';

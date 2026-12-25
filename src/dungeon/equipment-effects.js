@@ -1,0 +1,98 @@
+export const EFFECT_HANDLERS = {
+  flatDamage: {
+    onEquip(player, v) {
+      player.equipState.flatDamage += v;
+    },
+    onUnequip(player, v) {
+      player.equipState.flatDamage -= v;
+    },
+    onAttack(ctx, v) {
+      ctx.damage += v;
+    },
+  },
+  critRate: {
+    onEquip(player, v) {
+      player.equipState.critRate += v;
+    },
+    onUnequip(player, v) {
+      player.equipState.critRate -= v;
+    },
+    onAttack(ctx, v) {
+      ctx.critChance += v;
+    },
+  },
+  damageReduction: {
+    onEquip(player, v) {
+      player.equipState.damageReduction += v;
+    },
+    onUnequip(player, v) {
+      player.equipState.damageReduction -= v;
+    },
+    onHit(ctx, v) {
+      ctx.damage -= v;
+    },
+  },
+  damagePercent: {
+    onEquip(player, v) {
+      player.equipState.damagePercent += v;
+    },
+    onUnequip(player, v) {
+      player.equipState.damagePercent -= v;
+    },
+    onAttack(ctx, v) {
+      ctx.damage *= 1 + v;
+    },
+  },
+  critDamage: {
+    onEquip(player, v) {
+      player.equipState.critDamage += v;
+    },
+    onUnequip(player, v) {
+      player.equipState.critDamage -= v;
+    },
+    onAttack(ctx, v) {
+      ctx.critMult += v;
+    },
+  },
+  slotBonus: {
+    onEquip(player, v) {
+      player.equipState.slotBonus = (player.equipState.slotBonus || 0) + v;
+    },
+    onUnequip(player, v) {
+      player.equipState.slotBonus = (player.equipState.slotBonus || 0) - v;
+    },
+  },
+};
+
+export function formatEffectValue(type, v) {
+  if (type === "critRate" || type === "damagePercent" || type === "critDamage") {
+    return String(Math.round(v * 100));
+  }
+  return String(v);
+}
+
+export function dispatchHook(effects, hook, ctx) {
+  for (const eff of effects) {
+    const h = EFFECT_HANDLERS[eff.type];
+    if (h && typeof h[hook] === "function") h[hook](ctx, eff.value);
+  }
+}
+
+export function computeAttack(player, activeEffects, base, rng = Math.random) {
+  const ctx = {
+    damage: base * player.stats.dmgMul,
+    critChance: Math.min(0.6, 0.12 * (player.stacks.crit || 0)),
+    critMult: 2,
+  };
+  dispatchHook(activeEffects, "onAttack", ctx);
+  ctx.critChance = Math.min(0.6, ctx.critChance);
+  const crit = rng() < ctx.critChance;
+  if (crit) ctx.damage *= ctx.critMult;
+  return { dmg: Math.max(1, Math.round(ctx.damage)), crit };
+}
+
+export function computeIncoming(activeEffects, dmg) {
+  const ctx = { damage: dmg };
+  dispatchHook(activeEffects, "onHit", ctx);
+  return Math.max(1, ctx.damage);
+}

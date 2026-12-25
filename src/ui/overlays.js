@@ -1,0 +1,151 @@
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG } from "../config.js";
+import { t } from "../data/zh-CN.js";
+import { Input } from "../core/input.js";
+import { skillById } from "../data/skills.js";
+import { formatTime } from "./hud.js";
+import { wrapText } from "./cardSelect.js";
+
+export const uiRects = {
+  start: { x: VIEW_W / 2 - 100, y: 400, w: 200, h: 52 },
+  dungeon: { x: VIEW_W / 2 - 100, y: 468, w: 200, h: 52 },
+  resume: { x: VIEW_W / 2 - 100, y: 320, w: 200, h: 52 },
+  pauseMenu: { x: VIEW_W / 2 - 100, y: 392, w: 200, h: 52 },
+  retry: { x: VIEW_W / 2 - 180, y: 560, w: 160, h: 52 },
+  overMenu: { x: VIEW_W / 2 + 20, y: 560, w: 160, h: 52 },
+};
+
+export function inRect(r, p) {
+  return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+function drawButton(ctx, r, label) {
+  const hovered = inRect(r, Input.pointer);
+  ctx.fillStyle = hovered ? "#37474f" : "#263238";
+  ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.strokeStyle = "#546e7a";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `18px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
+}
+
+export function drawMenu(ctx, game) {
+  ctx.fillStyle = "#0d1117";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffd54f";
+  ctx.font = `bold 56px ${FONT}`;
+  ctx.fillText(t("menu.title"), VIEW_W / 2, 170);
+  ctx.fillStyle = "#90a4ae";
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText(t("menu.subtitle"), VIEW_W / 2, 250);
+  ctx.fillStyle = "#cfd8dc";
+  ctx.font = `18px ${FONT}`;
+  ctx.fillText(game.bestTime > 0 ? t("menu.best", { v: formatTime(game.bestTime) }) : t("menu.noBest"), VIEW_W / 2, 320);
+  drawButton(ctx, uiRects.start, t("menu.start"));
+  drawButton(ctx, uiRects.dungeon, t("menu.dungeon"));
+  ctx.fillStyle = "#78909c";
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(t("menu.hint"), VIEW_W / 2, 560);
+}
+
+export function drawPause(ctx, skills) {
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 40px ${FONT}`;
+  ctx.fillText(t("pause.title"), VIEW_W / 2, 120);
+  if (skills) {
+    const max = SKILL_CONFIG.maxLevel;
+    ctx.font = `14px ${FONT}`;
+    ctx.fillStyle = "#90a4ae";
+    ctx.fillText(t("skill.libraryTitle"), VIEW_W / 2, 172);
+    ctx.fillStyle = "#ffffff";
+    const lib = skills.unlocked
+      .map((id) => {
+        const level = skills.levelOf(id);
+        const name = t(`skill.${id}.name`);
+        return level > 0 ? `${name} ${t("skill.levelLabel", { level, max })}` : name;
+      })
+      .join(" · ");
+    const libLines = wrapText(ctx, lib || t("skill.libraryEmpty"), 900);
+    let y = 196;
+    for (const ln of libLines) {
+      ctx.fillText(ln, VIEW_W / 2, y);
+      y += 20;
+    }
+    ctx.fillStyle = "#90a4ae";
+    ctx.fillText(t("skill.equippedTitle"), VIEW_W / 2, y + 8);
+    ctx.fillStyle = "#ffffff";
+    const eqParts = [];
+    for (const id of skills.slots) {
+      if (id) eqParts.push(`${t(`skill.${id}.name`)} ${t("skill.levelLabel", { level: skills.levelOf(id), max })}`);
+    }
+    const eqLines = wrapText(ctx, eqParts.join(" · ") || t("skill.equippedEmpty"), 900);
+    y += 32;
+    for (const ln of eqLines) {
+      ctx.fillText(ln, VIEW_W / 2, y);
+      y += 20;
+    }
+  }
+  drawButton(ctx, uiRects.resume, t("pause.resume"));
+  drawButton(ctx, uiRects.pauseMenu, t("pause.menu"));
+  ctx.fillStyle = "#78909c";
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(t("pause.hint"), VIEW_W / 2, 470);
+}
+
+function typeColor(type) {
+  if (type === "weapon") return "#ffd166";
+  if (type === "passive") return "#4f8ef7";
+  return "#b45cf0";
+}
+
+export function drawResult(ctx, game) {
+  ctx.fillStyle = "rgba(0,0,0,0.72)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ff8a65";
+  ctx.font = `bold 42px ${FONT}`;
+  ctx.fillText(t("result.title"), VIEW_W / 2, 70);
+  if (game.newRecord) {
+    ctx.fillStyle = "#ffd54f";
+    ctx.font = `bold 22px ${FONT}`;
+    ctx.fillText(t("result.newRecord"), VIEW_W / 2, 130);
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText(t("result.time", { v: formatTime(game.elapsed) }), VIEW_W / 2, 170);
+  ctx.fillText(t("result.kills", { v: game.kills }), VIEW_W / 2, 202);
+  ctx.fillText(t("result.level", { v: game.player.level }), VIEW_W / 2, 234);
+
+  ctx.fillStyle = "#90a4ae";
+  ctx.font = `16px ${FONT}`;
+  ctx.fillText(t("result.skills"), VIEW_W / 2, 276);
+  ctx.font = `15px ${FONT}`;
+  const max = SKILL_CONFIG.maxLevel;
+  let i = 0;
+  for (const id of game.skills.slots) {
+    if (!id) continue;
+    const sk = skillById(id);
+    if (!sk) continue;
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    const x = VIEW_W / 2 + (col === 0 ? -230 : 30);
+    const y = 306 + row * 26;
+    ctx.textAlign = "left";
+    ctx.fillStyle = typeColor(sk.type);
+    ctx.fillText(`${t(`skill.${id}.name`)} ${t("skill.levelLabel", { level: game.skills.levelOf(id), max })}`, x, y);
+    i++;
+  }
+  ctx.textAlign = "center";
+  drawButton(ctx, uiRects.retry, t("result.retry"));
+  drawButton(ctx, uiRects.overMenu, t("result.menu"));
+}

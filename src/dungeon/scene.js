@@ -1,0 +1,2523 @@
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG } from "../config.js";
+import { t } from "../data/zh-CN.js";
+import { Input, InputChannels } from "../core/input.js";
+import { Camera } from "../core/camera.js";
+import { compact } from "../core/pool.js";
+import { equipmentById } from "../data/equipment.js";
+import { sfx } from "../systems/audio.js";
+import { computeAttack, computeIncoming } from "./equipment-effects.js";
+import { EquipmentManager } from "./equipment-manager.js";
+import {
+  equipBarRects,
+  drawEquipmentBar,
+  hitEquipSlot,
+  buildTooltipData,
+  drawTooltip,
+  tooltipSize,
+  clampTooltipPos,
+  drawDropConfirm,
+  routeDropConfirm,
+  drawEquipIcon,
+  drawReplacePanel,
+  routeReplacePanel,
+  routeReplaceConfirm,
+  drawPickupConfirm,
+  routePickupConfirm,
+  chestOptionLayout,
+} from "../ui/equipment-ui.js";
+import { updateProjectile, drawProjectiles } from "../entities/projectile.js";
+import { updateGem } from "../entities/gem.js";
+import { makeFloater, updateFloaters, drawFloaters } from "../entities/floater.js";
+import { spawnParticles, spawnBurst, updateParticles, drawParticles } from "../entities/particles.js";
+import {
+  fxTier,
+  fxLevelOf,
+  fxEnabled,
+  fxShakeEnabled,
+  fxParticleCount,
+  spawnHitSparks,
+  spawnMuzzleFx,
+  spawnCritFlash,
+  spawnBurstFx,
+  applyShake,
+  applyHitStop,
+  floaterSize,
+  playUltimateFloater,
+} from "../systems/fx.js";
+import { isWalkable, clampCamera, generateRoom } from "./room.js";
+import { isNearBranch } from "./branches.js";
+import { resolveDropPoint, DropField, rollEnemyDrop, rarityWeightsForFloor } from "./drops.js";
+import { rollChestEquipment } from "./chest.js";
+import {
+  generateObstacles,
+  obstacleRect,
+  circleRectHit,
+  segmentRectHit,
+  pushOutCircleRect,
+  slowFactorAt,
+  obstacleAt,
+} from "./obstacles.js";
+import { skillGainFloaterSpec } from "../ui/skill-ui.js";
+import { shakeOffset } from "../ui/hud.js";
+import { CampaignRun, CAMPAIGN_EVENTS } from "./campaign.js";
+
+const ENEMY_RADIUS = 14;
+const BOSS_RADIUS = 42;
+const PICKUP_RADIUS = DROP_CONFIG.pickupRadius;
+const BRANCH_REACH = 46;
+const DOOR_REACH = 60;
+function enemyColor(e) {
+  const type = monsterDef(e.kind);
+  return (type && type.art && type.art.body) || "#8bc34a";
+}
+
+function dist2(a, b) {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return dx * dx + dy * dy;
+}
+
+function pointInRect(r, p) {
+  return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+function rectReach(r, x, y, reach) {
+  const nx = Math.max(r.x, Math.min(x, r.x + r.w));
+  const ny = Math.max(r.y, Math.min(y, r.y + r.h));
+  const dx = x - nx;
+  const dy = y - ny;
+  return dx * dx + dy * dy <= reach * reach;
+}
+
+export class DungeonScene {
+  constructor(game, opts = {}) {
+    this.game = game;
+    this.player = game.player;
+    this.campaign = opts.campaign ?? new CampaignRun({ rng: opts.rng });
+    this.camera = new Camera();
+    this.floaters = [];
+    this.particles = [];
+    this.projectiles = [];
+    this.effects = [];
+    this.bondFx = { flash: 0, flashAlpha: 0, edge: 0, edgeMax: 1, edgeAlpha: 0, edgeColor: "#ffd54f", full: 0, burst: null };
+    this.enemyShots = [];
+    this.enemyPools = [];
+    this.bossMinions = [];
+    this.lastTheme = "grassland";
+    this.burn = { time: 0, dps: 0 };
+    this.pendingLevels = 0;
+    this.result = null;
+    this.bossEntity = null;
+    this.bossArena = generateRoom({ width: 1400, height: 1000 });
+    this.bossArena.theme = "boss";
+    {
+      const bf = this.bossArena.floor;
+      const bc = { x: bf.x + bf.w / 2, y: bf.y + bf.h / 2 };
+      this.bossArena.obstacles = generateObstacles(this.bossArena, "boss", [bc, { x: bc.x + 260, y: bc.y }], 777);
+    }
+    this.lastFightLabel = "";
+    this.manager = new EquipmentManager(this.player, { slots: this.campaign.equipment });
+    this.manager.on((evt) => this.onEquipmentEvent(evt));
+    this.skills = opts.skills ?? game.skills;
+    this.skills.on((evt) => this.onSkillEvent(evt));
+    this.time = 0;
+    this.combatRng = opts.combatRng ?? Math.random;
+    this.hoverIndex = -1;
+    this.selectedIndex = -1;
+    this.dragIndex = -1;
+    this.confirmTarget = null;
+    this.replacePanel = null;
+    this.replaceConfirm = null;
+    this.pickupConfirm = null;
+    this.chest = null;
+    this.chestOptions = null;
+    this.chestField = new DropField();
+    this.chestFloor = -1;
+    this.chestCenter = null;
+    this.campaign.on(CAMPAIGN_EVENTS.ROUND_START, (p) => this.onRoundStart(p));
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_DOOR_OPEN, () => this.onBossDoorOpen());
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_ENTER, (p) => this.onBossEnter(p));
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_HIT, (p) => this.onBossHit(p));
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_DEFEATED, (p) => this.onBossDefeated(p));
+    this.campaign.on(CAMPAIGN_EVENTS.VICTORY, () => {
+      this.result = "victory";
+    });
+    this.campaign.on(CAMPAIGN_EVENTS.FAILED, () => {
+      this.result = "failed";
+    });
+    this.campaign.start();
+  }
+
+  get room() {
+    return this.campaign.floorRun ? this.campaign.floorRun.room : this.bossArena;
+  }
+
+  consumePendingLevels() {
+    const v = this.pendingLevels;
+    this.pendingLevels = 0;
+    return v;
+  }
+
+  onRoundStart(p) {
+    const room = this.campaign.floorRun.room;
+    this.player.x = room.floor.x + room.floor.w / 2;
+    this.player.y = room.floor.y + room.floor.h / 2;
+    this.player.invuln = 0;
+    this.projectiles = [];
+    this.enemyShots = [];
+    this.enemyPools = [];
+    this.bossMinions = [];
+    this.bossEntity = null;
+    makeFloater(this.floaters, this.player.x, this.player.y - 70, p.label, { color: "#90caf9", size: 24, life: 1.8 });
+    this.syncSkillEffects();
+  }
+
+  onSkillEvent(evt) {
+    if (evt.type === "changed") {
+      this.syncSkillEffects();
+      this.manager.syncSlotBonus();
+    }
+  }
+
+  syncSkillEffects() {
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    const fx = this.skills.activeEffects;
+    fr.dropChanceBonus = fx.dropChance || 0;
+    fr.dropRerollChance = fx.rerollChance || 0;
+  }
+
+  applySlowField() {
+    const fx = this.skills.activeEffects;
+    if (!fx.slowRadius) return;
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    for (const e of fr.enemies) {
+      if (!e.alive) continue;
+      if (dist2(e, this.player) <= fx.slowRadius * fx.slowRadius) {
+        e.slowUntil = this.time + fx.slowDuration;
+        e.slowFactor = fx.slowFactor;
+      }
+    }
+  }
+
+  maybeChain(source) {
+    const fx = this.skills.activeEffects;
+    if (!fx.chainChance || this.combatRng() >= fx.chainChance) return;
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    let best = null;
+    let bd = fx.chainRadius * fx.chainRadius;
+    for (const o of fr.enemies) {
+      if (!o.alive || o === source) continue;
+      const d2 = dist2(o, source);
+      if (d2 < bd) {
+        bd = d2;
+        best = o;
+      }
+    }
+    if (!best) return;
+    const chainLvl = Math.max(1, this.skills.levelOf("chain"));
+    const tier = fxTier(chainLvl, best.isBoss || !!best.affix);
+    spawnHitSparks(this.particles, source.x, source.y, tier, "#fff176");
+    spawnHitSparks(this.particles, best.x, best.y, tier, enemyColor(best));
+    if (tier.burst) spawnBurstFx(this.particles, best.x, best.y, tier);
+    applyShake(this.game, tier);
+    applyHitStop(this.game, tier);
+    best.hp -= fx.chainDamage;
+    makeFloater(
+      this.floaters,
+      best.x,
+      best.y - (best.radius ?? ENEMY_RADIUS),
+      t("floater.damage", { v: fx.chainDamage }),
+      { color: "#fff176", size: floaterSize(14, tier, false) }
+    );
+    if (chainLvl >= 3) {
+      playUltimateFloater(this.floaters, "chain", best.x, best.y - (best.radius ?? ENEMY_RADIUS) - 22, this.game);
+    }
+    if (best.hp <= 0) this.killRecord(best);
+  }
+
+  onBossDoorOpen() {
+    makeFloater(this.floaters, this.player.x, this.player.y - 70, t("campaign.bossDoorOpen"), {
+      color: "#ff5252",
+      size: 26,
+      life: 2.2,
+      vy: -10,
+    });
+  }
+
+  onBossEnter(p) {
+    const room = this.bossArena;
+    this.player.x = room.floor.x + room.floor.w / 2;
+    this.player.y = room.floor.y + room.floor.h / 2;
+    this.player.invuln = 0;
+    this.projectiles = [];
+    this.enemyShots = [];
+    this.enemyPools = [];
+    this.chest = null;
+    this.chestOptions = null;
+    this.bossEntity = {
+      x: this.player.x + 260,
+      y: this.player.y,
+      hp: p.hp,
+      maxHp: p.hp,
+      alive: true,
+      radius: BOSS_RADIUS,
+      speed: ENEMY_TYPES.boss.speed,
+      dmg: ENEMY_TYPES.boss.dmg * (roundDifficulty(p.round).dmgMul || 1),
+      hitCd: 0,
+      isBoss: true,
+    };
+    this.spawnBossMinions();
+  }
+
+  spawnBossMinions() {
+    const pool = THEME_MONSTERS[this.lastTheme] || THEME_MONSTERS.grassland;
+    const kinds = Object.keys(pool);
+    const floorMul = FLOOR_ENEMY_CONFIG.floors[5];
+    const diff = roundDifficulty(this.campaign.round);
+    const bx = this.bossEntity.x;
+    const by = this.bossEntity.y;
+    for (let i = 0; i < BOSS_MINION_COUNT; i++) {
+      const kind = kinds[Math.floor(this.combatRng() * kinds.length)];
+      const def = pool[kind];
+      const ang = (i / BOSS_MINION_COUNT) * Math.PI * 2;
+      const hp = def.hp * floorMul.hpMul * diff.hpMul;
+      this.bossMinions.push({
+        id: 900000 + i,
+        x: bx + Math.cos(ang) * 150,
+        y: by + Math.sin(ang) * 150,
+        hp,
+        maxHp: hp,
+        speed: def.speed * floorMul.speedMul * diff.speedMul,
+        dmg: def.dmg * floorMul.dmgMul * diff.dmgMul,
+        kind,
+        affix: null,
+        alive: true,
+      });
+    }
+  }
+
+  onBossHit(p) {
+    if (this.bossEntity) {
+      this.bossEntity.hp = p.hp;
+      this.bossEntity.maxHp = p.maxHp;
+    }
+  }
+
+  onBossDefeated(p) {
+    const bx = this.bossEntity ? this.bossEntity.x : this.player.x;
+    const by = this.bossEntity ? this.bossEntity.y : this.player.y;
+    if (this.bossEntity) this.bossEntity.alive = false;
+    this.manager.syncFromSlots();
+    this.lastFightLabel = p.fightLabel;
+    spawnParticles(this.particles, bx, by, "#ab47bc", 24);
+    makeFloater(this.floaters, this.player.x, this.player.y - 60, p.fightLabel, { color: "#ffd54f", size: 28, life: 2.2 });
+    for (const d of p.drops) {
+      if (d.pickedUp) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 40, d.display, { color: "#c5e1a5", size: 16, life: 2.2 });
+      }
+    }
+    if (this.campaign.bossDrops) {
+      for (const d of this.campaign.bossDrops.drops) {
+        const ox = (this.combatRng() - 0.5) * 80;
+        const oy = (this.combatRng() - 0.5) * 80;
+        const pt = resolveDropPoint(this.bossArena, bx + ox, by + oy, this.combatRng);
+        d.x = pt.x;
+        d.y = pt.y;
+      }
+    }
+    this.manager.syncFromSlots();
+  }
+
+  onEquipmentEvent(evt) {
+    if (evt.type === "bondActivate") this.playBondActivate(evt);
+    else if (evt.type === "bondDeactivate") this.playBondBreak(evt);
+  }
+
+  thresholdResonance(seriesId, threshold) {
+    const def = SERIES[seriesId];
+    if (!def) return null;
+    const i = def.thresholds.findIndex((th) => th.count === threshold);
+    const key = `series.${seriesId}.resonance${i === -1 ? 1 : i + 1}`;
+    const res = t(key);
+    return res === key ? null : res;
+  }
+
+  bondTierFor(seriesId) {
+    const def = SERIES[seriesId];
+    return def && BOND_FX.tiers[def.tier] ? BOND_FX.tiers[def.tier] : BOND_FX.tiers.common;
+  }
+
+  playBondActivate(evt) {
+    const tier = this.bondTierFor(evt.seriesId);
+    const setName = t(`series.${evt.seriesId}.name`);
+    const res = this.thresholdResonance(evt.seriesId, evt.threshold);
+    const text = res
+      ? t("bond.announce", { set: setName, res })
+      : t("bond.announcePlain", { set: setName, held: evt.held, need: evt.threshold });
+    makeFloater(this.floaters, this.player.x, this.player.y - 78, text, {
+      color: "#ffd54f",
+      size: tier.announceSize,
+      life: BOND_FX.announceLife,
+      vy: -16,
+    });
+    if (!fxEnabled()) return;
+    spawnBurst(this.particles, this.player.x, this.player.y, tier.color, fxParticleCount(tier.particles), {
+      speedMax: 60 + tier.auraRadius * 2.2,
+      life: tier.ringLife * 0.7,
+      rMax: 3.5,
+    });
+    this.effects.push({ kind: "bondRing", x: this.player.x, y: this.player.y, radius: tier.auraRadius, life: tier.ringLife, maxLife: tier.ringLife, color: tier.color });
+    this.bondFx.burst = { tierKey: SERIES[evt.seriesId] ? SERIES[evt.seriesId].tier : "common", color: tier.color, radius: tier.auraRadius, timer: tier.ringLife, maxTimer: tier.ringLife };
+    applyShake(this.game, tier);
+    this.bondFx.flash = BOND_FX.flashTime;
+    this.bondFx.flashAlpha = tier.flash;
+    this.bondFx.edge = tier.edgeTime;
+    this.bondFx.edgeMax = tier.edgeTime;
+    this.bondFx.edgeAlpha = tier.edge;
+    this.bondFx.edgeColor = tier.color;
+    if (tier.fullScreen) this.bondFx.full = BOND_FX.fullTime;
+    sfx(tier.sfx);
+  }
+
+  playBondBreak(evt) {
+    const tier = this.bondTierFor(evt.seriesId);
+    makeFloater(this.floaters, this.player.x, this.player.y - 64, t("bond.deactivated", { set: t(`series.${evt.seriesId}.name`) }), { color: "#ef9a9a", size: 18, life: 1.8 });
+    if (!fxEnabled()) return;
+    spawnBurst(this.particles, this.player.x, this.player.y, BOND_FX.break.color, fxParticleCount(BOND_FX.break.particles), { speedMax: 70, life: BOND_FX.break.ringLife * 0.8, rMax: 2.5 });
+    this.effects.push({ kind: "bondBreakRing", x: this.player.x, y: this.player.y, radius: tier.auraRadius, life: BOND_FX.break.ringLife, maxLife: BOND_FX.break.ringLife, color: BOND_FX.break.color });
+    sfx(BOND_FX.break.sfx);
+  }
+
+  updateBondFx(dt) {
+    const b = this.bondFx;
+    b.flash = Math.max(0, b.flash - dt);
+    b.edge = Math.max(0, b.edge - dt);
+    b.full = Math.max(0, b.full - dt);
+    if (b.burst) {
+      b.burst.timer -= dt;
+      if (b.burst.timer <= 0) b.burst = null;
+    }
+  }
+
+  drawBondAura(ctx) {
+    if (!fxEnabled()) return;
+    const st = this.manager.bondState();
+    for (const [, s] of Object.entries(st)) {
+      if (!s.activeThresholds.length) continue;
+      const tier = BOND_FX.tiers[s.tier] || BOND_FX.tiers.common;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * BOND_FX.auraPulse);
+      const px = this.camera.sx(this.player.x);
+      const py = this.camera.sy(this.player.y);
+      ctx.globalAlpha = 0.22 + 0.18 * pulse;
+      ctx.strokeStyle = tier.color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(px, py + this.player.radius + 6, tier.auraRadius, tier.auraRadius * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const n = fxParticleCount(tier.orbit);
+      ctx.fillStyle = tier.color;
+      for (let i = 0; i < n; i++) {
+        const ang = this.time * 1.6 + (i * Math.PI * 2) / n;
+        const r = tier.auraRadius + 8 + Math.sin(this.time * 2.4 + i) * 4;
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.arc(px + Math.cos(ang) * r, py + Math.sin(ang) * r * 0.5, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 0.45 + 0.3 * pulse;
+      const wx = this.player.x + Math.cos(this.player.facing) * (this.player.radius + 10);
+      const wy = this.player.y + Math.sin(this.player.facing) * (this.player.radius + 10);
+      ctx.beginPath();
+      ctx.arc(this.camera.sx(wx), this.camera.sy(wy), 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  drawBondScreenFx(ctx) {
+    if (!fxEnabled()) return;
+    const b = this.bondFx;
+    if (b.edge > 0 && b.edgeMax > 0) {
+      const k = b.edge / b.edgeMax;
+      ctx.globalAlpha = b.edgeAlpha * k * 0.8;
+      ctx.strokeStyle = b.edgeColor;
+      ctx.lineWidth = 30;
+      ctx.strokeRect(15, 15, VIEW_W - 30, VIEW_H - 30);
+      ctx.globalAlpha = 1;
+    }
+    if (b.flash > 0) {
+      const k = b.flash / BOND_FX.flashTime;
+      ctx.globalAlpha = (b.flashAlpha || 0.2) * k;
+      ctx.fillStyle = "#ffd54f";
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.globalAlpha = 1;
+    }
+    if (b.full > 0) {
+      const k = b.full / BOND_FX.fullTime;
+      ctx.globalAlpha = 0.22 * k;
+      ctx.fillStyle = b.edgeColor || "#ffb300";
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  update(dt) {
+    if (this.result) return;
+    if (this.game.skillUnequip != null) {
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
+    if (this.game.hitStop > 0) {
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      const st = this.campaign.state;
+      if (st === "floors") this.updateBranchConfirm();
+      else if (st === "bossDoor") this.updateBossDoorConfirm();
+      else if (st === "roundEnd") this.updateRoundEndConfirm();
+      this.updateUi();
+      return;
+    }
+    if (this.replacePanel) {
+      this.updateReplacePanel();
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
+    if (this.confirmTarget) {
+      this.updateUi();
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
+    if (this.pickupConfirm) {
+      this.updatePickupConfirm();
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
+    this.time += dt;
+    this.campaign.addElapsed(dt);
+    const st = this.campaign.state;
+    this.updatePlayer(dt);
+    this.updateBurn(dt);
+    if (st === "floors") {
+      this.updateEnemies(dt);
+      this.updateEnemyShots(dt);
+      this.updatePools(dt);
+      this.updateWeapons(dt);
+      this.updateProjectiles(dt);
+      this.updateDrops(dt);
+      this.updateChest();
+      this.updateBranchConfirm();
+    } else if (st === "bossDoor") {
+      this.updatePools(dt);
+      this.updateDrops(dt);
+      this.updateChest();
+      this.updateBossDoorConfirm();
+    } else if (st === "boss") {
+      this.updateEnemies(dt);
+      this.updateEnemyShots(dt);
+      this.updatePools(dt);
+      this.updateBoss(dt);
+      this.updateWeapons(dt);
+      this.updateProjectiles(dt);
+      this.updateDrops(dt);
+    } else if (st === "roundEnd") {
+      this.updateDrops(dt);
+      this.updateRoundEndConfirm();
+    }
+    this.updateUi();
+    updateFloaters(this.floaters, dt);
+    updateParticles(this.particles, dt);
+    this.updateEffects(dt);
+    this.updateBondFx(dt);
+  }
+
+  screenToWorld(px, py) {
+    return { x: px + this.camera.x - VIEW_W / 2, y: py + this.camera.y - VIEW_H / 2 };
+  }
+
+  updatePlayer(dt) {
+    const move = InputChannels.move();
+    const room = this.room;
+    const fr = this.campaign.floorRun;
+    const doorOpen = fr ? fr.door.isOpen() : false;
+    const obsRoom = this.obstacleRoom();
+    const speed = this.player.stats.speed * slowFactorAt(obsRoom, this.player.x, this.player.y, this.player.radius);
+    const nx = this.player.x + move.x * speed * dt;
+    const ny = this.player.y + move.y * speed * dt;
+    if (isWalkable(room, nx, this.player.y, this.player.radius, doorOpen)) this.player.x = nx;
+    if (isWalkable(room, this.player.x, ny, this.player.radius, doorOpen)) this.player.y = ny;
+    const stuck = obstacleAt(obsRoom, this.player.x, this.player.y, this.player.radius);
+    if (stuck) {
+      const push = pushOutCircleRect(this.player.x, this.player.y, this.player.radius, obstacleRect(stuck));
+      if (push) {
+        this.player.x += push.x;
+        this.player.y += push.y;
+      }
+    }
+    if (move.x || move.y) {
+      this.player.facing = Math.atan2(move.y, move.x);
+      this.player.moving = true;
+      this.player.walkPhase += dt * PLAYER_ART.walkSpeed;
+    } else {
+      this.player.moving = false;
+    }
+    this.player.attackAnim = Math.max(0, this.player.attackAnim - dt);
+    this.player.invuln = Math.max(0, this.player.invuln - dt);
+    this.player.updateHitFeedback(dt);
+    const c = clampCamera(this.player.x, this.player.y, room, VIEW_W, VIEW_H);
+    this.camera.x = c.x;
+    this.camera.y = c.y;
+  }
+
+  updateEnemies(dt) {
+    const fr = this.campaign.floorRun;
+    const list = fr ? fr.enemies : this.bossMinions;
+    if (!list || list.length === 0) return;
+    for (const e of list) {
+      if (!e.alive) continue;
+      if (e.radius === undefined) e.radius = ENEMY_RADIUS;
+      if (e.hitCd === undefined) e.hitCd = 0;
+      const dx = this.player.x - e.x;
+      const dy = this.player.y - e.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const slowed = e.slowUntil !== undefined && this.time < e.slowUntil;
+      let sp = (slowed ? e.speed * e.slowFactor : e.speed) * slowFactorAt(this.obstacleRoom(), e.x, e.y, e.radius);
+      const type = monsterDef(e.kind);
+      const behavior = type ? type.behavior : "melee";
+      const swayAmp =
+        type && type.sway
+          ? Math.sin(this.time * ((type.art && type.art.anim) || 8) + (e.id || 0)) * 0.45
+          : 0;
+
+      if (e.windup > 0) {
+        e.windup = Math.max(0, e.windup - dt);
+        if (e.windup <= 0) this.finishEnemyWindup(e, behavior);
+        e.hitCd = Math.max(0, e.hitCd - dt);
+        continue;
+      }
+
+      if (behavior === "melee") {
+        if (
+          e.hitCd <= 0 &&
+          this.player.invuln <= 0 &&
+          d < e.radius + this.player.radius + ENEMY_FX.windup.reachBonus
+        ) {
+          e.windup = ENEMY_FX.windup.melee;
+          e.windupMax = e.windup;
+          e.windupKind = "melee";
+        } else {
+          e.x += ((dx / d) - (dy / d) * swayAmp) * sp * dt;
+          e.y += ((dy / d) + (dx / d) * swayAmp) * sp * dt;
+        }
+      } else if (behavior === "charge") {
+        const cc = type.charge;
+        e.chargeCd = Math.max(0, (e.chargeCd === undefined ? cc.cooldown * 0.5 : e.chargeCd) - dt);
+        e.charging = Math.max(0, (e.charging || 0) - dt);
+        if (e.charging <= 0 && e.chargeCd <= 0 && d < cc.triggerRange) {
+          e.windup = ENEMY_FX.windup.charge;
+          e.windupMax = e.windup;
+          e.windupKind = "charge";
+          e.chargeCd = cc.cooldown;
+        } else if (e.charging > 0) {
+          e.x += (dx / d) * sp * (cc.speedMul || 1) * dt;
+          e.y += (dy / d) * sp * (cc.speedMul || 1) * dt;
+        } else {
+          e.x += ((dx / d) - (dy / d) * swayAmp) * sp * dt;
+          e.y += ((dy / d) + (dx / d) * swayAmp) * sp * dt;
+        }
+      } else if (behavior === "ranged") {
+        const rc = type.ranged;
+        let mx = dx / d;
+        let my = dy / d;
+        if (d < rc.keepDistance * 0.55) {
+          mx = -mx;
+          my = -my;
+        } else if (d <= rc.keepDistance) {
+          mx = 0;
+          my = 0;
+        }
+        if (!type.hover) {
+          e.x += mx * sp * dt;
+          e.y += my * sp * dt;
+        }
+        e.fireCd = Math.max(0, (e.fireCd === undefined ? rc.cooldown * 0.6 : e.fireCd) - dt);
+        if (e.fireCd <= 0 && d < rc.range) {
+          e.fireCd = rc.cooldown;
+          e.windup = ENEMY_FX.windup.ranged;
+          e.windupMax = e.windup;
+          e.windupKind = "ranged";
+        }
+      } else {
+        e.x += (dx / d) * sp * dt;
+        e.y += (dy / d) * sp * dt;
+      }
+
+      const obstacles = this.obstacleRoom().obstacles || [];
+      for (const o of obstacles) {
+        if (!o.alive || o.kind === "semi") continue;
+        const push = pushOutCircleRect(e.x, e.y, e.radius, obstacleRect(o));
+        if (push) {
+          e.x += push.x;
+          e.y += push.y;
+        }
+      }
+
+      if (behavior !== "melee") {
+        e.hitCd = Math.max(0, e.hitCd - dt);
+        if (e.hitCd <= 0 && this.player.invuln <= 0 && d < e.radius + this.player.radius) {
+          e.hitCd = 0.8;
+          this.damagePlayer(e.dmg, e);
+          if (e.affix === "burn") this.applyBurn();
+        }
+      }
+    }
+  }
+
+  finishEnemyWindup(e, behavior) {
+    e.windupKind = null;
+    if (behavior === "ranged") {
+      this.fireEnemyShot(e);
+      return;
+    }
+    if (behavior === "charge") {
+      const type = monsterDef(e.kind);
+      const cc = type && type.charge ? type.charge : null;
+      if (cc) e.charging = cc.duration;
+      return;
+    }
+    const d2 = Math.hypot(this.player.x - e.x, this.player.y - e.y) || 1;
+    if (d2 < e.radius + this.player.radius + ENEMY_FX.windup.strikeGrace && this.player.invuln <= 0) {
+      e.hitCd = 0.8;
+      this.damagePlayer(e.dmg, e);
+      if (e.affix === "burn") this.applyBurn();
+    } else {
+      e.hitCd = ENEMY_FX.windup.whiffCd;
+    }
+  }
+
+  fireEnemyShot(e) {
+    const type = monsterDef(e.kind);
+    const rc = type && type.ranged ? type.ranged : null;
+    if (!rc) return;
+    const dx = this.player.x - e.x;
+    const dy = this.player.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const elite = !!e.affix;
+    this.enemyShots.push({
+      x: e.x,
+      y: e.y,
+      vx: (dx / d) * rc.projectileSpeed,
+      vy: (dy / d) * rc.projectileSpeed,
+      speed: rc.projectileSpeed,
+      dmg: rc.damage,
+      r: rc.radius * (elite ? ENEMY_FX.elite.projectileMul : 1),
+      color: elite ? ENEMY_FX.elite.projectileColor : rc.color,
+      shape: elite ? "ring" : rc.shape || null,
+      homing: rc.homing ? rc.homing.turn : 0,
+      poison: rc.poison || null,
+      life: rc.range / rc.projectileSpeed + 0.5,
+      fxLevel: elite ? 3 : 2,
+      source: e,
+      alive: true,
+    });
+    if (fxEnabled()) {
+      const mColor = elite ? ENEMY_FX.elite.projectileColor : ENEMY_FX.ranged.muzzleColor;
+      this.effects.push({
+        kind: "muzzle",
+        x: e.x,
+        y: e.y,
+        life: ENEMY_FX.ranged.muzzleTime,
+        maxLife: ENEMY_FX.ranged.muzzleTime,
+        color: mColor,
+        radius: rc.radius * 2.4,
+      });
+      spawnBurst(this.particles, e.x, e.y, mColor, fxParticleCount(ENEMY_FX.ranged.muzzleSparks), {
+        speedMax: 90,
+        life: 0.22,
+        rMax: 2,
+      });
+    }
+    sfx("shoot");
+  }
+
+  updateEnemyShots(dt) {
+    const obstacles = this.obstacleRoom().obstacles || [];
+    for (const s of this.enemyShots) {
+      if (!s.alive) continue;
+      if (s.homing) {
+        const dx = this.player.x - s.x;
+        const dy = this.player.y - s.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const turn = Math.min(1, s.homing * dt);
+        s.vx += ((dx / d) * s.speed - s.vx) * turn;
+        s.vy += ((dy / d) * s.speed - s.vy) * turn;
+      }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.alive = false;
+        if (s.poison) this.spawnPoisonPool(s.x, s.y, s.poison, s.color);
+        continue;
+      }
+      let blocked = false;
+      for (const o of obstacles) {
+        if (!o.alive || o.kind === "semi") continue;
+        if (circleRectHit(s.x, s.y, s.r, obstacleRect(o))) {
+          s.alive = false;
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      const rr = s.r + this.player.radius;
+      if (dist2(s, this.player) < rr * rr) {
+        s.alive = false;
+        if (s.poison) this.spawnPoisonPool(s.x, s.y, s.poison, s.color);
+        if (this.player.invuln <= 0) this.damagePlayer(s.dmg, s.source);
+      }
+    }
+    compact(this.enemyShots);
+  }
+
+  spawnPoisonPool(x, y, poison, color) {
+    const life = poison.life || 4;
+    this.enemyPools.push({
+      x,
+      y,
+      radius: poison.radius || 40,
+      dps: poison.dps || 3,
+      life,
+      maxLife: life,
+      color: color || "#9ccc65",
+    });
+  }
+
+  updatePools(dt) {
+    for (let i = this.enemyPools.length - 1; i >= 0; i--) {
+      const pool = this.enemyPools[i];
+      pool.life -= dt;
+      if (pool.life <= 0) {
+        this.enemyPools.splice(i, 1);
+        continue;
+      }
+      const dx = this.player.x - pool.x;
+      const dy = this.player.y - pool.y;
+      if (dx * dx + dy * dy <= pool.radius * pool.radius && this.player.hp > 0) {
+        this.player.hp = Math.max(0, this.player.hp - pool.dps * dt);
+        this.campaign.setPlayerHp(this.player.hp);
+        if (fxEnabled() && Math.random() < dt * 4) {
+          spawnParticles(this.particles, this.player.x, this.player.y - 8, pool.color, 1);
+        }
+      }
+    }
+  }
+
+  applyBurn() {
+    const b = ELITE_AFFIXES.burn;
+    if (!b) return;
+    this.burn.time = b.burnTime;
+    this.burn.dps = b.burnDps;
+  }
+
+  updateBurn(dt) {
+    if (this.burn.time <= 0) return;
+    this.burn.time = Math.max(0, this.burn.time - dt);
+    if (this.player.hp <= 0) return;
+    this.player.hp = Math.max(0, this.player.hp - this.burn.dps * dt);
+    this.campaign.setPlayerHp(this.player.hp);
+    if (fxEnabled() && Math.random() < dt * 5) spawnParticles(this.particles, this.player.x, this.player.y - 10, "#ff7043", 1);
+  }
+
+  damagePlayer(dmg, attacker) {
+    if (this.player.invuln > 0) return;
+    this.player.invuln = PLAYER.invulnTime;
+    const final = computeIncoming(this.manager.activeEffects, dmg);
+    this.player.applyDamage(final);
+    this.campaign.setPlayerHp(this.player.hp);
+    if (fxShakeEnabled()) {
+      this.game.shake = ENEMY_FX.hit.shake.time;
+      this.game.shakeMag = ENEMY_FX.hit.shake.mag;
+    }
+    this.game.hitGlow = HIT_FEEDBACK.glowTime;
+    if (fxEnabled()) {
+      spawnBurst(this.particles, this.player.x, this.player.y, ENEMY_FX.hit.color, fxParticleCount(ENEMY_FX.hit.sparks), { speedMax: 170, life: 0.4, rMax: 3 });
+      if (attacker && attacker.isBoss) {
+        spawnBurst(this.particles, this.player.x, this.player.y, ENEMY_FX.hit.bossColor, fxParticleCount(ENEMY_FX.hit.bossBurst), { speedMax: 240, life: 0.55, rMax: 4 });
+      } else if (attacker && attacker.affix) {
+        spawnBurst(this.particles, this.player.x, this.player.y, ENEMY_FX.hit.eliteColor, fxParticleCount(ENEMY_FX.hit.eliteBurst), { speedMax: 210, life: 0.5, rMax: 3.5 });
+      }
+    }
+    makeFloater(this.floaters, this.player.x, this.player.y - 30, t("floater.hurt", { v: final }), { color: HIT_COLORS.hurt, size: 18 });
+    sfx("hurt");
+    this.applySlowField();
+    const thorn = this.player.stacks.thorn || 0;
+    if (thorn > 0 && attacker && attacker.alive) {
+      if (attacker.isBoss) this.campaign.hitBoss(12 * thorn);
+      else this.damageEnemyRecord(attacker, 12 * thorn, false);
+    }
+  }
+
+  damageEnemyRecord(e, dmg, crit, fxLevel = 1, skillId = null) {
+    if (!e.alive) return;
+    const reduce = e.affix && ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].damageReduce || 0 : 0;
+    const final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
+    e.hp -= final;
+    if (e.radius === undefined) e.radius = ENEMY_RADIUS;
+    const enhanced = e.isBoss || !!e.affix;
+    const tier = fxTier(fxLevel, enhanced);
+    spawnHitSparks(this.particles, e.x, e.y, tier, enemyColor(e));
+    if (crit) spawnCritFlash(this.particles, e.x, e.y);
+    if (tier.burst) spawnBurstFx(this.particles, e.x, e.y, tier);
+    applyShake(this.game, tier);
+    applyHitStop(this.game, tier);
+    makeFloater(
+      this.floaters,
+      e.x,
+      e.y - e.radius,
+      t(crit ? "floater.crit" : "floater.damage", { v: final }),
+      { color: crit ? "#ffb300" : "#ffffff", size: floaterSize(crit ? 20 : 15, tier, crit) }
+    );
+    if (skillId && fxLevel >= 3) {
+      playUltimateFloater(this.floaters, skillId, e.x, e.y - e.radius - 22, this.game);
+    }
+    if (e.hp <= 0) this.killRecord(e);
+    this.maybeChain(e);
+  }
+
+  killRecord(e) {
+    const enhanced = e.isBoss || !!e.affix;
+    const n = fxEnabled() ? fxParticleCount(enhanced ? 24 : 8) : 6;
+    spawnBurst(this.particles, e.x, e.y, enemyColor(e), n, { speedMax: 210, life: 0.5, rMax: 3.5 });
+    sfx("kill");
+    const rec = this.campaign.killEnemy(e.id);
+    if (!rec) {
+      e.alive = false;
+      const i = this.bossMinions.indexOf(e);
+      if (i >= 0) this.bossMinions.splice(i, 1);
+    }
+    const blast = this.player.stacks.blast || 0;
+    if (blast > 0) {
+      spawnParticles(this.particles, e.x, e.y, "#ff7043", 10);
+      const fr = this.campaign.floorRun;
+      if (fr) {
+        for (const other of fr.enemies) {
+          if (other.alive && other !== e && dist2(other, e) < 70 * 70) {
+            this.damageEnemyRecord(other, 15 * blast, false);
+          }
+        }
+      }
+    }
+  }
+
+  nearestTarget(list, p, maxDist) {
+    let best = null;
+    let bd = maxDist * maxDist;
+    for (const e of list) {
+      if (!e.alive) continue;
+      const d = dist2(e, p);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  applyHit(target, hit, fxLevel = 1, skillId = null) {
+    if (target.isBoss) {
+      const tier = fxTier(fxLevel, true);
+      const b = this.bossEntity;
+      if (b) {
+        spawnHitSparks(this.particles, b.x, b.y, tier, "#ab47bc");
+        if (hit.crit) spawnCritFlash(this.particles, b.x, b.y);
+        if (tier.burst) spawnBurstFx(this.particles, b.x, b.y, tier);
+        applyShake(this.game, tier);
+        applyHitStop(this.game, tier);
+        makeFloater(
+          this.floaters,
+          b.x,
+          b.y - b.radius,
+          t(hit.crit ? "floater.crit" : "floater.damage", { v: hit.dmg }),
+          { color: hit.crit ? "#ffb300" : "#ffffff", size: floaterSize(hit.crit ? 20 : 15, tier, hit.crit) }
+        );
+        if (skillId && fxLevel >= 3) {
+          playUltimateFloater(this.floaters, skillId, b.x, b.y - b.radius - 22, this.game);
+        }
+      }
+      this.campaign.hitBoss(hit.dmg);
+    } else {
+      this.damageEnemyRecord(target, hit.dmg, hit.crit, fxLevel, skillId);
+    }
+  }
+
+  updateWeapons(dt) {
+    const st = this.campaign.state;
+    const p = this.player;
+    let targets;
+    if (st === "boss") {
+      targets = [];
+      if (this.bossEntity && this.bossEntity.alive) targets.push(this.bossEntity);
+      for (const m of this.bossMinions) if (m.alive) targets.push(m);
+    } else {
+      const fr = this.campaign.floorRun;
+      targets = fr ? fr.enemies.filter((e) => e.alive) : [];
+    }
+    if (targets.length === 0) return;
+    for (const w of p.weapons) {
+      w.timer -= dt;
+      if (w.timer > 0) continue;
+      const def = w.def;
+      const par = def.params;
+      if (def.behavior === "aura") {
+        w.timer = par.tick * p.stats.cdMul;
+        const lvl = fxLevelOf(def);
+        const tier = fxTier(lvl, false);
+        const obstacles = this.obstacleRoom().obstacles || [];
+        let hitAny = false;
+        for (const e of targets) {
+          const rr = par.radius + (e.radius ?? ENEMY_RADIUS);
+          if (dist2(e, p) <= rr * rr) {
+            if (this.segmentBlocked(p, e, obstacles)) continue;
+            this.applyHit(e, computeAttack(p, this.manager.activeEffects, par.damage, this.combatRng), lvl, def.id);
+            hitAny = true;
+          }
+        }
+        for (const o of obstacles) {
+          if (!o.alive || o.kind !== "destructible") continue;
+          const dx = o.x - p.x;
+          const dy = o.y - p.y;
+          if (dx * dx + dy * dy <= (par.radius + o.w / 2) * (par.radius + o.w / 2)) this.damageObstacle(o);
+        }
+        if (hitAny) {
+          sfx("hit");
+          if (fxEnabled() && tier.pulseLife > 0) {
+            this.effects.push({ kind: "pulse", x: p.x, y: p.y, radius: par.radius, life: tier.pulseLife, maxLife: tier.pulseLife, color: tier.glow });
+          }
+        }
+        continue;
+      }
+      const target = this.nearestTarget(targets, p, def.behavior === "arc" ? par.radius * 1.4 : 900);
+      if (!target) continue;
+      w.timer = (par.cooldown || par.tick) * p.stats.cdMul;
+      p.attackAnim = PLAYER_ART.attackTime;
+      if (def.behavior === "projectile") {
+        const ang0 = Math.atan2(target.y - p.y, target.x - p.x);
+        const lvl = fxLevelOf(def);
+        spawnMuzzleFx(this.particles, p.x, p.y, fxTier(lvl, false));
+        for (let i = 0; i < par.count; i++) {
+          const ang = ang0 + (i - (par.count - 1) / 2) * 0.16;
+          const hit = computeAttack(p, this.manager.activeEffects, par.damage, this.combatRng);
+          this.projectiles.push({
+            x: p.x,
+            y: p.y,
+            vx: Math.cos(ang) * par.speed,
+            vy: Math.sin(ang) * par.speed,
+            speed: par.speed,
+            dmg: hit.dmg,
+            crit: hit.crit,
+            pierce: par.pierce,
+            life: 1.6,
+            r: 6,
+            color: "#ffd166",
+            boomer: false,
+            t: 0,
+            outTime: 0,
+            hit: new Set(),
+            alive: true,
+            fxLevel: lvl,
+            skillId: def.id,
+          });
+        }
+        sfx("shoot");
+      } else if (def.behavior === "boomerang") {
+        const ang = Math.atan2(target.y - p.y, target.x - p.x);
+        const lvl = fxLevelOf(def);
+        spawnMuzzleFx(this.particles, p.x, p.y, fxTier(lvl, false));
+        const hit = computeAttack(p, this.manager.activeEffects, par.damage, this.combatRng);
+        this.projectiles.push({
+          x: p.x,
+          y: p.y,
+          vx: Math.cos(ang) * par.speed,
+          vy: Math.sin(ang) * par.speed,
+          speed: par.speed,
+          dmg: hit.dmg,
+          crit: hit.crit,
+          pierce: par.pierce,
+          life: 4,
+          r: 9,
+          color: "#4dd0e1",
+          boomer: true,
+          t: 0,
+          outTime: par.range / par.speed,
+          hit: new Set(),
+          alive: true,
+          fxLevel: lvl,
+          skillId: def.id,
+        });
+        sfx("shoot");
+      } else if (def.behavior === "arc") {
+        const ang = Math.atan2(target.y - p.y, target.x - p.x);
+        const lvl = fxLevelOf(def);
+        const tier = fxTier(lvl, false);
+        const life = fxEnabled() ? tier.slashLife : 0.18;
+        this.effects.push({ kind: "slash", x: p.x, y: p.y, ang, radius: par.radius, arc: par.arc, life, maxLife: life, fxLevel: fxEnabled() ? lvl : 1 });
+        const obstacles = this.obstacleRoom().obstacles || [];
+        for (const e of targets) {
+          const rr = par.radius + (e.radius ?? ENEMY_RADIUS);
+          if (dist2(e, p) > rr * rr) continue;
+          const a = Math.atan2(e.y - p.y, e.x - p.x);
+          let diff = a - ang;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) > par.arc / 2) continue;
+          if (this.segmentBlocked(p, e, obstacles)) continue;
+          this.applyHit(e, computeAttack(p, this.manager.activeEffects, par.damage, this.combatRng), lvl, def.id);
+        }
+        for (const o of obstacles) {
+          if (!o.alive || o.kind !== "destructible") continue;
+          const dx = o.x - p.x;
+          const dy = o.y - p.y;
+          if (dx * dx + dy * dy > (par.radius + o.w / 2) * (par.radius + o.w / 2)) continue;
+          const a = Math.atan2(dy, dx);
+          let diff = a - ang;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          if (Math.abs(diff) <= par.arc / 2) this.damageObstacle(o);
+        }
+        sfx("hit");
+      }
+    }
+  }
+
+  obstacleRoom() {
+    return this.campaign.state === "boss" ? this.bossArena : this.room;
+  }
+
+  segmentBlocked(a, b, obstacles) {
+    for (const o of obstacles) {
+      if (!o.alive || o.kind === "semi") continue;
+      if (segmentRectHit(a.x, a.y, b.x, b.y, obstacleRect(o))) return true;
+    }
+    return false;
+  }
+
+  damageObstacle(o) {
+    if (!o.alive) return;
+    o.hp -= 1;
+    if (fxEnabled()) {
+      spawnBurst(this.particles, o.x, o.y, o.def.color, fxParticleCount(4), { speedMax: 90, life: 0.3, rMax: 2.5 });
+    }
+    if (o.hp > 0) return;
+    o.alive = false;
+    makeFloater(this.floaters, o.x, o.y - 24, t("obstacle.broken", { name: t(`obstacle.${o.type}.name`) }), {
+      color: "#ffcc80",
+      size: 15,
+      life: 1.4,
+    });
+    if (fxEnabled()) {
+      spawnBurst(this.particles, o.x, o.y, o.def.hi, fxParticleCount(10), { speedMax: 150, life: 0.5, rMax: 3 });
+    }
+    sfx("kill");
+    const fr = this.campaign.floorRun;
+    const field = fr ? fr.drops : this.campaign.bossDrops;
+    if (!field) return;
+    const floor = fr ? fr.floor : 1;
+    const spec = rollEnemyDrop(this.combatRng, fr ? fr.dropChanceBonus : 0, rarityWeightsForFloor(floor));
+    if (!spec) return;
+    const pt = resolveDropPoint(this.room, o.x, o.y, this.combatRng);
+    if (spec.kind === "gem") {
+      const xpMul = (FLOOR_ENEMY_CONFIG.floors[floor] || {}).xpMul || 1;
+      field.add({ kind: "gem", value: Math.max(1, Math.round(FLOOR_CONFIG.gemValue * xpMul)), x: pt.x, y: pt.y });
+    } else if (spec.kind === "equipment") {
+      field.add({ kind: "equipment", equipmentId: spec.equipmentId, x: pt.x, y: pt.y });
+    }
+  }
+
+  updateProjectiles(dt) {
+    const fr = this.campaign.floorRun;
+    const enemies = fr ? fr.enemies : this.bossMinions;
+    const obstacles = this.obstacleRoom().obstacles || [];
+    for (const pr of this.projectiles) {
+      if (!pr.alive) continue;
+      updateProjectile(pr, dt, this.player);
+      if (!pr.alive) continue;
+      let blocked = false;
+      for (const o of obstacles) {
+        if (!o.alive || o.kind === "semi") continue;
+        if (circleRectHit(pr.x, pr.y, pr.r, obstacleRect(o))) {
+          if (o.kind === "destructible") this.damageObstacle(o);
+          pr.alive = false;
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      for (const e of enemies) {
+        if (!e.alive || pr.hit.has(e.id)) continue;
+        if (e.radius === undefined) e.radius = ENEMY_RADIUS;
+        const rr = pr.r + e.radius;
+        if (dist2(pr, e) < rr * rr) {
+          pr.hit.add(e.id);
+          this.damageEnemyRecord(e, pr.dmg, pr.crit, pr.fxLevel || 1, pr.skillId || null);
+          pr.pierce--;
+          if (pr.pierce <= 0) {
+            pr.alive = false;
+            break;
+          }
+        }
+      }
+      if (!pr.alive) continue;
+      const b = this.bossEntity;
+      if (b && b.alive && !pr.hit.has("boss")) {
+        const rr = pr.r + b.radius;
+        if (dist2(pr, b) < rr * rr) {
+          pr.hit.add("boss");
+          this.applyHit(b, { dmg: pr.dmg, crit: pr.crit }, pr.fxLevel || 1, pr.skillId || null);
+          pr.pierce--;
+          if (pr.pierce <= 0) pr.alive = false;
+        }
+      }
+    }
+    compact(this.projectiles);
+  }
+
+  updateBoss(dt) {
+    const b = this.bossEntity;
+    if (!b || !b.alive) return;
+    const dx = this.player.x - b.x;
+    const dy = this.player.y - b.y;
+    const d = Math.hypot(dx, dy) || 1;
+    b.hitCd = Math.max(0, (b.hitCd || 0) - dt);
+    if (b.windup > 0) {
+      b.windup = Math.max(0, b.windup - dt);
+      if (b.windup <= 0) {
+        b.windupKind = null;
+        const d2 = Math.hypot(this.player.x - b.x, this.player.y - b.y) || 1;
+        if (d2 < b.radius + this.player.radius + ENEMY_FX.windup.strikeGrace && this.player.invuln <= 0) {
+          b.hitCd = 0.8;
+          this.damagePlayer(b.dmg, b);
+        } else {
+          b.hitCd = ENEMY_FX.windup.whiffCd;
+        }
+      }
+      return;
+    }
+    b.x += (dx / d) * b.speed * dt;
+    b.y += (dy / d) * b.speed * dt;
+    if (b.hitCd <= 0 && this.player.invuln <= 0 && d < b.radius + this.player.radius + ENEMY_FX.windup.reachBonus) {
+      b.windup = ENEMY_FX.windup.boss;
+      b.windupMax = b.windup;
+      b.windupKind = "boss";
+    }
+  }
+
+  updateDrops(dt) {
+    const fr = this.campaign.floorRun;
+    const field = fr ? fr.drops : this.campaign.bossDrops;
+    if (!field) return;
+    for (const d of field.drops.slice()) {
+      if (d.kind === "gem") {
+        if (updateGem(d, dt, this.player)) {
+          const res = this.campaign.takeGem(d.id, this.player);
+          if (res && res.levelUps > 0) this.pendingLevels += res.levelUps;
+        }
+      } else if (d.kind === "skillCard") {
+        const dx = this.player.x - d.x;
+        const dy = this.player.y - d.y;
+        if (dx * dx + dy * dy <= PICKUP_RADIUS * PICKUP_RADIUS) {
+          const r = this.skills.pickupFromField(field, d.id);
+          const spec = skillGainFloaterSpec(r);
+          if (spec) {
+            makeFloater(this.floaters, this.player.x, this.player.y - 46, spec.text, {
+              color: spec.color,
+              size: 16,
+              life: 1.5,
+            });
+          }
+        }
+      } else {
+        d.cd = (d.cd ?? 0) - dt;
+        const dx = this.player.x - d.x;
+        const dy = this.player.y - d.y;
+        if (dx * dx + dy * dy <= PICKUP_RADIUS * PICKUP_RADIUS) {
+          if (this.replacePanel || this.pickupConfirm) continue;
+          if (d.cd > 0) continue;
+          const bonus = this.manager.capBonus();
+          if (this.manager.slots.isFull(bonus)) {
+            this.tryFullPickup(field, d);
+          } else {
+            this.pickupConfirm = { dropId: d.id, equipmentId: d.equipmentId, field };
+            d.cd = 5;
+          }
+        }
+      }
+    }
+  }
+
+  tryFullPickup(field, d) {
+    const fx = this.skills.activeEffects;
+    const salvageChance = fx.salvageChance || 0;
+    if (salvageChance > 0 && this.combatRng() < salvageChance) {
+      field.collect(d.id);
+      const heal = fx.salvageHeal || 0;
+      this.player.heal(heal);
+      makeFloater(
+        this.floaters,
+        this.player.x,
+        this.player.y - 46,
+        t("skill.salvaged", { name: t(`equipment.${d.equipmentId}.name`), heal }),
+        { color: "#fdd835", size: 16, life: 1.6 }
+      );
+    } else if (!this.replacePanel && (d.cd ?? 0) <= 0) {
+      this.replacePanel = { dropId: d.id, equipmentId: d.equipmentId, field };
+      this.replaceConfirm = null;
+      makeFloater(
+        this.floaters,
+        this.player.x,
+        this.player.y - 46,
+        t("equipment.fullReplaceHint"),
+        { color: "#ffb300", size: 16, life: 1.6 }
+      );
+      d.cd = 5;
+    }
+  }
+
+  updatePickupConfirm() {
+    const action = routePickupConfirm(Input);
+    if (!action) return;
+    const pc = this.pickupConfirm;
+    this.pickupConfirm = null;
+    if (!pc) return;
+    if (action === "abandon") {
+      pc.field.collect(pc.dropId);
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("equipment.abandoned"), {
+        color: "#b0bec5",
+        size: 16,
+        life: 1.4,
+      });
+      return;
+    }
+    if (action === "pickup") {
+      const drop = pc.field.find(pc.dropId);
+      const r = this.manager.pickupFromField(pc.field, pc.dropId);
+      if (r.status === "ok") {
+        makeFloater(
+          this.floaters,
+          this.player.x,
+          this.player.y - 46,
+          t("equipment.got", { name: t(`equipment.${r.equipmentId}.name`) }),
+          { color: "#c5e1a5", size: 16, life: 1.6 }
+        );
+      } else if (r.status === "full" && drop) {
+        this.tryFullPickup(pc.field, drop);
+      } else if (drop) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 46, t("equipment.missing"), {
+          color: "#ef9a9a",
+          size: 16,
+          life: 1.6,
+        });
+        drop.cd = 2;
+      }
+    }
+  }
+
+  updateBranchConfirm() {
+    const fr = this.campaign.floorRun;
+    if (!fr || fr.state !== "cleared" || !fr.branches) return;
+    const confirm = InputChannels.confirm();
+    const clicked = Input.pointer.clicked;
+    if (!confirm && !clicked) return;
+    const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+    for (const b of fr.branches) {
+      if (b.locked) continue;
+      const near = isNearBranch(b, this.player.x, this.player.y, BRANCH_REACH);
+      const hit = clicked && pointInRect(b.rect, wp);
+      if (near || hit) {
+        const sel = this.campaign.selectBranch(b.id);
+        if (sel.ok) {
+          this.campaign.confirmNextFloor();
+          Input.pointer.clicked = false;
+        }
+        return;
+      }
+    }
+  }
+
+  updateBossDoorConfirm() {
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    const door = fr.bossDoor && fr.bossDoor.mounted ? fr.bossDoor.rect : fr.room.door;
+    const confirm = InputChannels.confirm();
+    const clicked = Input.pointer.clicked;
+    if (!confirm && !clicked) return;
+    const near = rectReach(door, this.player.x, this.player.y, DOOR_REACH);
+    const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+    const hit = clicked && rectReach(door, wp.x, wp.y, 20);
+    if ((confirm && near) || hit) {
+      this.campaign.enterBossFloor();
+      Input.pointer.clicked = false;
+    }
+  }
+
+  updateRoundEndConfirm() {
+    if (InputChannels.confirm()) this.campaign.nextRound();
+  }
+
+  updateUi() {
+    if (this.replacePanel || this.pickupConfirm) return;
+    const rects = equipBarRects(this.manager.capBonus());
+    const items = this.manager.slots.items;
+    const slot = hitEquipSlot(rects, Input.pointer);
+    this.hoverIndex = slot;
+    if (this.confirmTarget) {
+      const reason = routeDropConfirm(Input);
+      if (reason) this.closeEquipConfirm(reason);
+      return;
+    }
+    const sel = Input.consumeEquipSelect();
+    if (sel !== 0) {
+      this.selectedIndex = items.length > 0 ? (this.selectedIndex + sel + items.length) % items.length : -1;
+    }
+    if (Input.consumeRightClick() && slot !== -1 && items[slot]) {
+      this.confirmTarget = items[slot];
+      return;
+    }
+    if (Input.pointer.down && slot !== -1 && this.dragIndex === -1) {
+      this.dragIndex = slot;
+    }
+    if (this.dragIndex !== -1 && !Input.pointer.down) {
+      if (slot === -1 && this.dragIndex < items.length && items[this.dragIndex]) {
+        this.confirmTarget = items[this.dragIndex];
+      }
+      this.dragIndex = -1;
+    }
+  }
+
+  closeEquipConfirm(reason) {
+    const id = this.confirmTarget;
+    this.confirmTarget = null;
+    if (reason === "confirm") {
+      const name = t(`equipment.${id}.name`);
+      this.manager.drop(id);
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("equipment.unequipped", { name }), {
+        color: "#ef9a9a",
+        size: 16,
+        life: 1.4,
+      });
+    } else {
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("equipment.cancelled"), {
+        color: "#b0bec5",
+        size: 16,
+        life: 1.2,
+      });
+    }
+  }
+
+  updateReplacePanel() {
+    if (this.replaceConfirm) {
+      const action = routeReplaceConfirm(Input);
+      if (action === "confirm") {
+        this.executeReplace(this.replaceConfirm.slotIndex);
+      } else if (action === "abandon") {
+        this.abandonReplace();
+      } else if (action === "cancel") {
+        this.replaceConfirm = null;
+      }
+      return;
+    }
+    const action = routeReplacePanel(Input, this.manager);
+    if (!action) return;
+    if (action.type === "replace") {
+      const oldId = this.manager.slots.items[action.slotIndex];
+      if (!oldId) return;
+      this.replaceConfirm = { slotIndex: action.slotIndex, oldId, newId: this.replacePanel.equipmentId };
+    } else if (action.type === "abandon") {
+      this.abandonReplace();
+    } else if (action.type === "cancel") {
+      this.replacePanel = null;
+    }
+  }
+
+  executeReplace(slotIndex) {
+    const panel = this.replacePanel;
+    if (!panel) return;
+    const field = panel.field;
+    const drop = field.find(panel.dropId);
+    const oldId = this.manager.slots.items[slotIndex];
+    const newId = panel.equipmentId;
+    field.collect(panel.dropId);
+    this.manager.swapEquipment(slotIndex, newId);
+    const ox = drop ? drop.x : this.player.x;
+    const oy = drop ? drop.y : this.player.y;
+    const ground = this.campaign.floorRun && this.campaign.floorRun.drops ? this.campaign.floorRun.drops : field;
+    ground.add({ kind: "equipment", equipmentId: oldId, x: ox, y: oy, cd: 5 });
+    this.replacePanel = null;
+    this.replaceConfirm = null;
+    makeFloater(
+      this.floaters,
+      this.player.x,
+      this.player.y - 50,
+      t("equipment.replaced", { name: t(`equipment.${newId}.name`) }),
+      { color: "#c5e1a5", size: 16, life: 1.6 }
+    );
+  }
+
+  abandonReplace() {
+    const panel = this.replacePanel;
+    if (panel && panel.field) panel.field.collect(panel.dropId);
+    this.replacePanel = null;
+    this.replaceConfirm = null;
+    makeFloater(this.floaters, this.player.x, this.player.y - 50, t("equipment.abandoned"), {
+      color: "#b0bec5",
+      size: 16,
+      life: 1.4,
+    });
+  }
+
+  syncChest() {
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    if (this.chestFloor < 0) {
+      this.chestFloor = fr.floor;
+      this.lastTheme = fr.room.theme || "grassland";
+      return;
+    }
+    if (this.chestFloor !== fr.floor) {
+      this.chest = null;
+      this.chestOptions = null;
+      this.chestCenter = null;
+      this.pickupConfirm = null;
+      this.chestField = new DropField();
+      this.chestFloor = fr.floor;
+      this.enemyShots = [];
+      this.enemyPools = [];
+      this.lastTheme = fr.room.theme || "grassland";
+    }
+  }
+
+  updateChest() {
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    this.syncChest();
+    if (this.chestOptions) {
+      this.updateChestOptions();
+      return;
+    }
+    if (this.chest) {
+      if (this.pickupConfirm || this.replacePanel) return;
+      const rect = { x: this.chest.x - 26, y: this.chest.y - 20, w: 52, h: 40 };
+      const near = rectReach(rect, this.player.x, this.player.y, CHEST_CONFIG.reach);
+      const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+      const hit = rectReach(rect, wp.x, wp.y, 10);
+      const confirm = near ? InputChannels.confirm() : false;
+      if (confirm || (Input.pointer.clicked && hit)) {
+        this.openChest(fr);
+        Input.pointer.clicked = false;
+      }
+      return;
+    }
+    if (fr.state === "cleared") this.spawnChest(fr);
+  }
+
+  spawnChest(fr) {
+    const room = fr.room;
+    const cx = room.floor.x + room.floor.w / 2;
+    const cy = room.floor.y + room.floor.h / 2;
+    this.chest = { x: cx, y: cy };
+    this.chestCenter = { x: cx, y: cy };
+  }
+
+  openChest(fr) {
+    const floor = fr.floor;
+    const minRank = floor === CHEST_CONFIG.bossFloor ? CHEST_CONFIG.bossMinRank : CHEST_CONFIG.minRank;
+    const ids = rollChestEquipment(this.combatRng, floor, CHEST_CONFIG.optionCount, minRank);
+    const cx = this.chestCenter.x;
+    const cy = this.chestCenter.y;
+    this.chest = null;
+    const rects = chestOptionLayout({ x: cx, y: cy }, ids.length);
+    const drops = [];
+    for (let i = 0; i < ids.length; i++) {
+      const r = rects[i];
+      drops.push(this.chestField.add({ kind: "equipment", equipmentId: ids[i], x: r.x + r.w / 2, y: r.y + r.h / 2 }));
+    }
+    this.chestOptions = { drops, hoverIndex: -1 };
+    if (fxEnabled()) {
+      spawnBurst(this.particles, cx, cy, "#ffd54f", fxParticleCount(14), { speedMax: 180, life: 0.6, rMax: 3.5 });
+    }
+    sfx("click");
+  }
+
+  updateChestOptions() {
+    const opts = this.chestOptions;
+    const rects = chestOptionLayout(this.chestCenter, opts.drops.length);
+    const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+    let hover = -1;
+    for (let i = 0; i < rects.length; i++) {
+      if (pointInRect(rects[i], wp)) {
+        hover = i;
+        break;
+      }
+    }
+    opts.hoverIndex = hover;
+    if (Input.pointer.clicked && hover !== -1) {
+      Input.pointer.clicked = false;
+      this.selectChestOption(hover);
+      return;
+    }
+    const digit = Input.consumeDigit();
+    if (digit >= 1 && digit <= rects.length) this.selectChestOption(digit - 1);
+  }
+
+  selectChestOption(index) {
+    const opts = this.chestOptions;
+    if (!opts) return;
+    const drop = opts.drops[index];
+    if (!drop) return;
+    for (const other of opts.drops) {
+      if (other.id !== drop.id) this.chestField.collect(other.id);
+    }
+    this.chestOptions = null;
+    const bonus = this.manager.capBonus();
+    if (this.manager.slots.isFull(bonus)) {
+      this.replacePanel = { dropId: drop.id, equipmentId: drop.equipmentId, field: this.chestField };
+      this.replaceConfirm = null;
+      makeFloater(
+        this.floaters,
+        this.player.x,
+        this.player.y - 46,
+        t("equipment.fullReplaceHint"),
+        { color: "#ffb300", size: 16, life: 1.6 }
+      );
+      return;
+    }
+    const r = this.manager.pickupFromField(this.chestField, drop.id);
+    if (r.status === "ok") {
+      makeFloater(
+        this.floaters,
+        this.player.x,
+        this.player.y - 46,
+        t("equipment.got", { name: t(`equipment.${r.equipmentId}.name`) }),
+        { color: "#c5e1a5", size: 16, life: 1.6 }
+      );
+      if (fxEnabled()) {
+        spawnBurst(this.particles, this.player.x, this.player.y, "#c5e1a5", fxParticleCount(10), { speedMax: 140, life: 0.5, rMax: 3 });
+      }
+    } else if (r.status === "full") {
+      this.replacePanel = { dropId: drop.id, equipmentId: drop.equipmentId, field: this.chestField };
+      this.replaceConfirm = null;
+    } else {
+      makeFloater(this.floaters, this.player.x, this.player.y - 46, t("equipment.missing"), {
+        color: "#ef9a9a",
+        size: 16,
+        life: 1.6,
+      });
+    }
+  }
+
+  renderEquipmentUi(ctx) {
+    const rects = equipBarRects(this.manager.capBonus());
+    drawEquipmentBar(ctx, this.manager, { hoverIndex: this.hoverIndex, selectedIndex: this.selectedIndex });
+    const items = this.manager.slots.items;
+    let tipId = null;
+    let tipX = 0;
+    let tipY = 0;
+    if (this.hoverIndex >= 0 && this.hoverIndex < items.length) {
+      tipId = items[this.hoverIndex];
+      tipX = Input.pointer.x + 18;
+      tipY = Input.pointer.y + 18;
+    } else if (this.selectedIndex >= 0 && this.selectedIndex < items.length) {
+      tipId = items[this.selectedIndex];
+      const r = rects[this.selectedIndex];
+      tipX = r.x + r.w + 12;
+      tipY = r.y;
+    }
+    if (tipId && !this.confirmTarget && !this.replacePanel) {
+      const data = buildTooltipData(this.manager, tipId);
+      if (data) {
+        const size = tooltipSize();
+        const pos = clampTooltipPos(tipX, tipY, size.w, size.h);
+        drawTooltip(ctx, data, pos.x, pos.y);
+      }
+    }
+    if (this.dragIndex >= 0 && this.dragIndex < items.length) {
+      drawEquipIcon(ctx, items[this.dragIndex], Input.pointer.x, Input.pointer.y);
+    }
+    if (this.confirmTarget) {
+      drawDropConfirm(ctx, this.confirmTarget);
+    }
+    if (this.pickupConfirm) {
+      drawPickupConfirm(ctx, this.pickupConfirm.equipmentId);
+    }
+    if (this.replacePanel) {
+      drawReplacePanel(ctx, this.manager, this.replacePanel, { confirm: this.replaceConfirm });
+    }
+  }
+
+  renderChest(ctx) {
+    if (this.chest) {
+      const x = this.camera.sx(this.chest.x);
+      const y = this.camera.sy(this.chest.y);
+      ctx.fillStyle = "#6d4c41";
+      ctx.fillRect(x - 24, y - 12, 48, 26);
+      ctx.fillStyle = "#8d6e63";
+      ctx.fillRect(x - 24, y - 18, 48, 10);
+      ctx.fillStyle = "#ffd54f";
+      ctx.fillRect(x - 4, y - 8, 8, 12);
+      ctx.strokeStyle = "#ffd54f";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 24, y - 18, 48, 32);
+      ctx.fillStyle = "#ffd54f";
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(t("chest.name"), x, y - 24);
+      const near = rectReach(
+        { x: this.chest.x - 26, y: this.chest.y - 20, w: 52, h: 40 },
+        this.player.x,
+        this.player.y,
+        CHEST_CONFIG.reach
+      );
+      if (near) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `12px ${FONT}`;
+        ctx.fillText(t("chest.prompt"), x, y + 34);
+      }
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
+    if (this.chestOptions) {
+      const rects = chestOptionLayout(this.chestCenter, this.chestOptions.drops.length);
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        const id = this.chestOptions.drops[i].equipmentId;
+        const eq = equipmentById(id);
+        const color = eq ? EQUIP_QUALITY[eq.quality].color : "#90a4ae";
+        const hovered = i === this.chestOptions.hoverIndex;
+        const sx = this.camera.sx(r.x);
+        const sy = this.camera.sy(r.y);
+        ctx.fillStyle = hovered ? "rgba(28,35,48,0.95)" : "rgba(16,21,28,0.9)";
+        ctx.fillRect(sx, sy, r.w, r.h);
+        ctx.strokeStyle = hovered ? "#ffd54f" : color;
+        ctx.lineWidth = hovered ? 3 : 2;
+        ctx.strokeRect(sx, sy, r.w, r.h);
+        drawEquipIcon(ctx, id, sx + r.w / 2, sy + 26);
+        ctx.fillStyle = color;
+        ctx.font = `bold 13px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(t(`equipment.${id}.name`), sx + r.w / 2, sy + 46);
+        ctx.fillStyle = "#90a4ae";
+        ctx.font = `11px ${FONT}`;
+        ctx.fillText(t(`equipment.quality.${eq ? eq.quality : "common"}`), sx + r.w / 2, sy + 66);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
+      if (this.chestOptions.hoverIndex !== -1) {
+        const data = buildTooltipData(
+          this.manager,
+          this.chestOptions.drops[this.chestOptions.hoverIndex].equipmentId
+        );
+        if (data) {
+          const size = tooltipSize();
+          const pos = clampTooltipPos(Input.pointer.x + 18, Input.pointer.y + 18, size.w, size.h);
+          drawTooltip(ctx, data, pos.x, pos.y);
+        }
+      }
+    }
+  }
+
+  updateEffects(dt) {
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const e = this.effects[i];
+      e.life -= dt;
+      if (e.life <= 0) {
+        this.effects[i] = this.effects[this.effects.length - 1];
+        this.effects.pop();
+      }
+    }
+  }
+
+  render(ctx) {
+    const sh = shakeOffset(this.game.shake || 0, this.game.shakeMag);
+    this.camera.x += sh.x;
+    this.camera.y += sh.y;
+    this.renderRoom(ctx, this.room);
+    this.renderPools(ctx);
+    this.renderDrops(ctx);
+    this.renderObstacles(ctx, "low");
+    this.renderEnemies(ctx);
+    this.renderBoss(ctx);
+    this.renderProjectiles(ctx);
+    this.renderEnemyShots(ctx);
+    this.player.draw(ctx, this.camera);
+    this.drawBondAura(ctx);
+    this.renderObstacles(ctx, "tall");
+    this.renderEffects(ctx);
+    drawParticles(ctx, this.particles, this.camera);
+    drawFloaters(ctx, this.floaters, this.camera);
+    this.renderLabels(ctx);
+    this.renderChest(ctx);
+    this.renderEquipmentUi(ctx);
+    this.drawBondScreenFx(ctx);
+    this.camera.x -= sh.x;
+    this.camera.y -= sh.y;
+  }
+
+  renderRoom(ctx, room) {
+    ctx.fillStyle = "#10151c";
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    const f = room.floor;
+    ctx.fillStyle = "#171e28";
+    ctx.fillRect(this.camera.sx(f.x), this.camera.sy(f.y), f.w, f.h);
+    ctx.strokeStyle = "rgba(255,255,255,0.04)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const gs = 120;
+    for (let x = Math.floor(f.x / gs) * gs; x <= f.x + f.w; x += gs) {
+      ctx.moveTo(this.camera.sx(x), this.camera.sy(f.y));
+      ctx.lineTo(this.camera.sx(x), this.camera.sy(f.y + f.h));
+    }
+    for (let y = Math.floor(f.y / gs) * gs; y <= f.y + f.h; y += gs) {
+      ctx.moveTo(this.camera.sx(f.x), this.camera.sy(y));
+      ctx.lineTo(this.camera.sx(f.x + f.w), this.camera.sy(y));
+    }
+    ctx.stroke();
+    const dc = 72;
+    for (let gx = Math.floor(f.x / dc) * dc; gx < f.x + f.w; gx += dc) {
+      for (let gy = Math.floor(f.y / dc) * dc; gy < f.y + f.h; gy += dc) {
+        const hsh = ((gx * 73856093) ^ (gy * 19349663)) >>> 0;
+        if (hsh % 11 !== 0) continue;
+        const dx2 = gx + (hsh % 53);
+        const dy2 = gy + ((hsh >> 7) % 47);
+        if (dx2 > f.x + f.w - 8 || dy2 > f.y + f.h - 8) continue;
+        if (hsh % 3 === 0) {
+          ctx.strokeStyle = "rgba(102,187,106,0.35)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(this.camera.sx(dx2), this.camera.sy(dy2));
+          ctx.lineTo(this.camera.sx(dx2 - 3), this.camera.sy(dy2 - 7));
+          ctx.moveTo(this.camera.sx(dx2), this.camera.sy(dy2));
+          ctx.lineTo(this.camera.sx(dx2 + 4), this.camera.sy(dy2 - 6));
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = "rgba(144,164,174,0.3)";
+          ctx.beginPath();
+          ctx.arc(this.camera.sx(dx2), this.camera.sy(dy2), 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.fillStyle = "#2c3540";
+    for (const w of room.walls) {
+      ctx.fillRect(this.camera.sx(w.x), this.camera.sy(w.y), w.w, w.h);
+    }
+    const fr = this.campaign.floorRun;
+    if (fr && fr.bossDoor && fr.bossDoor.mounted) {
+      const r = fr.bossDoor.rect;
+      ctx.fillStyle = fr.bossDoor.open ? "#ab47bc" : "#c62828";
+      ctx.fillRect(this.camera.sx(r.x), this.camera.sy(r.y), r.w, r.h);
+      ctx.fillStyle = "#ffd54f";
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(fr.bossDoor.label, this.camera.sx(r.x + r.w / 2), this.camera.sy(r.y) - 6);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    } else if (fr && fr.door) {
+      ctx.fillStyle = fr.door.color();
+      ctx.fillRect(this.camera.sx(room.door.x), this.camera.sy(room.door.y), room.door.w, room.door.h);
+    } else if (!fr && room.door) {
+      ctx.fillStyle = this.campaign.state === "roundEnd" ? "#43a047" : "#37474f";
+      ctx.fillRect(this.camera.sx(room.door.x), this.camera.sy(room.door.y), room.door.w, room.door.h);
+    }
+    if (fr && fr.branches && fr.state === "cleared") {
+      for (const b of fr.branches) {
+        ctx.fillStyle = b.selected ? "rgba(255,213,79,0.35)" : "rgba(79,142,247,0.22)";
+        ctx.fillRect(this.camera.sx(b.rect.x), this.camera.sy(b.rect.y), b.rect.w, b.rect.h);
+        ctx.strokeStyle = b.locked ? "#546e7a" : "#4f8ef7";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(this.camera.sx(b.rect.x), this.camera.sy(b.rect.y), b.rect.w, b.rect.h);
+        ctx.fillStyle = "#ffd54f";
+        ctx.font = `13px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(b.info, this.camera.sx(b.rect.x + b.rect.w / 2), this.camera.sy(b.rect.y) - 4);
+      }
+    }
+  }
+
+  renderDrops(ctx) {
+    const fr = this.campaign.floorRun;
+    const field = fr ? fr.drops : this.campaign.bossDrops;
+    if (!field) return;
+    for (const d of field.drops) {
+      const x = this.camera.sx(d.x);
+      const y = this.camera.sy(d.y);
+      if (d.kind === "gem") {
+        ctx.fillStyle = "#66bb6a";
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(d.spin ?? 0);
+        ctx.fillRect(-5, -5, 10, 10);
+        ctx.restore();
+      } else if (d.kind === "skillCard") {
+        ctx.fillStyle = "#ffd54f";
+        ctx.fillRect(x - 6, y - 8, 12, 16);
+        ctx.strokeStyle = "#8d6e63";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 6, y - 8, 12, 16);
+      } else {
+        const eq = equipmentById(d.equipmentId);
+        ctx.fillStyle = eq ? RARITY_COLORS[eq.quality] : "#bdbdbd";
+        ctx.beginPath();
+        ctx.arc(x, y, 8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  renderObstacles(ctx, layer) {
+    const obstacles = this.room.obstacles || [];
+    for (const o of obstacles) {
+      if (!o.alive) continue;
+      const low = o.kind === "semi";
+      if ((layer === "low") !== low) continue;
+      this.drawObstacle(ctx, o);
+    }
+  }
+
+  drawObstacle(ctx, o) {
+    const def = o.def;
+    const x = this.camera.sx(o.x);
+    const y = this.camera.sy(o.y);
+    const w = o.w;
+    const h = o.h;
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.beginPath();
+    ctx.ellipse(x, y + h / 2 - 2, w / 2 + 4, h / 4 + 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const damaged = o.kind === "destructible" && o.maxHp > 0 && o.hp < o.maxHp;
+    if (o.type === "rock") {
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.ellipse(x, y - 4, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.ellipse(x - w / 6, y - h / 3, w / 5, h / 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.type === "deadTree") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - 5, y - def.height + 10, 10, def.height - 6);
+      ctx.strokeStyle = def.color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(x, y - def.height + 16);
+      ctx.lineTo(x - 12, y - def.height + 4);
+      ctx.moveTo(x, y - def.height + 20);
+      ctx.lineTo(x + 12, y - def.height + 8);
+      ctx.stroke();
+      ctx.fillStyle = def.hi;
+      ctx.fillRect(x - 5, y - def.height + 10, 3, def.height - 6);
+    } else if (o.type === "stonePillar") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2 + 4, y - def.height + 8, w - 8, def.height - 4);
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.ellipse(x, y - def.height + 8, w / 2 - 4, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2, y - 6, w, 8);
+    } else if (o.type === "pond") {
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#0288d1";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.ellipse(x - w / 5, y - h / 5, w / 5, h / 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.type === "bonePile") {
+      ctx.fillStyle = def.color;
+      for (let i = 0; i < 5; i++) {
+        const ang = (i / 5) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(ang) * (w / 3), y + Math.sin(ang) * (h / 3), 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.arc(x, y - 3, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.type === "brokenPillar") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2 + 3, y - def.height + 6, w - 6, def.height);
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.moveTo(x - w / 2 + 3, y - def.height + 6);
+      ctx.lineTo(x, y - def.height - 2);
+      ctx.lineTo(x + w / 2 - 3, y - def.height + 8);
+      ctx.closePath();
+      ctx.fill();
+    } else if (o.type === "glassJar") {
+      ctx.globalAlpha = 0.8;
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.ellipse(x, y - 4, w / 2, h / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = def.hi;
+      ctx.fillRect(x - w / 6, y - h / 2 + 2, 3, h - 8);
+    } else if (o.type === "experimentTable") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2, y - def.height + 10, w, 10);
+      ctx.fillRect(x - w / 2 + 4, y - def.height + 20, 6, def.height - 12);
+      ctx.fillRect(x + w / 2 - 10, y - def.height + 20, 6, def.height - 12);
+      ctx.fillStyle = def.hi;
+      ctx.fillRect(x - w / 2, y - def.height + 10, w, 3);
+    } else if (o.type === "sarcophagus") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+      ctx.fillStyle = def.hi;
+      ctx.fillRect(x - w / 2 + 4, y - h / 2 + 4, w - 8, h - 8);
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - 3, y - h / 2 + 8, 6, h - 16);
+    } else if (o.type === "goldPile") {
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, w / 2, h / 2.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.hi;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.arc(x - w / 4 + (i * w) / 6, y - 4 - (i % 2) * 5, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (o.type === "shrub") {
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.arc(x - w / 4, y, w / 3.4, 0, Math.PI * 2);
+      ctx.arc(x + w / 4, y, w / 3.4, 0, Math.PI * 2);
+      ctx.arc(x, y - 5, w / 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.hi;
+      ctx.beginPath();
+      ctx.arc(x - w / 6, y - 8, w / 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (o.type === "crate") {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+      ctx.strokeStyle = def.hi;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - w / 2, y - h / 2);
+      ctx.lineTo(x + w / 2, y + h / 2);
+      ctx.moveTo(x + w / 2, y - h / 2);
+      ctx.lineTo(x - w / 2, y + h / 2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = def.color;
+      ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    }
+    if (damaged) {
+      ctx.strokeStyle = "rgba(0,0,0,0.5)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - w / 4, y - h / 4);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x - w / 6, y + h / 4);
+      ctx.stroke();
+    }
+  }
+
+  drawMonster(ctx, e, cx, cy, r) {
+    const def = monsterDef(e.kind) || monsterDef("bug");
+    const art = (def && def.art) || { body: "#8bc34a" };
+    const body = art.body || "#8bc34a";
+    const accent = art.accent || body;
+    const anim = (art.anim || 8) * this.time + (e.id || 0);
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.85, r * 0.9, r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const bob = Math.sin(anim) * 1.5;
+    const y = cy + bob;
+    switch (e.kind) {
+      case "bug": {
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        for (let i = -1; i <= 1; i++) {
+          const lx = Math.sin(anim * 2 + i) * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - r * 0.7, y + i * r * 0.4);
+          ctx.lineTo(cx - r * 1.2 + lx, y + i * r * 0.55);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(cx + r * 0.7, y + i * r * 0.4);
+          ctx.lineTo(cx + r * 1.2 - lx, y + i * r * 0.55);
+          ctx.stroke();
+        }
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.ellipse(cx, y, r, r * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = art.belly || accent;
+        ctx.beginPath();
+        ctx.ellipse(cx, y + r * 0.25, r * 0.6, r * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.3, y - r * 0.6);
+        ctx.lineTo(cx - r * 0.55, y - r * 1.1);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 0.3, y - r * 0.6);
+        ctx.lineTo(cx + r * 0.55, y - r * 1.1);
+        ctx.stroke();
+        break;
+      }
+      case "butterfly": {
+        const flap = Math.sin(anim * 2) * 0.5 + 0.8;
+        ctx.fillStyle = art.wing || accent;
+        ctx.beginPath();
+        ctx.ellipse(cx - r * 0.8, y - r * 0.2, r * 0.75 * flap, r * 0.95, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(cx + r * 0.8, y - r * 0.2, r * 0.75 * flap, r * 0.95, 0.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.ellipse(cx, y, r * 0.35, r * 0.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = art.accent || "#ffffff";
+        for (let i = 0; i < 3; i++) {
+          const a = anim + (i * Math.PI * 2) / 3;
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(a) * r * 1.3, y + Math.sin(a) * r * 0.8, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+      case "skeleton":
+      case "archer": {
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.arc(cx, y - r * 0.45, r * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#263238";
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.2, y - r * 0.5, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.2, y - r * 0.5, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, y);
+        ctx.lineTo(cx, y + r * 0.7);
+        ctx.stroke();
+        for (let i = 0; i < 3; i++) {
+          const ry = y + r * 0.15 + i * r * 0.2;
+          ctx.beginPath();
+          ctx.moveTo(cx - r * 0.45, ry);
+          ctx.lineTo(cx + r * 0.45, ry);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.6, y + r * 0.1);
+        ctx.lineTo(cx + r * 0.6, y + r * 0.1);
+        ctx.stroke();
+        if (e.kind === "archer") {
+          ctx.strokeStyle = art.accent || "#8d6e63";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx + r * 0.8, y, r * 0.7, -Math.PI / 2.4, Math.PI / 2.4);
+          ctx.stroke();
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx + r * 0.8 + Math.cos(-Math.PI / 2.4) * r * 0.7, y + Math.sin(-Math.PI / 2.4) * r * 0.7);
+          ctx.lineTo(cx + r * 0.8 + Math.cos(Math.PI / 2.4) * r * 0.7, y + Math.sin(Math.PI / 2.4) * r * 0.7);
+          ctx.stroke();
+        }
+        break;
+      }
+      case "slime": {
+        const squish = 1 + Math.sin(anim) * 0.12;
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.ellipse(cx, y + r * 0.2, r * squish, r * (1.6 - squish * 0.5), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = art.belly || accent;
+        ctx.beginPath();
+        ctx.ellipse(cx - r * 0.25, y - r * 0.15, r * 0.3, r * 0.22, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#1b5e20";
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.3, y + r * 0.05, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.3, y + r * 0.05, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case "alchemist": {
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.7, y + r);
+        ctx.lineTo(cx, y - r * 0.9);
+        ctx.lineTo(cx + r * 0.7, y + r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ffcc80";
+        ctx.beginPath();
+        ctx.arc(cx, y - r * 0.75, r * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.65, y + r * 0.2 + Math.sin(anim * 1.5) * 2, r * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 0.4, y);
+        ctx.lineTo(cx + r * 0.65, y + r * 0.2);
+        ctx.stroke();
+        break;
+      }
+      case "gargoyle": {
+        ctx.fillStyle = accent;
+        const wingFlap = Math.sin(anim) * 0.25;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.5, y - r * 0.2);
+        ctx.lineTo(cx - r * 1.4, y - r * (0.8 + wingFlap));
+        ctx.lineTo(cx - r * 0.6, y + r * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 0.5, y - r * 0.2);
+        ctx.lineTo(cx + r * 1.4, y - r * (0.8 + wingFlap));
+        ctx.lineTo(cx + r * 0.6, y + r * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.moveTo(cx, y - r);
+        ctx.lineTo(cx + r * 0.8, y + r * 0.4);
+        ctx.lineTo(cx + r * 0.4, y + r);
+        ctx.lineTo(cx - r * 0.4, y + r);
+        ctx.lineTo(cx - r * 0.8, y + r * 0.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.4, y - r * 0.7);
+        ctx.lineTo(cx - r * 0.55, y - r * 1.2);
+        ctx.lineTo(cx - r * 0.15, y - r * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 0.4, y - r * 0.7);
+        ctx.lineTo(cx + r * 0.55, y - r * 1.2);
+        ctx.lineTo(cx + r * 0.15, y - r * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#ff7043";
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.25, y - r * 0.35, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.25, y - r * 0.35, r * 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case "curseMage": {
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.moveTo(cx - r * 0.75, y + r);
+        ctx.quadraticCurveTo(cx, y - r * 1.1, cx + r * 0.75, y + r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(cx, y - r * 0.55, r * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#263238";
+        ctx.beginPath();
+        ctx.arc(cx, y - r * 0.55, r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        const orbY = y - r * 0.9 + Math.sin(anim * 1.3) * 3;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + r * 0.7, y + r * 0.5);
+        ctx.lineTo(cx + r * 0.85, orbY);
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(cx + r * 0.85, orbY - 4, r * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      default: {
+        ctx.fillStyle = body;
+        ctx.beginPath();
+        ctx.arc(cx, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
+  }
+
+  renderPools(ctx) {
+    for (const pool of this.enemyPools) {
+      const cx = this.camera.sx(pool.x);
+      const cy = this.camera.sy(pool.y);
+      const k = Math.max(0, pool.life / pool.maxLife);
+      ctx.globalAlpha = 0.3 + 0.25 * k;
+      ctx.fillStyle = pool.color;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, pool.radius, pool.radius * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.5 * k;
+      ctx.strokeStyle = pool.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, pool.radius * (0.7 + 0.3 * Math.sin(this.time * 3)), pool.radius * 0.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  renderEnemies(ctx) {
+    const fr = this.campaign.floorRun;
+    const list = fr ? fr.enemies : this.bossMinions;
+    if (!list) return;
+    for (const e of list) {
+      if (!e.alive) continue;
+      const winding = e.windup > 0;
+      const prog = winding && e.windupMax > 0 ? 1 - e.windup / e.windupMax : 0;
+      const r = (e.radius ?? ENEMY_RADIUS) * (winding ? 1 + 0.18 * prog : 1);
+      const cx = this.camera.sx(e.x);
+      const cy = this.camera.sy(e.y);
+      this.drawMonster(ctx, e, cx, cy, r);
+      if (e.affix) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `11px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(t(`enemy.affix.${e.affix}.name`), cx, cy - r - 6);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
+      if (winding && fxEnabled()) {
+        const elite = !!e.affix;
+        const color = elite ? ENEMY_FX.telegraph.eliteColor : ENEMY_FX.telegraph.meleeColor;
+        const mul = elite ? ENEMY_FX.elite.telegraphMul : 1;
+        ctx.globalAlpha = 0.45 + 0.45 * prog;
+        ctx.strokeStyle = color;
+        if (e.windupKind === "ranged") {
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + (8 + 12 * prog) * mul, 0, Math.PI * 2);
+          ctx.stroke();
+        } else {
+          const ang = Math.atan2(this.player.y - e.y, this.player.x - e.x);
+          ctx.lineWidth = ENEMY_FX.telegraph.arcWidth;
+          ctx.beginPath();
+          ctx.arc(cx, cy, (r + 14) * mul * (0.55 + 0.45 * prog), ang - 0.6, ang + 0.6);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.35 * prog;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        if (elite) {
+          ctx.fillStyle = color;
+          ctx.font = `11px ${FONT}`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(t("enemy.windup"), cx, cy - r - 18);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+        }
+      }
+    }
+  }
+
+  renderBoss(ctx) {
+    const b = this.bossEntity;
+    if (!b || !b.alive) return;
+    const x = this.camera.sx(b.x);
+    const y = this.camera.sy(b.y);
+    ctx.fillStyle = "#ab47bc";
+    ctx.beginPath();
+    ctx.arc(x, y, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#e1bee7";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(x, y, b.radius + 6, 0, Math.PI * 2);
+    ctx.stroke();
+    const w = 110;
+    ctx.fillStyle = "#222222";
+    ctx.fillRect(x - w / 2, y - b.radius - 20, w, 10);
+    ctx.fillStyle = "#ef5350";
+    ctx.fillRect(x - w / 2, y - b.radius - 20, w * Math.max(0, b.hp / b.maxHp), 10);
+    if (b.windup > 0 && fxEnabled()) {
+      const prog = b.windupMax > 0 ? 1 - b.windup / b.windupMax : 0;
+      const ang = Math.atan2(this.player.y - b.y, this.player.x - b.x);
+      ctx.globalAlpha = 0.45 + 0.45 * prog;
+      ctx.strokeStyle = ENEMY_FX.telegraph.bossColor;
+      ctx.lineWidth = ENEMY_FX.telegraph.arcWidth + 2;
+      ctx.beginPath();
+      ctx.arc(x, y, (b.radius + 16) * ENEMY_FX.boss.telegraphMul * (0.55 + 0.45 * prog), ang - 0.7, ang + 0.7);
+      ctx.stroke();
+      ctx.globalAlpha = 0.3 * prog;
+      ctx.fillStyle = ENEMY_FX.telegraph.bossColor;
+      ctx.beginPath();
+      ctx.arc(x, y, b.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = ENEMY_FX.telegraph.bossColor;
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(t("enemy.windup"), x, y - b.radius - 24);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
+  }
+
+  renderProjectiles(ctx) {
+    drawProjectiles(ctx, this.projectiles, this.camera);
+  }
+
+  renderEnemyShots(ctx) {
+    drawProjectiles(ctx, this.enemyShots, this.camera);
+  }
+
+  renderEffects(ctx) {
+    for (const e of this.effects) {
+      const a = Math.max(0, e.life / e.maxLife);
+      if (e.kind === "slash") {
+        const tier = fxTier(e.fxLevel || 1, false);
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = tier.slashColor;
+        ctx.lineWidth = tier.slashWidth;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius, e.ang - e.arc / 2, e.ang + e.arc / 2);
+        ctx.stroke();
+        if ((e.fxLevel || 1) >= 3) {
+          ctx.globalAlpha = a * 0.5;
+          ctx.lineWidth = tier.slashWidth * 1.8;
+          ctx.beginPath();
+          ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * 1.06, e.ang - e.arc / 2, e.ang + e.arc / 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      } else if (e.kind === "pulse") {
+        const prog = 1 - a;
+        ctx.globalAlpha = a * 0.8;
+        ctx.strokeStyle = e.color || "#ffd166";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (0.6 + prog * 0.55), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (e.kind === "bondRing") {
+        const prog = 1 - e.life / e.maxLife;
+        ctx.globalAlpha = (1 - prog) * 0.9;
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (0.5 + prog * 0.9), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = (1 - prog) * 0.5;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (0.3 + prog * 0.55), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (e.kind === "muzzle") {
+        const prog = 1 - e.life / e.maxLife;
+        ctx.globalAlpha = (1 - prog) * 0.9;
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (0.4 + prog * 0.8), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (e.kind === "bondBreakRing") {
+        const prog = 1 - e.life / e.maxLife;
+        ctx.globalAlpha = (1 - prog) * 0.7;
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (1 - prog * 0.7), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  renderLabels(ctx) {
+    const fr = this.campaign.floorRun;
+    const floorPart = fr ? fr.floorLabel() : t("campaign.bossFloor");
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#ffd54f";
+    ctx.fillText(`${this.campaign.roundLabel()} · ${floorPart}`, 24, 116);
+    const st = this.campaign.state;
+    ctx.textAlign = "center";
+    if (st === "floors" && fr && fr.state === "cleared") {
+      ctx.fillStyle = "#b0bec5";
+      ctx.font = `15px ${FONT}`;
+      ctx.fillText(t("branch.selectHint"), VIEW_W / 2, 60);
+    } else if (st === "bossDoor") {
+      ctx.fillStyle = "#ff8a65";
+      ctx.font = `bold 20px ${FONT}`;
+      ctx.fillText(t("campaign.bossDoorOpen"), VIEW_W / 2, 60);
+    } else if (st === "roundEnd") {
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(VIEW_W / 2 - 260, 250, 520, 130);
+      ctx.fillStyle = "#ffd54f";
+      ctx.font = `bold 26px ${FONT}`;
+      ctx.fillText(this.lastFightLabel, VIEW_W / 2, 278);
+      ctx.fillStyle = "#cfd8dc";
+      ctx.font = `16px ${FONT}`;
+      ctx.fillText(t("campaign.nextRoundHint"), VIEW_W / 2, 328);
+    }
+  }
+}

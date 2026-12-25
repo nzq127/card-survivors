@@ -1,0 +1,262 @@
+import { FLOOR_CONFIG, BOSS_CONFIG, roundDifficulty, DROP_RARITY_BOSS } from "../config.js";
+import { t } from "../data/zh-CN.js";
+import { FloorRun, LEVEL_EVENTS } from "./floors.js";
+import { DropField, pickEquipmentId } from "./drops.js";
+import { EquipmentSlots, collectEquipment, describeEquipment } from "./equipment-slots.js";
+
+export const CAMPAIGN_EVENTS = {
+  RUN_START: "campaign:start",
+  ROUND_START: "campaign:roundStart",
+  BOSS_DOOR_OPEN: "campaign:bossDoorOpen",
+  BOSS_ENTER: "campaign:bossEnter",
+  BOSS_HIT: "campaign:bossHit",
+  BOSS_DEFEATED: "campaign:bossDefeated",
+  VICTORY: "campaign:victory",
+  FAILED: "campaign:failed",
+};
+
+export class CampaignRun {
+  constructor(opts = {}) {
+    this.roundsToWin = opts.roundsToWin ?? 3;
+    this.totalFloors = opts.totalFloors ?? FLOOR_CONFIG.totalFloors;
+    this.rng = opts.rng ?? Math.random;
+    this.playerMaxHp = opts.playerHp ?? 100;
+    this.playerHp = this.playerMaxHp;
+    this.equipment = opts.equipment ?? new EquipmentSlots();
+    this.listeners = new Map();
+    this.state = "idle";
+    this.round = 0;
+    this.bossKills = 0;
+    this.kills = 0;
+    this.elapsed = 0;
+    this.deck = [];
+    this.floorRun = null;
+    this.boss = null;
+    this.bossDrops = null;
+    this.settlement = null;
+  }
+
+  on(event, fn) {
+    if (!this.listeners.has(event)) this.listeners.set(event, []);
+    this.listeners.get(event).push(fn);
+    return this;
+  }
+
+  emit(event, payload) {
+    const fns = this.listeners.get(event);
+    if (!fns) return;
+    for (const fn of fns) fn(payload);
+  }
+
+  start() {
+    if (this.state !== "idle") return { ok: false, reason: "already-started" };
+    this.emit(CAMPAIGN_EVENTS.RUN_START, { roundsToWin: this.roundsToWin });
+    this._startRound(1);
+    return { ok: true };
+  }
+
+  _startRound(r) {
+    this.round = r;
+    const diff = roundDifficulty(r);
+    this.floorRun = new FloorRun({
+      totalFloors: this.totalFloors,
+      rng: this.rng,
+      equipment: this.equipment,
+      difficultyMul: diff,
+    });
+    this.floorRun.on(LEVEL_EVENTS.FLOOR_CLEARED, (p) => {
+      if (p.floor >= this.totalFloors) this._onFinalFloorCleared();
+    });
+    this.floorRun.start();
+    this.state = "floors";
+    this.emit(CAMPAIGN_EVENTS.ROUND_START, {
+      round: r,
+      label: t("campaign.roundLabel", { n: r }),
+      difficulty: diff,
+    });
+  }
+
+  _onFinalFloorCleared() {
+    const fr = this.floorRun;
+    const door = fr ? fr.bossDoor : null;
+    if (!door || !door.mounted || !door.rect) {
+      throw new Error("boss-door-missing-at-announcement");
+    }
+    this.state = "bossDoor";
+    this.emit(CAMPAIGN_EVENTS.BOSS_DOOR_OPEN, { round: this.round, door });
+  }
+
+  enterBossFloor() {
+    if (this.state !== "bossDoor") return { ok: false, reason: "not-at-boss-door" };
+    if (this.floorRun) {
+      this.floorRun.cleanupFloor();
+      this.floorRun = null;
+    }
+    const hp = BOSS_CONFIG.baseHp * (1 + BOSS_CONFIG.hpMulPerRound * (this.round - 1));
+    this.boss = { hp, maxHp: hp, alive: true, round: this.round };
+    this.bossDrops = new DropField();
+    this.state = "boss";
+    this.emit(CAMPAIGN_EVENTS.BOSS_ENTER, { round: this.round, hp });
+    return { ok: true };
+  }
+
+  hitBoss(damage) {
+    if (this.state !== "boss" || !this.boss || !this.boss.alive) return null;
+    this.boss.hp = Math.max(0, this.boss.hp - damage);
+    this.emit(CAMPAIGN_EVENTS.BOSS_HIT, { hp: this.boss.hp, maxHp: this.boss.maxHp });
+    if (this.boss.hp <= 0) {
+      this.boss.alive = false;
+      this._onBossDefeated();
+    }
+    return this.boss;
+  }
+
+  _onBossDefeated() {
+    this.bossKills += 1;
+    this.kills += 1;
+    const drops = [];
+    for (let i = 0; i < BOSS_CONFIG.dropCount; i++) {
+      const equipmentId = pickEquipmentId(this.rng, DROP_RARITY_BOSS);
+      const drop = this.bossDrops.add({ kind: "equipment", equipmentId, x: 0, y: 0 });
+      const pickup = this.takeBossEquipment(drop.id);
+      drops.push({
+        equipmentId,
+        display: describeEquipment(equipmentId),
+        pickedUp: pickup.status === "ok",
+      });
+    }
+    this.emit(CAMPAIGN_EVENTS.BOSS_DEFEATED, {
+      bossKillNumber: this.bossKills,
+      fightLabel: t("campaign.bossFight", { n: this.bossKills }),
+      round: this.round,
+      drops,
+    });
+    if (this.bossKills >= this.roundsToWin) this._victory();
+    else this.state = "roundEnd";
+  }
+
+  nextRound() {
+    if (this.state !== "roundEnd") return { ok: false, reason: "not-at-round-end" };
+    this.boss = null;
+    this.bossDrops = null;
+    this._startRound(this.round + 1);
+    return { ok: true };
+  }
+
+  setPlayerHp(hp) {
+    if (this.state === "victory" || this.state === "failed") {
+      return { ok: false, reason: "run-over" };
+    }
+    this.playerHp = Math.max(0, Math.min(this.playerMaxHp, hp));
+    if (this.playerHp <= 0) this._failed();
+    return { ok: true, hp: this.playerHp };
+  }
+
+  damagePlayer(amount) {
+    return this.setPlayerHp(this.playerHp - amount);
+  }
+
+  addElapsed(dt) {
+    this.elapsed += dt;
+  }
+
+  recordCard(cardId) {
+    this.deck.push(cardId);
+  }
+
+  killEnemy(id) {
+    if (this.state !== "floors" || !this.floorRun) return null;
+    const e = this.floorRun.killEnemy(id);
+    if (e) this.kills += 1;
+    return e;
+  }
+
+  selectBranch(id) {
+    if (this.state !== "floors" || !this.floorRun) {
+      return { ok: false, reason: "not-in-floors" };
+    }
+    return this.floorRun.selectBranch(id);
+  }
+
+  confirmNextFloor() {
+    if (this.state !== "floors" || !this.floorRun) {
+      return { ok: false, reason: "not-in-floors" };
+    }
+    return this.floorRun.confirmNextFloor();
+  }
+
+  takeGem(id, player) {
+    if (!this.floorRun) return null;
+    return this.floorRun.takeGem(id, player);
+  }
+
+  takeEquipment(id) {
+    if (!this.floorRun) return { status: "missing" };
+    return this.floorRun.takeEquipment(id);
+  }
+
+  takeBossEquipment(id) {
+    if (!this.bossDrops) return { status: "missing" };
+    return collectEquipment(this.bossDrops, this.equipment, id);
+  }
+
+  get branches() {
+    return this.floorRun ? this.floorRun.branches : null;
+  }
+
+  roundLabel() {
+    return t("campaign.roundLabel", { n: this.round });
+  }
+
+  _buildSettlement(success) {
+    return {
+      success,
+      text: t(success ? "campaign.victoryText" : "campaign.failedText"),
+      rounds: this.round,
+      bossKills: this.bossKills,
+      elapsed: this.elapsed,
+      kills: this.kills,
+      equipment: this.equipment.items.map((id) => ({ id, display: describeEquipment(id) })),
+      deck: this.deck.slice(),
+    };
+  }
+
+  _victory() {
+    this.state = "victory";
+    this.settlement = this._buildSettlement(true);
+    this._discardRun();
+    this.emit(CAMPAIGN_EVENTS.VICTORY, this.settlement);
+  }
+
+  _failed() {
+    this.state = "failed";
+    this.settlement = this._buildSettlement(false);
+    this._discardRun();
+    this.emit(CAMPAIGN_EVENTS.FAILED, this.settlement);
+  }
+
+  _discardRun() {
+    if (this.floorRun) {
+      this.floorRun.cleanupFloor();
+      this.floorRun = null;
+    }
+    this.boss = null;
+    this.bossDrops = null;
+  }
+
+  restart() {
+    this.state = "idle";
+    this.round = 0;
+    this.bossKills = 0;
+    this.kills = 0;
+    this.elapsed = 0;
+    this.deck = [];
+    this.playerHp = this.playerMaxHp;
+    this.floorRun = null;
+    this.boss = null;
+    this.bossDrops = null;
+    this.settlement = null;
+    this.equipment = new EquipmentSlots();
+    return this.start();
+  }
+}
