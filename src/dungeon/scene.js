@@ -757,7 +757,7 @@ export class DungeonScene {
               this.applyGiantSkill(e, sk);
             }
           }
-        } else if (e.skillCd <= 0 && d < 480) {
+        } else if (e.skillCd <= 0 && Math.hypot(this.player.x - e.x, this.player.y - e.y) < 480) {
           e.swindup = sk.windup;
           e.skillPending = true;
           e.skillCd = sk.cooldown;

@@ -71,6 +71,26 @@ test("final wave of each floor spawns exactly three giants with special skills",
   assert.ok(run.waves.remaining > 0);
 });
 
+test("giants update in scene without runtime errors", () => {
+  const player = new Player();
+  const skills = new SkillSystem(player);
+  const game = { player, kills: 0, skills, shake: 0, shakeMag: 0, hitGlow: 0, hitStop: 0, fxHitStopCd: 0, elapsed: 0, fxUltCd: {} };
+  const campaign = new CampaignRun({ rng: () => 0.3, playerHp: 1000000 });
+  const scene = new DungeonScene(game, { campaign });
+  scene.room.obstacles = [];
+  const fr = scene.campaign.floorRun;
+  let guard = 0;
+  while (fr.waves.wave < fr.waves.totalWaves && guard++ < 50) {
+    const targets = fr.enemies.filter((e) => e.alive && !e.giant);
+    if (targets.length === 0) break;
+    for (const e of targets) fr.killEnemy(e.id);
+  }
+  const giants = fr.enemies.filter((e) => e.alive && e.giant);
+  assert.equal(giants.length, 3);
+  for (let i = 0; i < 60; i++) scene.update(1 / 60);
+  assert.ok(giants.every((g) => g.alive));
+});
+
 test("giants deal significantly more damage than same-floor normal monsters", () => {
   const run = new FloorRun({ rng: () => 0.3 });
   run.enterFloor(1);
