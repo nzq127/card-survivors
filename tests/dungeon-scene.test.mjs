@@ -127,6 +127,13 @@ test("scene: full three-round campaign to victory", () => {
     );
     scene.render(ctx);
     scene.campaign.hitBoss(1000000);
+    assert.equal(scene.campaign.boss.state, "stunned");
+    for (let i = 0; i < 320; i++) {
+      scene.game.hitStop = 0;
+      scene.update(1 / 60);
+    }
+    assert.equal(scene.campaign.boss.state, "active");
+    scene.campaign.hitBoss(1000000);
     assert.equal(scene.bossEntity.alive, false);
     assert.equal(scene.campaign.bossKills, round);
     assert.equal(scene.lastFightLabel, t("campaign.bossFight", { n: round }));

@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, dragonForRound } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -112,6 +112,8 @@ export class DungeonScene {
     this.pendingLevels = 0;
     this.result = null;
     this.bossEntity = null;
+    this.bossDragon = null;
+    this.bossAttacks = [];
     this.bossArena = generateRoom({
       width: ROOM_CONFIG.boss.w * ROOM_CONFIG.cell,
       height: ROOM_CONFIG.boss.h * ROOM_CONFIG.cell,
@@ -148,6 +150,8 @@ export class DungeonScene {
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_ENTER, (p) => this.onBossEnter(p));
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_HIT, (p) => this.onBossHit(p));
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_DEFEATED, (p) => this.onBossDefeated(p));
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_STUN, (p) => this.onBossStun(p));
+    this.campaign.on(CAMPAIGN_EVENTS.BOSS_WAKE, (p) => this.onBossWake(p));
     this.campaign.on(CAMPAIGN_EVENTS.VICTORY, () => {
       this.result = "victory";
     });
@@ -270,6 +274,9 @@ export class DungeonScene {
     this.enemyShots = [];
     this.enemyPools = [];
     this.clearChestFlow();
+    this.bossDragon = DRAGON_CONFIG[p.dragonId] || dragonForRound(p.round);
+    this.bossAttacks = [];
+    this.bossMinions = [];
     this.bossEntity = {
       x: this.player.x + 260,
       y: this.player.y,
@@ -281,8 +288,52 @@ export class DungeonScene {
       dmg: ENEMY_TYPES.boss.dmg * (roundDifficulty(p.round).dmgMul || 1),
       hitCd: 0,
       isBoss: true,
+      dragonId: p.dragonId,
+      phase: 1,
+      skillCd: 2.5,
+      altSkill: 0,
+      dmgMul: 1,
+      attackCdMul: 1,
+      cdMul: 1,
+      telegraphMul: 1,
     };
     this.spawnBossMinions();
+  }
+
+  onBossStun(p) {
+    makeFloater(this.floaters, this.player.x, this.player.y - 80, t("boss.down", { name: t(p.nameKey) }), {
+      color: "#ffb300",
+      size: 26,
+      life: 2.4,
+      vy: -8,
+    });
+    if (this.bossEntity && fxEnabled()) {
+      spawnBurst(this.particles, this.bossEntity.x, this.bossEntity.y, "#90a4ae", 24, { speedMax: 160, life: 0.8, rMax: 4 });
+    }
+  }
+
+  onBossWake(p) {
+    const b = this.bossEntity;
+    if (b) {
+      b.phase = 2;
+      b.dmg *= (DRAGON_CONFIG[b.dragonId] || this.bossDragon).phase2.dmgMul;
+      b.skillCd = 1.0;
+      b.altSkill = 0;
+      this.bossAttacks = [];
+    }
+    makeFloater(this.floaters, this.player.x, this.player.y - 80, t("boss.wake", { name: t(p.nameKey) }), {
+      color: "#ffd54f",
+      size: 26,
+      life: 2.4,
+      vy: -8,
+    });
+    if (fxEnabled()) {
+      spawnBurst(this.particles, this.player.x, this.player.y - 40, "#ffd54f", 18, { speedMax: 180, life: 0.6, rMax: 3 });
+    }
+  }
+
+  bossDowned() {
+    return !!(this.campaign.boss && this.campaign.boss.state === "stunned");
   }
 
   spawnBossMinions() {
@@ -903,7 +954,7 @@ export class DungeonScene {
     const fr = this.campaign.floorRun;
     const list = fr ? fr.enemies : this.bossMinions;
     const out = list.filter((e) => e.alive);
-    if (this.bossEntity && this.bossEntity.alive) out.push(this.bossEntity);
+    if (this.bossEntity && this.bossEntity.alive && !this.bossDowned()) out.push(this.bossEntity);
     return out;
   }
 
@@ -1073,6 +1124,7 @@ export class DungeonScene {
 
   applyHit(target, hit, fxLevel = 1, skillId = null) {
     if (target.isBoss) {
+      if (this.bossDowned()) return;
       const tier = fxTier(fxLevel, true);
       const b = this.bossEntity;
       if (b) {
@@ -1105,7 +1157,7 @@ export class DungeonScene {
     let targets;
     if (st === "boss") {
       targets = [];
-      if (this.bossEntity && this.bossEntity.alive) targets.push(this.bossEntity);
+      if (this.bossEntity && this.bossEntity.alive && !this.bossDowned()) targets.push(this.bossEntity);
       for (const m of this.bossMinions) if (m.alive) targets.push(m);
     } else {
       const fr = this.campaign.floorRun;
@@ -1317,7 +1369,7 @@ export class DungeonScene {
       }
       if (!pr.alive) continue;
       const b = this.bossEntity;
-      if (b && b.alive && !pr.hit.has("boss")) {
+      if (b && b.alive && !this.bossDowned() && !pr.hit.has("boss")) {
         const rr = pr.r + b.radius;
         if (dist2(pr, b) < rr * rr) {
           pr.hit.add("boss");
@@ -1333,6 +1385,32 @@ export class DungeonScene {
   updateBoss(dt) {
     const b = this.bossEntity;
     if (!b || !b.alive) return;
+    const cb = this.campaign.boss;
+    if (cb && cb.state === "stunned") {
+      this.campaign.tickStun(dt);
+      this.updateBossAttacks(dt);
+      return;
+    }
+    if (cb) {
+      b.dmgMul = cb.dmgMul || 1;
+      b.attackCdMul = cb.attackCdMul || 1;
+      b.cdMul = cb.cdMul || 1;
+      b.telegraphMul = cb.telegraphMul || 1;
+    }
+    this.updateBossAttacks(dt);
+    for (const m of this.bossMinions) {
+      if (m.phantom && m.alive) {
+        m.ttl -= dt;
+        if (m.ttl <= 0) {
+          m.alive = false;
+          if (fxEnabled()) {
+            spawnBurst(this.particles, m.x, m.y, "#ba68c8", 10, { speedMax: 120, life: 0.4, rMax: 3 });
+          }
+        }
+      }
+    }
+    b.skillCd = Math.max(0, (b.skillCd ?? 2.5) - dt);
+    if (b.skillCd <= 0) this.startDragonAttack(b);
     const dx = this.player.x - b.x;
     const dy = this.player.y - b.y;
     const d = Math.hypot(dx, dy) || 1;
@@ -1343,10 +1421,10 @@ export class DungeonScene {
         b.windupKind = null;
         const d2 = Math.hypot(this.player.x - b.x, this.player.y - b.y) || 1;
         if (d2 < b.radius + this.player.radius + ENEMY_FX.windup.strikeGrace && this.player.invuln <= 0) {
-          b.hitCd = 0.8;
+          b.hitCd = 0.8 * (b.attackCdMul || 1);
           this.damagePlayer(b.dmg, b);
         } else {
-          b.hitCd = ENEMY_FX.windup.whiffCd;
+          b.hitCd = ENEMY_FX.windup.whiffCd * (b.attackCdMul || 1);
         }
       }
       return;
@@ -1357,6 +1435,133 @@ export class DungeonScene {
       b.windup = ENEMY_FX.windup.boss;
       b.windupMax = b.windup;
       b.windupKind = "boss";
+    }
+  }
+
+  startDragonAttack(b) {
+    const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
+    if (!dragon) return;
+    const mul = b.cdMul || 1;
+    const tMul = b.telegraphMul || 1;
+    if (b.dragonId === "ember") {
+      const s = dragon.skills.fireRain;
+      b.skillCd = s.cooldown * mul;
+      const marks = [];
+      for (let i = 0; i < s.marks; i++) {
+        marks.push({
+          x: this.player.x + (this.combatRng() * 2 - 1) * 320,
+          y: this.player.y + (this.combatRng() * 2 - 1) * 240,
+          r: s.markRadius,
+        });
+      }
+      this.bossAttacks.push({ kind: "fireRain", t: s.telegraph * tMul, maxT: s.telegraph * tMul, marks, data: s, done: false, alive: true });
+    } else if (b.dragonId === "frost") {
+      if (b.altSkill === 0) {
+        const s = dragon.skills.iceRing;
+        b.skillCd = s.cooldown * mul;
+        b.altSkill = 1;
+        const fl = this.bossArena.floor;
+        this.bossAttacks.push({
+          kind: "iceRing",
+          t: s.telegraph * tMul,
+          maxT: s.telegraph * tMul,
+          center: { x: fl.x + fl.w / 2, y: fl.y + fl.h / 2 },
+          data: s,
+          done: false,
+          alive: true,
+        });
+      } else {
+        const s = dragon.skills.lightning;
+        b.skillCd = s.cooldown * mul;
+        b.altSkill = 0;
+        this.bossAttacks.push({ kind: "lightning", t: s.telegraph * tMul, maxT: s.telegraph * tMul, x: this.player.x, y: this.player.y, data: s, done: false, alive: true });
+      }
+    } else {
+      if (b.altSkill === 0) {
+        const s = dragon.skills.shadowBurst;
+        b.skillCd = s.cooldown * mul;
+        b.altSkill = 1;
+        this.bossAttacks.push({ kind: "shadowBurst", t: s.telegraph * tMul, maxT: s.telegraph * tMul, x: this.player.x, y: this.player.y, data: s, done: false, alive: true });
+      } else {
+        const s = dragon.skills.phantoms;
+        b.skillCd = s.cooldown * mul;
+        b.altSkill = 0;
+        this.spawnPhantoms(b, s);
+      }
+    }
+  }
+
+  spawnPhantoms(b, s) {
+    for (let i = 0; i < s.count; i++) {
+      this.bossMinions.push({
+        id: 910000 + i + Math.floor(this.time * 1000),
+        x: b.x + (i === 0 ? -70 : 70),
+        y: b.y + 40,
+        hp: b.maxHp * s.hpMul,
+        maxHp: b.maxHp * s.hpMul,
+        speed: ENEMY_TYPES.boss.speed * 1.1,
+        dmg: b.dmg * s.dmgMul,
+        kind: "bug",
+        affix: null,
+        alive: true,
+        phantom: true,
+        ttl: s.life,
+      });
+    }
+  }
+
+  updateBossAttacks(dt) {
+    if (!this.bossAttacks.length) return;
+    const b = this.bossEntity;
+    for (const a of this.bossAttacks) {
+      a.t -= dt;
+      if (a.kind === "lightning") {
+        const k = Math.min(1, a.data.track * dt);
+        a.x += (this.player.x - a.x) * k;
+        a.y += (this.player.y - a.y) * k;
+      }
+      if (a.t <= 0 && !a.done) {
+        a.done = true;
+        a.alive = false;
+        this.resolveDragonAttack(a, b);
+      }
+    }
+    compact(this.bossAttacks);
+  }
+
+  resolveDragonAttack(a, b) {
+    const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
+    const colors = dragon ? dragon.colors : { telegraph: "#ffffff" };
+    if (a.kind === "fireRain") {
+      for (const m of a.marks) {
+        if (fxEnabled()) {
+          spawnBurst(this.particles, m.x, m.y, colors.telegraph, fxParticleCount(10), { speedMax: 160, life: 0.5, rMax: 3.5 });
+        }
+        if (Math.hypot(this.player.x - m.x, this.player.y - m.y) < m.r) {
+          this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
+        }
+        this.spawnPoisonPool(m.x, m.y, { radius: a.data.burn.radius, dps: a.data.burn.dps, life: a.data.burn.life }, colors.telegraph);
+      }
+    } else if (a.kind === "iceRing") {
+      if (fxEnabled()) {
+        spawnBurst(this.particles, a.center.x, a.center.y, colors.telegraph, fxParticleCount(14), { speedMax: 180, life: 0.6, rMax: 3.5 });
+      }
+      const d = Math.hypot(this.player.x - a.center.x, this.player.y - a.center.y);
+      if (d > a.data.safeRadius) this.damagePlayer(a.data.damage * (b.dmgMul || 1), b);
+    } else if (a.kind === "lightning") {
+      if (fxEnabled()) {
+        spawnBurst(this.particles, a.x, a.y, colors.telegraph, fxParticleCount(12), { speedMax: 200, life: 0.45, rMax: 3 });
+      }
+      if (Math.hypot(this.player.x - a.x, this.player.y - a.y) < a.data.radius) {
+        this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
+      }
+    } else if (a.kind === "shadowBurst") {
+      if (fxEnabled()) {
+        spawnBurst(this.particles, a.x, a.y, colors.accent, fxParticleCount(18), { speedMax: 220, life: 0.6, rMax: 4 });
+      }
+      if (Math.hypot(this.player.x - a.x, this.player.y - a.y) < a.data.radius) {
+        this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
+      }
     }
   }
 
@@ -1942,6 +2147,7 @@ export class DungeonScene {
     this.renderPools(ctx);
     this.renderDrops(ctx);
     this.renderObstacles(ctx, "low");
+    this.renderBossAttacks(ctx);
     this.renderEnemies(ctx);
     this.renderSummons(ctx);
     this.renderBoss(ctx);
@@ -2585,25 +2791,123 @@ export class DungeonScene {
     }
   }
 
+  renderBossAttacks(ctx) {
+    for (const a of this.bossAttacks) {
+      const prog = 1 - Math.max(0, a.t) / a.maxT;
+      const dragon = DRAGON_CONFIG[this.bossEntity ? this.bossEntity.dragonId : ""] || this.bossDragon;
+      const color = dragon ? dragon.colors.telegraph : "#ffffff";
+      ctx.globalAlpha = 0.35 + 0.4 * prog;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      if (a.kind === "fireRain") {
+        for (const m of a.marks) {
+          ctx.beginPath();
+          ctx.arc(this.camera.sx(m.x), this.camera.sy(m.y), m.r * (0.6 + 0.4 * prog), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 0.15 + 0.2 * prog;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(this.camera.sx(m.x), this.camera.sy(m.y), m.r * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 0.35 + 0.4 * prog;
+        }
+      } else if (a.kind === "iceRing") {
+        const r = a.data.startRadius + (a.data.safeRadius - a.data.startRadius) * prog;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(a.center.x), this.camera.sy(a.center.y), r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 0.2;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(a.center.x), this.camera.sy(a.center.y), a.data.safeRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 0.35 + 0.4 * prog;
+      } else if (a.kind === "lightning") {
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(a.x), this.camera.sy(a.y), a.data.radius * (0.7 + 0.3 * prog), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(this.camera.sx(a.x), this.camera.sy(a.y) - a.data.radius);
+        ctx.lineTo(this.camera.sx(a.x), this.camera.sy(a.y) + a.data.radius);
+        ctx.stroke();
+      } else if (a.kind === "shadowBurst") {
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(a.x), this.camera.sy(a.y), a.data.radius * (0.5 + 0.5 * prog), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 0.15 + 0.25 * prog;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(this.camera.sx(a.x), this.camera.sy(a.y), a.data.radius * 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
   renderBoss(ctx) {
     const b = this.bossEntity;
     if (!b || !b.alive) return;
+    const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
+    const colors = dragon ? dragon.colors : { body: "#ab47bc", accent: "#e1bee7" };
     const x = this.camera.sx(b.x);
     const y = this.camera.sy(b.y);
-    ctx.fillStyle = "#ab47bc";
+    if (this.bossDowned()) {
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.beginPath();
+      ctx.ellipse(x, y + b.radius * 0.6, b.radius * 1.2, b.radius * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = colors.body;
+      ctx.beginPath();
+      ctx.ellipse(x, y + b.radius * 0.4, b.radius * 1.1, b.radius * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#90a4ae";
+      ctx.lineWidth = 2;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
+      ctx.globalAlpha = 0.4 + 0.4 * pulse;
+      ctx.beginPath();
+      ctx.arc(x, y, b.radius + 10 + pulse * 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#cfd8dc";
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(t("boss.gathering"), x, y - b.radius - 12);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      return;
+    }
+    ctx.fillStyle = colors.body;
     ctx.beginPath();
     ctx.arc(x, y, b.radius, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#e1bee7";
+    ctx.strokeStyle = colors.accent;
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(x, y, b.radius + 6, 0, Math.PI * 2);
     ctx.stroke();
+    if (b.phase >= 2) {
+      ctx.strokeStyle = colors.telegraph;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(this.time * 8);
+      ctx.beginPath();
+      ctx.arc(x, y, b.radius + 12, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
     const w = 110;
     ctx.fillStyle = "#222222";
     ctx.fillRect(x - w / 2, y - b.radius - 20, w, 10);
-    ctx.fillStyle = "#ef5350";
+    ctx.fillStyle = b.phase >= 2 ? colors.telegraph : "#ef5350";
     ctx.fillRect(x - w / 2, y - b.radius - 20, w * Math.max(0, b.hp / b.maxHp), 10);
+    if (dragon) {
+      ctx.fillStyle = colors.accent;
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(t(dragon.nameKey), x, y - b.radius - 24);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
     if (b.windup > 0 && fxEnabled()) {
       const prog = b.windupMax > 0 ? 1 - b.windup / b.windupMax : 0;
       const ang = Math.atan2(this.player.y - b.y, this.player.x - b.x);

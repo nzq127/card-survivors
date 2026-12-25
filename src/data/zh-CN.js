@@ -302,6 +302,23 @@ const TEXT = {
     back: "召唤物已重返战斗",
     weakEnd: "召唤物虚弱结束，恢复正常",
   },
+  dragon: {
+    ember: { name: "赤焰飞龙" },
+    frost: { name: "霜雷飞龙" },
+    shadow: { name: "黯影飞龙" },
+    skill: {
+      fireRain: { name: "火雨" },
+      iceRing: { name: "冰环收缩" },
+      lightning: { name: "落雷追踪" },
+      shadowBurst: { name: "暗影爆发" },
+      phantoms: { name: "分身幻影" },
+    },
+  },
+  boss: {
+    down: "{name} 已倒下，正在积蓄力量…",
+    wake: "{name} 已苏醒",
+    gathering: "积蓄力量…",
+  },
   giant: {
     prefix: "巨型",
     names: {

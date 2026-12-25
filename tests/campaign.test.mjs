@@ -70,6 +70,13 @@ test("campaign: three rounds with boss each, victory settlement", () => {
 
     const bossRef = run.boss;
     run.hitBoss(bossRef.hp);
+    assert.equal(bossRef.alive, true);
+    assert.equal(bossRef.state, "stunned");
+    assert.equal(bossRef.phase, 2);
+    run.tickStun(999);
+    assert.equal(bossRef.state, "active");
+    assert.ok(Math.abs(bossRef.hp - bossRef.phase2Hp) < 1e-9);
+    run.hitBoss(bossRef.hp);
     assert.equal(bossRef.alive, false);
     assert.equal(run.bossKills, round);
 
@@ -133,6 +140,9 @@ test("campaign: boss door gating, no branches on boss floor", () => {
   assert.equal(run.state, "boss");
   assert.equal(run.branches, null);
   assert.equal(run.floorRun, null);
+  run.hitBoss(run.boss.hp);
+  assert.equal(run.boss.state, "stunned");
+  run.tickStun(999);
   run.hitBoss(run.boss.hp);
   assert.equal(run.state, "roundEnd");
   assert.equal(run.hitBoss(10), null);

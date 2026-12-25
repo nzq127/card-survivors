@@ -810,3 +810,18 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 巨型 UI（血条/名称/预警）与词缀叠加渲染不抛错
   - [x] node --test 266/266 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：当前一轮仍 5 层（totalFloors=5），6~15 层段为配置预留（wavesForFloor/倍率表已就绪）；巨型技能前摇期间仍可被行为普攻打断字段独立（swindup 与 windup 分离）；召唤小怪计入当前波 remaining（addExtra）；护盾为减伤 80% 而非免伤；房间格化后旧存档房间尺寸不适用（无房间持久化）。
+## 32. 三龙 Boss 系统（两阶段 + 全屏技能预警）（2026-12-25 追加）
+### 第 1 阶段：三条龙配置表 / 两阶段状态机 / 全屏攻击预警体系 / Boss 战公告
+- 范围：三次 Boss 对局分别对应赤焰飞龙（ember，火雨落点预警+燃烧地面）、霜雷飞龙（frost，冰环收缩逼位+落雷追踪）、黯影飞龙（shadow，暗影爆发+分身幻影），走 DRAGON_CONFIG/DRAGON_ORDER/dragonForRound 配置表；每条龙两条命：第一命归零进入眩晕倒地（不可选中、不受伤害、不响应控制，倒地特效+公告「XX 已倒下，正在积蓄力量…」），眩晕持续后苏醒（公告「XX 已苏醒」）进入第二条命（伤害+30%~50%、攻速/冷却缩短、预警时间略短，走 phase2 配置）；第二命归零才判定击败进入既有通关流程（3 次击败后通关结算）；全屏攻击均有地面预警（落点圈/收缩环/追踪标记/爆发圈）先于伤害判定，预警时长可配置且受 phase2 telegraphMul 影响；玩家血量归零走既有失败结算；Boss 战无分支门（既有）、Boss 必掉史诗+装备（既有规则沿用）；龙攻击特效可区分（火/冰雷/暗影配色），命中特效沿用既有体系。
+- 根因（旧实现缺陷）：Boss 为单一紫色圆+单条命，无龙种差异、无两阶段、无全屏技能预警体系；公告/技能文案缺失。
+- 文件：`src/config.js`（DRAGON_ORDER/DRAGON_CONFIG：名称键/机制标识/配色/眩晕时长/phase2 倍率/技能参数；dragonForRound）、`src/dungeon/campaign.js`（BOSS_STUN/BOSS_WAKE 事件；boss 对象加 phase/state/stunTime/dragonId/倍率/phase2Hp；hitBoss 两阶段分流+眩晕期免伤；tickStun 苏醒恢复属性）、`src/dungeon/scene.js`（onBossStun/onBossWake 公告+特效；bossEntity 龙字段；updateBoss 眩晕门控+技能冷却+phase2 倍率同步；startDragonAttack/updateBossAttacks/resolveDragonAttack/spawnPhantoms；applyHit/弹道/武器目标/战斗目标眩晕免伤门控；renderBoss 龙配色/倒地形态/名称/phase2 光环；renderBossAttacks 预警渲染；幻影 ttl 衰减）、`src/data/zh-CN.js`（dragon.*、boss.down/wake/gathering）、`tests/dragon-boss.test.mjs`（新增 6 条）、既有测试适配两阶段（campaign/dungeon-scene）。
+- 规则：眩晕期 campaign.hitBoss 与 scene 各伤害入口均免伤且不可选中；苏醒后 hp=phase2Hp、倍率生效；火雨落点标记+燃烧池复用毒池机制；冰环收缩外圈判定；落雷追踪玩家；暗影爆发以起手玩家位置为心；幻影为限时小怪；预警对象带 alive 生命周期字段（compact 清理）。
+- 验收清单：
+  - [x] 三龙机制标识互异（fireRain/iceRingLightning/shadowBurstPhantom）且对应第 1/2/3 次对局
+  - [x] 第一命归零→眩晕：不可选中、弹道/武器/applyHit 均免伤
+  - [x] 苏醒→可攻击、hp=phase2Hp、伤害/冷却/预警倍率提升
+  - [x] 第二命归零才击败；3 次击败才通关结算
+  - [x] 火雨预警先于伤害判定（预警期血量不变，结算后扣血+燃烧池）
+  - [x] Boss 必掉史诗+装备（事件载荷校验）
+  - [x] node --test 272/272 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：眩晕倒计时由 scene.updateBoss 驱动（暂停/结算态不流逝）；幻影与既有 Boss 随从共用 bossMinions 列表；冰环安全区判定以 arena 中心为心；phase2 属性倍率在苏醒事件一次性作用于 bossEntity.dmg，其余倍率每帧同步自 campaign.boss；预警渲染为程序化图形（非素材）。
