@@ -90,6 +90,7 @@ export function drawHud(ctx, game) {
 
   drawSkillBar(ctx, game.skills, {
     hoverIndex: game.skillHoverIndex,
+    suppressTooltip: game.state === "skillPanel",
     selectedIndex: game.skillSelectedIndex,
     confirmSkill:
       game.skillUnequip !== null && game.skills.slots[game.skillUnequip]

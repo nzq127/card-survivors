@@ -81,7 +81,7 @@ test("full bar: a new skill is stored in the library without equipping", () => {
   const player = new Player();
   const skills = new SkillSystem(player);
   const field = new DropField();
-  for (const id of ["knife", "whip", "aura", "boots", "vigor", "edge"]) {
+  for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge"]) {
     assert.equal(pickup(field, skills, id).status, "acquired");
   }
   assert.equal(skills.equippedCount(), 6);
@@ -110,8 +110,8 @@ test("unlocked-but-unequipped pickup equips at the preserved level", () => {
 
 test("unlocked-but-unequipped with full bar reports needSlot", () => {
   const skills = new SkillSystem(new Player());
-  for (const id of ["knife", "whip", "aura", "boots", "vigor", "edge", "magnet"]) skills.unlock(id);
-  for (const id of ["knife", "whip", "aura", "boots", "vigor", "edge"]) skills.equip(id);
+  for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge", "magnet"]) skills.unlock(id);
+  for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge"]) skills.equip(id);
   assert.equal(skills.equippedCount(), 6);
   const res = skills.gainSkill("magnet");
   assert.deepEqual(res, { status: "needSlot", skillId: "magnet", level: 1 });
@@ -121,7 +121,7 @@ test("unlocked-but-unequipped with full bar reports needSlot", () => {
 test("stored skill can be equipped later when a slot frees", () => {
   const skills = new SkillSystem(new Player());
   const field = new DropField();
-  for (const id of ["knife", "whip", "aura", "boots", "vigor", "edge"]) pickup(field, skills, id);
+  for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge"]) pickup(field, skills, id);
   assert.equal(pickup(field, skills, "magnet").status, "stored");
   skills.unequip(0);
   const res = skills.equip("magnet");

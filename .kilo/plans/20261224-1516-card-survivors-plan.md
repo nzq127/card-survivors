@@ -910,3 +910,16 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 全 src 仅 resetPlayerPos 与 player.update 两处坐标写入（均带来源/管线）
   - [x] node --test 310/310 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：幸存者模式无碰撞几何，player.update 即其管线（无回退标记需求）；击退为单帧管线写入（分段碰撞仍生效）；F3 调试层仅显示当前帧 moveInfo；震屏还原依赖 render 末尾减法（单 render 路径无提前 return）。
+## 39. 守护光环重复条目合并（2026-12-26 追加）
+### 第 1 阶段：技能库同名唯一 / 等级合并 / 旧存档迁移 / 悬停单窗
+- 范围：删除旧 "aura" 条目，与 "guardAura" 合并为单条「守护光环」：Lv1 伤害 6/半径 110，Lv2+ 半径 120/140 与召唤物接触减伤 15%/20%/25% 作为同一条目的等级表现；升级只提升该条目等级数值（gainSkill 原地升级，不生成新卡片）；SkillSystem.migrateDuplicates 启动迁移旧双条目：合并到较高等级记录、删除重复条目、保留已装配槽位、unlocked 去重；旧存档遗留技能字段（cs.skillSlots/cs.skills）启动清理并中文提示「已合并重复技能数据」（主菜单行 + migrationNotice 标记）；技能面板态抑制 HUD 栏悬停 tooltip，消除双层叠窗（悬停详情仅一处）。
+- 根因：历史迭代先后加入 "aura" 与 "guardAura" 两个条目且中文名同为「守护光环」，技能库出现同名双卡；旧存档/内存状态可能同时持有两者。
+- 文件：`src/data/skills.js`（删 aura 条目、guardAura 等级合并）、`src/data/zh-CN.js`（guardAura 等级文案合并、fx.ultimate.guardAura、skill.mergedNotice、删 skill.aura）、`src/systems/skills.js`（migrateDuplicates + migrationNotice）、`src/core/storage.js`（cleanLegacySkillData）、`src/game.js`（启动清理+迁移通知标记）、`src/ui/overlays.js`（主菜单合并提示行）、`src/ui/hud.js` + `src/ui/skill-ui.js`（面板态抑制 HUD tooltip）、`tests/skill-dedup.test.mjs`（新增 5 条）、`tests/skills/dungeon-ui/fx` 测试适配 guardAura。
+- 验收清单：
+  - [x] 技能库同名技能唯一（全表显示名去重断言）
+  - [x] 升 3 级条目数不变（unlocked/slots/SKILLS 均 1 条）
+  - [x] 旧双条目迁移：合并到较高等级、删除重复、保留槽位、等级取 max
+  - [x] 旧存档字段清理 + 中文提示
+  - [x] 面板态悬停单窗（HUD tooltip 抑制）
+  - [x] node --test 315/315 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：迁移仅处理内存槽位/解锁表与遗留存档字段（当前存档体系不持久化技能列表）；合并后旧 "aura" id 不再存在，外部引用需走 guardAura；tooltip 抑制仅针对技能面板态。

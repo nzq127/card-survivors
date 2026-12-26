@@ -111,6 +111,11 @@ export function drawMenu(ctx, game) {
     ctx.font = `14px ${FONT}`;
     ctx.fillText(t("summon.legacyCleaned"), VIEW_W / 2, 630);
   }
+  if (game.skillMigrationNotice) {
+    ctx.fillStyle = "#ffb300";
+    ctx.font = `14px ${FONT}`;
+    ctx.fillText(t("skill.mergedNotice"), VIEW_W / 2, 652);
+  }
 }
 
 export function drawPause(ctx, skills) {

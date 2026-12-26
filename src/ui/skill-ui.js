@@ -295,12 +295,14 @@ export function drawSkillBar(ctx, skills, ui) {
     }
   }
   drawActiveChip(ctx, skills, layout.active, ui.hoverIndex === -3);
-  if (ui.hoverIndex >= 0 && ui.hoverIndex < rects.length && skills.slots[ui.hoverIndex] && !ui.confirmSkill) {
-    const r = rects[ui.hoverIndex];
-    drawSkillTooltip(ctx, skills, skills.slots[ui.hoverIndex], r.x + r.w / 2 - 160, r.y - 160);
-  }
-  if (ui.hoverIndex === -2 && skills.talentId && !ui.confirmSkill) {
-    drawSkillTooltip(ctx, skills, skills.talentId, layout.talent.x + layout.talent.w / 2 - 160, layout.talent.y - 170);
+  if (!ui.suppressTooltip) {
+    if (ui.hoverIndex >= 0 && ui.hoverIndex < rects.length && skills.slots[ui.hoverIndex] && !ui.confirmSkill) {
+      const r = rects[ui.hoverIndex];
+      drawSkillTooltip(ctx, skills, skills.slots[ui.hoverIndex], r.x + r.w / 2 - 160, r.y - 160);
+    }
+    if (ui.hoverIndex === -2 && skills.talentId && !ui.confirmSkill) {
+      drawSkillTooltip(ctx, skills, skills.talentId, layout.talent.x + layout.talent.w / 2 - 160, layout.talent.y - 170);
+    }
   }
   if (ui.confirmSkill) drawSkillUnequipConfirm(ctx, skills, ui.confirmSkill);
 }

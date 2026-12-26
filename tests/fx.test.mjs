@@ -107,8 +107,8 @@ test("L3 hits play the ultimate floater with a cooldown", () => {
 });
 
 test("ultimate floater specs resolve from the zh-CN table", () => {
-  assert.equal(ultimateFloaterSpec("aura").text, t("fx.ultimate.aura"));
-  assert.notEqual(t("fx.ultimate.aura"), "fx.ultimate.aura");
+  assert.equal(ultimateFloaterSpec("guardAura").text, t("fx.ultimate.guardAura"));
+  assert.notEqual(t("fx.ultimate.guardAura"), "fx.ultimate.aura");
   assert.equal(ultimateFloaterSpec("chain").text, t("fx.ultimate.chain"));
   assert.equal(ultimateFloaterSpec("boots").text, t("fx.level3", { name: t("skill.boots.name") }));
 });

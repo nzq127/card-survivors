@@ -132,7 +132,7 @@ test("victory screen: title, stats, lists, restart button", () => {
   run.kills = 42;
   run.bossKills = 3;
   run.round = 3;
-  run.recordCard("aura");
+  run.recordCard("guardAura");
   const { ctx, calls } = stubCtx();
   drawVictoryScreen(ctx, run);
   const texts = drawnTexts(calls);
@@ -144,7 +144,7 @@ test("victory screen: title, stats, lists, restart button", () => {
   assert.ok(texts.includes(t("campaign.equipment")));
   assert.ok(texts.includes(t("campaign.deck")));
   assert.ok(texts.includes(t("campaign.restart")));
-  assert.ok(texts.some((s) => s.includes(t("skill.aura.name"))));
+  assert.ok(texts.some((s) => s.includes(t("skill.guardAura.name"))));
   assert.ok(!texts.includes(t("campaign.failedText")));
 });
 

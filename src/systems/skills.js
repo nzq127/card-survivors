@@ -16,9 +16,55 @@ export class SkillSystem {
     this.listeners = [];
     this.dedupedCount = 0;
     this.charId = null;
+    this.migrationNotice = false;
     this.player.weapons = [{ def: BASIC_WEAPON, timer: 0 }];
     this.migrateLegacy();
+    this.migrateDuplicates();
     this.dedupeSlots();
+  }
+
+  migrateDuplicates() {
+    const map = (id) => (id === "aura" ? "guardAura" : id);
+    let merged = false;
+    for (let i = 0; i < this.slots.length; i++) {
+      const id = this.slots[i];
+      if (!id) continue;
+      const m = map(id);
+      if (m === id) continue;
+      merged = true;
+      const other = this.slots.indexOf(m);
+      const lvlA = this.levels[id] ?? 1;
+      const lvlB = this.levels[m] ?? 1;
+      this.levels[m] = Math.max(lvlA, lvlB);
+      delete this.levels[id];
+      if (other === -1) {
+        this.slots[i] = m;
+      } else if (lvlA > lvlB) {
+        this.slots[other] = null;
+        this.slots[i] = m;
+      } else {
+        this.slots[i] = null;
+      }
+    }
+    for (const id of Object.keys(this.levels)) {
+      const m = map(id);
+      if (m !== id) {
+        this.levels[m] = Math.max(this.levels[m] ?? 1, this.levels[id] ?? 1);
+        delete this.levels[id];
+        merged = true;
+      }
+    }
+    const seen = new Set();
+    this.unlocked = this.unlocked.map(map).filter((id) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (merged) {
+      this.migrationNotice = true;
+      this.applyAll();
+    }
+    return merged;
   }
 
   migrateLegacy() {

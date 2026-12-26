@@ -1,5 +1,5 @@
 import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
-import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData } from "./core/storage.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -41,6 +41,7 @@ export class Game {
     this.charSwitchConfirm = false;
     this.pauseHomeConfirm = false;
     this.legacySummonCleaned = cleanLegacySummonData();
+    this.skillMigrationNotice = cleanLegacySkillData();
     this.characterId = loadCharacter();
     this.resetRun();
     if (this.characterId) {
@@ -54,6 +55,7 @@ export class Game {
   resetRun() {
     this.player = new Player();
     this.skills = new SkillSystem(this.player);
+    if (this.skills.migrationNotice) this.skillMigrationNotice = true;
     if (this.characterId) this.skills.setCharacter(this.characterId);
     this.enemies = [];
     this.projectiles = [];

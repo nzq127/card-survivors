@@ -21,17 +21,7 @@ export const SKILLS = [
       { damage: 24, cooldown: 1.1, radius: 160, arc: 2.1 },
     ],
   },
-  {
-    id: "aura",
-    type: "weapon",
-    behavior: "aura",
-    icon: "#4dd0e1",
-    levels: [
-      { damage: 6, radius: 110, tick: 0.5 },
-      { damage: 9, radius: 125, tick: 0.45 },
-      { damage: 12, radius: 140, tick: 0.4 },
-    ],
-  },
+
   { id: "boots", type: "passive", icon: "#9ccc65", levels: [{ speedPct: 10 }, { speedPct: 20 }, { speedPct: 30 }] },
   {
     id: "vigor",
@@ -117,9 +107,9 @@ export const SKILLS = [
     behavior: "aura",
     icon: "#81c784",
     levels: [
-      { damage: 4, radius: 120, tick: 0.6, reduce: 0.15 },
-      { damage: 6, radius: 140, tick: 0.55, reduce: 0.2 },
-      { damage: 8, radius: 160, tick: 0.5, reduce: 0.25 },
+      { damage: 6, radius: 110, tick: 0.5, reduce: 0.15 },
+      { damage: 6, radius: 120, tick: 0.6, reduce: 0.2 },
+      { damage: 8, radius: 140, tick: 0.55, reduce: 0.25 },
     ],
   },
   {
