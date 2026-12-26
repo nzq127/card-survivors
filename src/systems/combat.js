@@ -7,6 +7,7 @@ import { makeFloater } from "../entities/floater.js";
 import { updateProjectile } from "../entities/projectile.js";
 import { sfx } from "./audio.js";
 import { applyLifesteal } from "./character.js";
+import { onEnemyHit, onKill, onPlayerDamaged, tryUnbreakable } from "./skill-effects.js";
 import {
   fxTier,
   fxLevelOf,
@@ -37,7 +38,7 @@ function normalizeAngle(a) {
 }
 
 export function calcDamage(player, base) {
-  let dmg = base * player.stats.dmgMul;
+  let dmg = base * player.stats.dmgMul * (player.bloodRageMul || 1);
   const critChance = Math.min(0.6, (player.stats.critChance || 0) + 0.12 * (player.stacks.crit || 0));
   const crit = Math.random() < critChance;
   if (crit) dmg *= 2;
@@ -72,6 +73,7 @@ function killEnemy(game, enemy) {
   if (!enemy.alive) return;
   enemy.alive = false;
   game.kills++;
+  if (game.skillHost) onKill(game.skillHost(), enemy);
   game.gems.push(makeGem(enemy.x, enemy.y, enemy.xp));
   const enhanced = enemy.type === "boss" || !!enemy.affix;
   const n = fxEnabled() ? fxParticleCount(enhanced ? 24 : 8) : enemy.type === "boss" ? 24 : 6;
@@ -131,8 +133,17 @@ export function updateWeapons(game, dt) {
     }
     const target = nearestEnemy(game, p, def.behavior === "arc" ? par.radius * 1.4 : 900);
     if (!target) continue;
-    w.timer = (par.cooldown || par.tick) * p.stats.cdMul;
+    const windFx = (game.skills && game.skills.activeEffects && game.skills.activeEffects.windwalker) || null;
+    const windMul = 1 / (1 + (windFx ? Math.min(p.windStacks || 0, windFx.maxStacks) * windFx.speedPerStack : 0) / 100);
+    w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul;
     p.attackAnim = PLAYER_ART.attackTime;
+    const magFx = (game.skills && game.skills.activeEffects && game.skills.activeEffects.spareMagazine) || null;
+    if (magFx && Math.random() < magFx.chance) {
+      w.timer = 0;
+      if (fxEnabled()) {
+        makeFloater(game.floaters, p.x, p.y - 30, t("skill.trigger.magazine"), { color: "#a1887f", size: 13, life: 0.8 });
+      }
+    }
     if (def.behavior === "projectile") {
       const ang0 = Math.atan2(target.y - p.y, target.x - p.x);
       const lvl = fxLevelOf(def);
@@ -148,7 +159,7 @@ export function updateWeapons(game, dt) {
           speed: par.speed,
           dmg,
           crit,
-          pierce: par.pierce,
+          pierce: par.pierce + (p.nextPierce ? 1 : 0),
           life: 1.6,
           r: 6,
           color: def.color || "#ffd166",
@@ -162,6 +173,7 @@ export function updateWeapons(game, dt) {
           skillId: def.id,
         });
       }
+      p.nextPierce = false;
       sfx("shoot");
     } else if (def.behavior === "boomerang") {
       const ang = Math.atan2(target.y - p.y, target.x - p.x);
@@ -234,7 +246,9 @@ export function updateProjectiles(game, dt) {
         if (pr.shape === "arrow") {
           game.effects.push({ kind: "stuckArrow", x: e.x, y: e.y, ang: Math.atan2(pr.vy, pr.vx), life: 0.7, maxLife: 0.7 });
         }
-        damageEnemy(game, e, pr.dmg, pr.crit, pr.fxLevel || 1, pr.skillId || null);
+        const host = game.skillHost ? game.skillHost() : null;
+        const dealt = host ? onEnemyHit(host, e, pr.dmg) : pr.dmg;
+        damageEnemy(game, e, dealt, pr.crit, pr.fxLevel || 1, pr.skillId || null);
         pr.pierce--;
         if (pr.pierce <= 0) {
           pr.alive = false;
@@ -250,6 +264,14 @@ export function updateEnemies(game, dt) {
   const p = game.player;
   for (const e of game.enemies) {
     if (!e.alive) continue;
+    if (e.burnUntil !== undefined && game.elapsed < e.burnUntil) {
+      e.hp -= e.burnDps * dt;
+      if (e.hp <= 0) {
+        killEnemy(game, e);
+        continue;
+      }
+    }
+    if (e.stunUntil !== undefined && game.elapsed < e.stunUntil) continue;
     e.update(dt, p);
     if (e.windup > 0) {
       e.windup = Math.max(0, e.windup - dt);
@@ -279,7 +301,16 @@ function hurtPlayer(game, dmg, attacker) {
   const p = game.player;
   if (p.invuln > 0) return;
   p.invuln = PLAYER.invulnTime;
-  p.applyDamage(dmg);
+  let final = dmg;
+  if (attacker && attacker.weakenUntil !== undefined && game.elapsed < attacker.weakenUntil) {
+    final *= 1 - (attacker.weakenFactor || 0);
+  }
+  const reduce = (game.skills && game.skills.activeEffects && game.skills.activeEffects.reduce) || 0;
+  if (reduce) final *= 1 - reduce;
+  const host = game.skillHost ? game.skillHost() : null;
+  if (host) onPlayerDamaged(host, final, attacker);
+  p.applyDamage(final);
+  if (p.hp <= 0 && host && tryUnbreakable(host)) return;
   if (fxShakeEnabled()) {
     game.shake = ENEMY_FX.hit.shake.time;
     game.shakeMag = ENEMY_FX.hit.shake.mag;

@@ -113,7 +113,7 @@ test("bond activation syncs into summon mirror effects", () => {
 test("summon does not inherit equipment panel stats and has no duration field", () => {
   const { scene, player, skills } = makeElfScene();
   const s = scene.summons[0];
-  assert.equal(s.life, undefined);
+  assert.equal(s.life, Infinity);
   assert.equal(s.expired, undefined);
   assert.equal(s.mirror.equipment, undefined);
   const base = s.maxHp;

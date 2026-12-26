@@ -80,7 +80,7 @@ export function dispatchHook(effects, hook, ctx) {
 
 export function computeAttack(player, activeEffects, base, rng = Math.random) {
   const ctx = {
-    damage: base * player.stats.dmgMul,
+    damage: base * player.stats.dmgMul * (player.bloodRageMul || 1),
     critChance: Math.min(0.6, (player.stats.critChance || 0) + 0.12 * (player.stacks.crit || 0)),
     critMult: 2,
   };

@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTER_SKILL_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, POOL_SYNERGY } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { SKILLS, skillById } from "../data/skills.js";
@@ -190,6 +190,21 @@ export function drawSkillTooltip(ctx, skills, skillId, x, y) {
       ctx.fillText(ln, px + 12, ty);
       ty += 18;
     }
+  }
+  const pool = sk.rolePool;
+  if (pool && pool !== "boss" && pool !== "general" && skills.poolCounts) {
+    const syn = POOL_SYNERGY[pool];
+    const n = skills.poolCounts[pool] || 0;
+    const nextTier = syn.tiers.find((tier) => tier.count > n);
+    ctx.fillStyle = "#80deea";
+    ctx.font = `12px ${FONT}`;
+    ctx.fillText(
+      nextTier
+        ? t("skill.synergyHint", { name: t(syn.nameKey), n, next: nextTier.count })
+        : t("skill.synergyMax", { name: t(syn.nameKey) }),
+      px + 12,
+      ty + 4
+    );
   }
 }
 

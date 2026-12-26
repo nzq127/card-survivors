@@ -564,11 +564,46 @@ export const CHARACTERS = {
 
 export const CHARACTER_ORDER = ["mage", "warrior", "elf"];
 
+export const ROLE_POOL_OF_CHARACTER = { mage: "mage", warrior: "melee", elf: "nature" };
+
+export const ROLE_POOLS = {
+  mage: ["arcaneOverload", "frostNova", "manaSiphon", "mirrorImage", "chainAmplify", "annihilationCollapse"],
+  melee: ["whirlwindSlash", "shieldCounter", "warCry", "bloodRage", "leapStrike", "unbreakable"],
+  nature: ["brambleBind", "vineGrowth", "beastLeader", "moonBlessing", "natureWrath", "windwalker"],
+  general: ["boots", "greedy", "lucky", "hunterInstinct", "spareMagazine", "scholarNotes"],
+  boss: ["dragonFlame", "dragonScale", "dragonStep"],
+};
+
+export const POOL_SYNERGY = {
+  mage: {
+    nameKey: "synergy.mage",
+    tiers: [
+      { count: 2, effects: [{ type: "dmgPct", value: 8 }] },
+      { count: 4, effects: [{ type: "dmgPct", value: 15 }, { type: "critRate", value: 0.05 }] },
+    ],
+  },
+  melee: {
+    nameKey: "synergy.melee",
+    tiers: [
+      { count: 2, effects: [{ type: "dmgPct", value: 8 }] },
+      { count: 4, effects: [{ type: "dmgPct", value: 15 }, { type: "maxHpFlat", value: 20 }] },
+    ],
+  },
+  nature: {
+    nameKey: "synergy.nature",
+    tiers: [
+      { count: 2, effects: [{ type: "summonDmgPct", value: 10 }] },
+      { count: 4, effects: [{ type: "summonDmgPct", value: 20 }, { type: "summonSpeedPct", value: 10 }] },
+    ],
+  },
+};
+
 export const CHARACTER_SKILL_CONFIG = {
-  chainLightning: {
-    cooldown: 6,
-    radius: 280,
-    chainCount: 3,
+    chainLightning: {
+      cooldown: 6,
+      radius: 280,
+      chainCount: 3,
+      chainCap: 5,
     damageMul: 2.4,
     arcLife: 0.4,
     color: "#81d4fa",

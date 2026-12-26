@@ -1,7 +1,17 @@
 import { SKILLS, skillById } from "../data/skills.js";
-import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS } from "../config.js";
+import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY } from "../config.js";
 
-const STAT_KEYS = new Set(["speedPct", "maxHpFlat", "maxHpPct", "dmgPct", "magnetFlat"]);
+const STAT_KEYS = new Set([
+  "speedPct",
+  "maxHpFlat",
+  "maxHpPct",
+  "dmgPct",
+  "magnetFlat",
+  "critRate",
+  "xpPct",
+  "summonDmgPct",
+  "summonSpeedPct",
+]);
 
 export class SkillSystem {
   constructor(player) {
@@ -176,8 +186,12 @@ export class SkillSystem {
     return this.slots.indexOf(null);
   }
 
-  drawOptions(rng = Math.random) {
-    const eligible = (s) => !s.exclusive;
+  drawOptions(rng = Math.random, opt = {}) {
+    const role = this.charId ? ROLE_POOL_OF_CHARACTER[this.charId] : null;
+    const poolIds = opt.bossPool
+      ? ROLE_POOLS.boss
+      : [...(role ? ROLE_POOLS[role] : []), ...ROLE_POOLS.general];
+    const eligible = (s) => !s.exclusive && poolIds.includes(s.id);
     const locked = SKILLS.filter(eligible).map((s) => s.id).filter((id) => !this.isUnlocked(id));
     const opts = [];
     const pool = locked.length >= 3 ? locked.slice() : locked.concat(SKILLS.filter(eligible).map((s) => s.id));
@@ -301,6 +315,7 @@ export class SkillSystem {
       const sk = skillById(skillId);
       const level = this.levels[skillId] ?? 1;
       const lv = sk.levels[level - 1];
+      fx[skillId] = lv;
       if (sk.type === "weapon" && sk.behavior !== "summonBow") {
         weapons.push({
           def: { id: sk.id, behavior: sk.behavior, params: lv, level },
@@ -311,6 +326,28 @@ export class SkillSystem {
         if (k === "healOnAcquire") continue;
         if (STAT_KEYS.has(k)) stats[k] = (stats[k] || 0) + v;
         else fx[k] = (fx[k] || 0) + v;
+      }
+    }
+    this.poolCounts = {};
+    for (const id of this.slots) {
+      if (!id) continue;
+      const sk = skillById(id);
+      const rp = sk ? sk.rolePool : null;
+      if (rp && rp !== "boss") this.poolCounts[rp] = (this.poolCounts[rp] || 0) + 1;
+    }
+    this.synergyActive = {};
+    for (const [pool, def] of Object.entries(POOL_SYNERGY)) {
+      const n = this.poolCounts[pool] || 0;
+      let tierIdx = -1;
+      def.tiers.forEach((tier, i) => {
+        if (n >= tier.count) tierIdx = i;
+      });
+      this.synergyActive[pool] = tierIdx;
+      if (tierIdx >= 0) {
+        for (const eff of def.tiers[tierIdx].effects) {
+          if (STAT_KEYS.has(eff.type)) stats[eff.type] = (stats[eff.type] || 0) + eff.value;
+          else fx[eff.type] = (fx[eff.type] || 0) + eff.value;
+        }
       }
     }
     this.player.weapons = weapons;

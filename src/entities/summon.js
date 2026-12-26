@@ -37,6 +37,11 @@ export class Summon {
     this.follow = opts.follow;
     this.hitCd = opts.hitCd;
     this.mirror = opts.mirror ?? { talent: null, slots: [], triggers: {}, bonds: [] };
+    this.kind = opts.kind ?? "summon";
+    this.projectileShape = opts.projectileShape ?? "arrow";
+    this.dmgBaseOverride = opts.dmgBase ?? null;
+    this.life = opts.life ?? Infinity;
+    this.buff = null;
     this.state = "active";
     this.timer = 0;
     this.weak = null;
@@ -51,11 +56,25 @@ export class Summon {
 
   update(dt, ctx) {
     const p = ctx.player;
+    if (this.life !== Infinity) {
+      this.life -= dt;
+      if (this.life <= 0) {
+        this.expired = true;
+        return;
+      }
+    }
+    if (this.buff) {
+      this.buff.time -= dt;
+      if (this.buff.time <= 0) this.buff = null;
+    }
     if (this.state === "down") {
-      this.hp += this.downRegen * dt;
+      this.hp += this.downRegen * (ctx.regenMul || 1) * dt;
       if (this.hp >= this.maxHp) {
         this.hp = this.maxHp;
         this.state = "active";
+        if (ctx.moonBuff) {
+          this.buff = { time: ctx.moonBuff.time, dmgMul: 1 + ctx.moonBuff.dmgPct / 100 };
+        }
         makeFloater(ctx.floaters, this.x, this.y - 26, t("summon.back"), {
           color: "#a5d6a7",
           size: 15,
@@ -78,8 +97,8 @@ export class Summon {
     const dx = p.x - this.x;
     const dy = p.y - this.y;
     const d = Math.hypot(dx, dy) || 1;
-    if (d > this.follow) {
-      const sp = this.speed * (this.weak ? this.weak.speedMul : 1);
+    if (d > this.follow && this.kind !== "mirror") {
+      const sp = this.speed * (ctx.summonSpeedMul || 1) * (this.weak ? this.weak.speedMul : 1);
       const obs = ctx.obstacles || [];
       const nx = this.x + (dx / d) * sp * dt;
       if (!hitsObstacles(obs, nx, this.y, this.radius)) this.x = nx;
@@ -109,6 +128,8 @@ export class Summon {
     const dmgMul =
       (this.weak ? this.weak.dmgMul : 1) *
       (locked ? ctx.lockDmgMul || 1 : 1) *
+      (this.buff ? this.buff.dmgMul : 1) *
+      (ctx.summonDmgMul || 1) *
       (1 + bondSum(this.mirror, "damagePercent") / 100);
     const critChance = bondSum(this.mirror, "critRate");
     const cd = this.cooldown / (this.weak ? this.weak.speedMul : 1);
@@ -132,13 +153,13 @@ export class Summon {
         vx: Math.cos(ang) * this.projectileSpeed,
         vy: Math.sin(ang) * this.projectileSpeed,
         speed: this.projectileSpeed,
-        dmg: Math.max(1, Math.round((ctx.dmgBase || 10) * dmgMul * (crit ? 2 : 1))),
+        dmg: Math.max(1, Math.round((this.dmgBaseOverride ?? ctx.dmgBase ?? 10) * dmgMul * (crit ? 2 : 1))),
         crit,
         pierce: 1,
         life: this.range / this.projectileSpeed + 0.3,
         r: 5,
         color: this.color,
-        shape: "arrow",
+        shape: this.projectileShape,
         boomer: false,
         t: 0,
         outTime: 0,
@@ -147,6 +168,30 @@ export class Summon {
         fxLevel: 2,
         skillId: ctx.skillId || null,
       });
+      if (ctx.beastChance && ctx.rng && ctx.rng() < ctx.beastChance) {
+        const ang2 = ang + 0.12;
+        ctx.projectiles.push({
+          x: this.x,
+          y: this.y,
+          vx: Math.cos(ang2) * this.projectileSpeed,
+          vy: Math.sin(ang2) * this.projectileSpeed,
+          speed: this.projectileSpeed,
+          dmg: Math.max(1, Math.round((this.dmgBaseOverride ?? ctx.dmgBase ?? 10) * dmgMul * 0.5)),
+          crit: false,
+          pierce: 1,
+          life: this.range / this.projectileSpeed + 0.3,
+          r: 3.5,
+          color: this.color,
+          shape: this.projectileShape,
+          boomer: false,
+          t: 0,
+          outTime: 0,
+          hit: new Set(),
+          alive: true,
+          fxLevel: 2,
+          skillId: ctx.skillId || null,
+        });
+      }
       const mir = this.mirror;
       if (mir && mir.triggers && ctx.rng) {
         const chain = mir.triggers.chain;
@@ -169,7 +214,7 @@ export class Summon {
         }
       }
     }
-    if (this.contactCd <= 0 && !locked) {
+    if (this.contactCd <= 0 && !locked && this.kind !== "mirror") {
       for (const e of ctx.enemies) {
         if (!e.alive) continue;
         const rr = this.radius + (e.radius ?? 14);

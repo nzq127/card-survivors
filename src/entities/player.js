@@ -44,7 +44,10 @@ export class Player {
       magnet: PLAYER.magnet + (ss.magnetFlat || 0),
       cdMul: 1,
       dmgMul: charDmgMul * (1 + (ss.dmgPct || 0) / 100),
-      critChance: ch ? ch.stats.crit : 0,
+      critChance: (ch ? ch.stats.crit : 0) + (ss.critRate || 0),
+      xpMul: 1 + (ss.xpPct || 0) / 100,
+      summonDmgMul: 1 + (ss.summonDmgPct || 0) / 100,
+      summonSpeedMul: 1 + (ss.summonSpeedPct || 0) / 100,
       armorSlots: ch ? ch.stats.armorSlots : 6,
       skillSlots: SKILL_CONFIG.slotCount,
     };
@@ -72,6 +75,11 @@ export class Player {
     } else {
       this.hpTrail = this.hp;
     }
+  }
+
+  applyJump(dx, dy) {
+    this.x += dx;
+    this.y += dy;
   }
 
   update(dt, move) {

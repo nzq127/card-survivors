@@ -923,3 +923,16 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 面板态悬停单窗（HUD tooltip 抑制）
   - [x] node --test 315/315 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：迁移仅处理内存槽位/解锁表与遗留存档字段（当前存档体系不持久化技能列表）；合并后旧 "aura" id 不再存在，外部引用需走 guardAura；tooltip 抑制仅针对技能面板态。
+## 40. 分池技能卡批次 + 词条联动 + Boss 限定技能（2026-12-26 追加）
+### 第 1 阶段：角色分池 / 22 新技能 / 词条联动 / Boss 三选一 / 可见特效与飘字
+- 范围：技能池按角色过滤（ROLE_POOLS：法师法术池 6、战士近战池 6、精灵召唤/自然池 6、通用池 6 含原有贪婪之触/迅捷之靴/幸运骰并入、Boss 限定池 3）；升级三选一只从「当前角色池+通用池」抽取，Boss 击败后单独三选一仅 Boss 池；同名叠加最高 3 级（原地升级不生成新卡）；词条联动 POOL_SYNERGY 同池 2/4 件触发额外效果（奥术共鸣/战意/自然亲和），悬停显示可凑组合；新技能全部进中文文案表（名称/说明/三级预览），图标配置色块+符号无外部资源；触发类技能均有可见特效与中文飘字（奥术引爆/盾反/不屈/连射/新星/旋风/战吼/自然之怒/跃击/分身/坍缩/藤蔓/定身/风行者层数/法力穿透）。
+- 新技能清单：法师=奥术过载、霜冻新星、法力虹吸、镜像分身、连锁强化、湮灭坍缩；战士=旋风斩、盾反、战吼、血怒、跃击、不屈；精灵=荆棘缠绕、藤蔓生长、兽群领袖、月之恩泽、自然之怒、风行者；通用=猎手直觉、储备弹匣、学者笔记；Boss=龙焰掌控、龙鳞护体、龙影步伐。
+- 实现：src/systems/skill-effects.js（周期效果/区域系统/命中钩子/受击钩子/击杀钩子/不屈/区域渲染 drawZones）；skills.js applyAll 嵌套参数 fx[skillId] + 词条联动 poolCounts/synergyActive + drawOptions 分池与 bossPool；player.js recompute 增 critRate/xpMul/summonDmgMul/summonSpeedMul + applyJump；summon.js 增 kind/projectileShape/life/buff/beast 小箭/月恩泽增益；scene/combat 双模式接线（updateSkillEffects、onEnemyHit/onKill/onPlayerDamaged/tryUnbreakable、stun/burn、weaken、nextPierce、spareMagazine、windwalker/bloodRage 攻速伤害、zones 渲染）；game.js Boss 三选一（openBossCardSelect + roundEnd 触发 + chooseSkill 复位）；skill-ui.js 悬停联动提示。
+- 验收清单：
+  - [x] 三角色技能池互不串池；Boss 池仅 Boss 后三选一
+  - [x] 新技能可升 3 级且数值真实生效（嵌套参数断言）
+  - [x] 词条联动 2/4 件激活与卸下失效
+  - [x] 全部新技能中文文案齐备（名称/说明/三级）
+  - [x] 触发类技能有特效+飘字；区域/晕眩/减速/燃烧/虚弱字段双模式生效
+  - [x] node --test 320/320 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：联动仅统计已装配槽（不含天赋）；镜像分身不受伤害且到期移除（life 有限）；区域系统为简化椭圆渲染+周期结算；Boss 三选一每场 Boss 仅一次；幸存者模式无障碍故跃击不做碰撞约束（player.applyJump 直写属玩家自身管线）。

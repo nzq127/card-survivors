@@ -28,8 +28,9 @@ import {
 import { updateProjectile, drawProjectiles } from "../entities/projectile.js";
 import { updateGem } from "../entities/gem.js";
 import { makeFloater, updateFloaters, drawFloaters } from "../entities/floater.js";
-import { drawSummon } from "../entities/summon.js";
-import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon } from "../systems/character.js";
+import { drawSummon, Summon } from "../entities/summon.js";
+import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon, exclusiveDamage } from "../systems/character.js";
+import { updateSkillEffects, onEnemyHit, onKill, onPlayerDamaged, tryUnbreakable, drawZones } from "../systems/skill-effects.js";
 
 import { spawnParticles, spawnBurst, updateParticles, drawParticles } from "../entities/particles.js";
 import {
@@ -107,6 +108,7 @@ export class DungeonScene {
     this.enemyPools = [];
     this.bossMinions = [];
     this.summons = [];
+    this.zones = [];
     this.lastTheme = "grassland";
     this.burn = { time: 0, dps: 0 };
     this.pendingLevels = 0;
@@ -676,6 +678,7 @@ export class DungeonScene {
       this.updateEnemyShots(dt);
       this.updatePools(dt);
       this.updateCharacterSystems(dt);
+      updateSkillEffects(this.skillHost(), dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
       this.updateDrops(dt);
@@ -696,6 +699,7 @@ export class DungeonScene {
       this.updateEnemyShots(dt);
       this.updatePools(dt);
       this.updateCharacterSystems(dt);
+      updateSkillEffects(this.skillHost(), dt);
       this.updateBoss(dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
@@ -781,6 +785,14 @@ export class DungeonScene {
     if (!list || list.length === 0) return;
     for (const e of list) {
       if (!e.alive) continue;
+      if (e.burnUntil !== undefined && this.time < e.burnUntil) {
+        e.hp -= e.burnDps * dt;
+        if (e.hp <= 0) {
+          this.killRecord(e);
+          continue;
+        }
+      }
+      if (e.stunUntil !== undefined && this.time < e.stunUntil) continue;
       if (e.radius === undefined) e.radius = ENEMY_RADIUS;
       if (e.hitCd === undefined) e.hitCd = 0;
       if (e.giant && e.giantSkill) {
@@ -1079,9 +1091,58 @@ export class DungeonScene {
       },
       lockActive: !!lock,
       lockDmgMul: lock ? lock.dmgMul : 1,
+      beastChance: (this.skills.activeEffects.beastLeader || {}).extraChance || 0,
+      moonBuff: this.skills.activeEffects.moonBlessing
+        ? { time: this.skills.activeEffects.moonBlessing.buffTime, dmgPct: this.skills.activeEffects.moonBlessing.buffDmgPct }
+        : null,
+      regenMul: this.skills.activeEffects.moonBlessing ? 1 + this.skills.activeEffects.moonBlessing.regenPct / 100 : 1,
       ...summonContext(this.player, this.skills),
     };
     for (const s of this.summons) s.update(dt, sctx);
+    this.summons = this.summons.filter((s) => !s.expired);
+  }
+
+  skillHost() {
+    return {
+      player: this.player,
+      skills: this.skills,
+      enemies: this.combatTargets(),
+      projectiles: this.projectiles,
+      particles: this.particles,
+      floaters: this.floaters,
+      effects: this.effects,
+      zones: this.zones,
+      summons: this.summons,
+      rng: this.combatRng,
+      time: this.time,
+      damageEnemy: (e, dmg, crit, lvl, id) => this.damageEnemyRecord(e, dmg, crit, lvl, id),
+      spawnMirror: (life) => this.spawnMirror(life),
+      jumpPlayer: (dx, dy) => this.movePlayer(dx, dy, 0.1, "skill"),
+      mouseWorld: () => this.screenToWorld(Input.pointer.x, Input.pointer.y),
+    };
+  }
+
+  spawnMirror(life) {
+    this.summons.push(
+      new Summon({
+        x: this.player.x - 40,
+        y: this.player.y + 10,
+        maxHp: 1,
+        speed: 0,
+        cooldown: 0.9,
+        range: 430,
+        projectileSpeed: 480,
+        radius: 12,
+        color: "#b39ddb",
+        downRegen: 0,
+        follow: 130,
+        hitCd: 0.6,
+        life,
+        kind: "mirror",
+        projectileShape: "circle",
+        dmgBase: exclusiveDamage(this.player, this.skills),
+      })
+    );
   }
 
   combatTargets() {
@@ -1162,8 +1223,18 @@ export class DungeonScene {
   damagePlayer(dmg, attacker) {
     if (this.player.invuln > 0) return;
     this.player.invuln = PLAYER.invulnTime;
-    const final = computeIncoming(this.manager.activeEffects, dmg);
+    let final = computeIncoming(this.manager.activeEffects, dmg);
+    if (attacker && attacker.weakenUntil !== undefined && this.time < attacker.weakenUntil) {
+      final *= 1 - (attacker.weakenFactor || 0);
+    }
+    const reduce = this.skills.activeEffects.reduce;
+    if (reduce) final *= 1 - reduce;
+    onPlayerDamaged(this.skillHost(), final, attacker);
     this.player.applyDamage(final);
+    if (this.player.hp <= 0 && tryUnbreakable(this.skillHost())) {
+      this.campaign.setPlayerHp(this.player.hp);
+      return;
+    }
     this.campaign.setPlayerHp(this.player.hp);
     if (fxShakeEnabled()) {
       this.game.shake = ENEMY_FX.hit.shake.time;
@@ -1218,6 +1289,7 @@ export class DungeonScene {
   }
 
   killRecord(e) {
+    onKill(this.skillHost(), e);
     const enhanced = e.isBoss || !!e.affix;
     const n = fxEnabled() ? fxParticleCount(enhanced ? 24 : 8) : 6;
     spawnBurst(this.particles, e.x, e.y, enemyColor(e), n, { speedMax: 210, life: 0.5, rMax: 3.5 });
@@ -1333,8 +1405,17 @@ export class DungeonScene {
       }
       const target = this.nearestTarget(targets, p, def.behavior === "arc" ? par.radius * 1.4 : 900);
       if (!target) continue;
-      w.timer = (par.cooldown || par.tick) * p.stats.cdMul;
+      const windFx = this.skills.activeEffects.windwalker;
+      const windMul = 1 / (1 + (windFx ? Math.min(p.windStacks || 0, windFx.maxStacks) * windFx.speedPerStack : 0) / 100);
+      w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul;
       p.attackAnim = PLAYER_ART.attackTime;
+      const magFx = this.skills.activeEffects.spareMagazine;
+      if (magFx && this.combatRng() < magFx.chance) {
+        w.timer = 0;
+        if (fxEnabled()) {
+          makeFloater(this.floaters, p.x, p.y - 30, t("skill.trigger.magazine"), { color: "#a1887f", size: 13, life: 0.8 });
+        }
+      }
       if (def.behavior === "projectile") {
         const ang0 = Math.atan2(target.y - p.y, target.x - p.x);
         const lvl = fxLevelOf(def);
@@ -1350,7 +1431,7 @@ export class DungeonScene {
             speed: par.speed,
             dmg: hit.dmg,
             crit: hit.crit,
-            pierce: par.pierce,
+            pierce: par.pierce + (p.nextPierce ? 1 : 0),
             life: 1.6,
             r: 6,
             color: def.color || "#ffd166",
@@ -1364,6 +1445,7 @@ export class DungeonScene {
             skillId: def.id,
           });
         }
+        p.nextPierce = false;
         sfx("shoot");
       } else if (def.behavior === "boomerang") {
         const ang = Math.atan2(target.y - p.y, target.x - p.x);
@@ -1497,7 +1579,8 @@ export class DungeonScene {
           if (pr.shape === "arrow") {
             this.effects.push({ kind: "stuckArrow", x: e.x, y: e.y, ang: Math.atan2(pr.vy, pr.vx), life: 0.7, maxLife: 0.7 });
           }
-          this.damageEnemyRecord(e, pr.dmg, pr.crit, pr.fxLevel || 1, pr.skillId || null);
+          const dealt = onEnemyHit(this.skillHost(), e, pr.dmg);
+          this.damageEnemyRecord(e, dealt, pr.crit, pr.fxLevel || 1, pr.skillId || null);
           pr.pierce--;
           if (pr.pierce <= 0) {
             pr.alive = false;
@@ -2285,6 +2368,7 @@ export class DungeonScene {
     this.camera.y += sh.y;
     this.renderRoom(ctx, this.room);
     this.renderPools(ctx);
+    drawZones(ctx, this.zones, this.camera, this.time);
     this.renderDrops(ctx);
     this.renderObstacles(ctx, "low");
     this.renderBossAttacks(ctx);

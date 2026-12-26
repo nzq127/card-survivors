@@ -75,7 +75,11 @@ export function triggerCharacterSkill(ctx) {
     const within = ctx.enemies
       .filter((e) => e.alive && Math.hypot(e.x - p.x, e.y - p.y) <= cfg.radius)
       .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y));
-    const chosen = within.slice(0, cfg.chainCount);
+    const maxChain = Math.min(
+      ctx.chainCap || cfg.chainCap || cfg.chainCount + (ctx.chainExtra || 0),
+      cfg.chainCount + (ctx.chainExtra || 0)
+    );
+    const chosen = within.slice(0, maxChain);
     if (chosen.length === 0) return { status: "noTarget" };
     const points = [{ x: p.x, y: p.y }].concat(chosen.map((e) => ({ x: e.x, y: e.y })));
     for (const e of chosen) {

@@ -15,7 +15,8 @@ import { SkillSystem } from "./systems/skills.js";
 import { updateWeapons, updateEnemies, updateProjectiles, updateEffects, drawEffects, calcDamage, damageEnemy } from "./systems/combat.js";
 import { computeAttack } from "./dungeon/equipment-effects.js";
 import { triggerCharacterSkill, makeSummon, exclusiveDamage, updateCharacterTimers, summonContext } from "./systems/character.js";
-import { drawSummon } from "./entities/summon.js";
+import { drawSummon, Summon } from "./entities/summon.js";
+import { updateSkillEffects, drawZones } from "./systems/skill-effects.js";
 import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
@@ -60,6 +61,9 @@ export class Game {
     this.enemies = [];
     this.projectiles = [];
     this.summons = [];
+    this.zones = [];
+    this.bossCardsOffered = false;
+    this.bossCardPool = false;
     this.gems = [];
     this.spawner = new Spawner();
     this.kills = 0;
@@ -241,6 +245,8 @@ export class Game {
         makeSummon(this.player, this.skills, dungeon ? this.scene.manager.activeEffects : []),
       fxLevel: this.skills.exclusiveLevel() || 1,
       orbDamage: exclusiveDamage(this.player, this.skills),
+      chainExtra: (this.skills.activeEffects.chainAmplify || {}).extra || 0,
+      chainCap: CHARACTER_SKILL_CONFIG.chainLightning.chainCap,
       rollAttack: dungeon
         ? (base) => computeAttack(this.player, this.scene.manager.activeEffects, base, this.scene.combatRng)
         : (base) => calcDamage(this.player, base),
@@ -330,6 +336,7 @@ export class Game {
       const w = CHARACTER_SKILL_CONFIG.twinSummon.weakness;
       for (const s of this.summons) s.weak = { time: w.duration, dmgMul: w.dmgMul, speedMul: w.speedMul };
     }
+    updateSkillEffects(this.skillHost(), dt);
     this.updateSummons(dt);
     this.updateGems(dt);
     updateFloaters(this.floaters, dt);
@@ -346,6 +353,52 @@ export class Game {
 
   floaterList() {
     return this.dungeonMode && this.scene ? this.scene.floaters : this.floaters;
+  }
+
+  skillHost() {
+    return {
+      player: this.player,
+      skills: this.skills,
+      enemies: this.enemies,
+      projectiles: this.projectiles,
+      particles: this.particles,
+      floaters: this.floaters,
+      effects: this.effects,
+      zones: this.zones,
+      summons: this.summons,
+      rng: Math.random,
+      time: this.elapsed,
+      damageEnemy: (e, dmg, crit, lvl, id) => damageEnemy(this, e, dmg, crit, lvl, id),
+      spawnMirror: (life) => this.spawnMirror(life),
+      jumpPlayer: (dx, dy) => this.player.applyJump(dx, dy),
+      mouseWorld: () => ({
+        x: Input.pointer.x + this.camera.x - VIEW_W / 2,
+        y: Input.pointer.y + this.camera.y - VIEW_H / 2,
+      }),
+    };
+  }
+
+  spawnMirror(life) {
+    this.summons.push(
+      new Summon({
+        x: this.player.x - 40,
+        y: this.player.y + 10,
+        maxHp: 1,
+        speed: 0,
+        cooldown: 0.9,
+        range: 430,
+        projectileSpeed: 480,
+        radius: 12,
+        color: "#b39ddb",
+        downRegen: 0,
+        follow: 130,
+        hitCd: 0.6,
+        life,
+        kind: "mirror",
+        projectileShape: "circle",
+        dmgBase: exclusiveDamage(this.player, this.skills),
+      })
+    );
   }
 
   drawMoveDebug(ctx) {
@@ -583,6 +636,11 @@ export class Game {
       sfx(this.scene.result === "victory" ? "levelup" : "death");
       return;
     }
+    if (this.scene.campaign.state === "roundEnd" && !this.bossCardsOffered) {
+      this.bossCardsOffered = true;
+      this.openBossCardSelect();
+      return;
+    }
     if (this.scene.pendingLevels > 0) {
       this.pendingLevels = this.scene.consumePendingLevels();
       this.openCardSelect();
@@ -616,8 +674,21 @@ export class Game {
     if (this.gems.length > 400) this.gems.splice(0, this.gems.length - 400);
   }
 
+  openBossCardSelect() {
+    this.bossCardPool = true;
+    this.skills.drawOptions(Math.random, { bossPool: true });
+    this.state = "cardSelect";
+    makeFloater(this.floaterList(), this.player.x, this.player.y - 70, t("skill.bossCardHint"), {
+      color: "#ff7043",
+      size: 22,
+      life: 1.6,
+      vy: -20,
+    });
+  }
+
   openCardSelect() {
     this.pendingLevels--;
+    this.bossCardPool = false;
     this.skills.drawOptions();
     this.state = "cardSelect";
     makeFloater(this.floaterList(), this.player.x, this.player.y - 70, t("floater.levelUp"), {
@@ -665,6 +736,7 @@ export class Game {
       if (this.dungeonMode && this.scene) this.scene.campaign.recordCard(skillId);
     }
     this.showSkillGainFloater(res);
+    this.bossCardPool = false;
     if (this.pendingLevels > 0) this.openCardSelect();
     else this.state = this.dungeonMode ? "dungeon" : "playing";
   }
@@ -812,6 +884,7 @@ export class Game {
     ctx.stroke();
 
     drawGems(ctx, this.gems, cam);
+    drawZones(ctx, this.zones, cam, this.elapsed);
     for (const e of this.enemies) e.draw(ctx, cam);
     for (const s of this.summons) drawSummon(ctx, s, cam, this.elapsed);
     drawProjectiles(ctx, this.projectiles, cam);
