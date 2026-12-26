@@ -867,3 +867,18 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 主动右键释放进入冷却、冷却中拒绝；等级倍率走配置
   - [x] node --test 292/292 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：音效为单发音无需停止（无循环音源）；清理不保留局内任何进度（设计如此）；主动等级与天赋等级绑定（角色成长同步提升）；幸存者模式暂停同样走确认流程。
+## 36. 召唤物独立实体化 + 双生召唤修复 + 技能继承设计 + 位移统一（2026-12-26 追加）
+### 第 1 阶段：召唤物独立实体 / 闪现修复 / 双生召唤每次生效 / inheritToSummon 继承（锁 1 级）/ 天赋弓箭可见
+- 范围：召唤物改为完全独立实体（独立 id/血量/伤害/攻速/状态/buffs 容器/碰撞半径/渲染层/头顶血条+中文「召唤物」标识+继承图标点），与玩家仅单向指令通信、不共享属性对象与装备列表；召唤物寿命 duration=25s 到期移除归零，双生召唤每次释放补足至 2 只或刷新两者寿命/虚弱/锁血并播放特效+中文飘字+进入冷却（冷却中右键拒绝提示）；玩家位移统一为 movePlayer 单写入管线（输入→速度→分段分轴碰撞→回退标记→pos+碰撞框同写→渲染），高速不穿模，击退/房间切换均有来源与上限，F3 调试开关显示每帧坐标/速度/回退标记；新增技能卡「守护光环」inheritToSummon=true（默认 false 其余技能），召唤物继承恒 1 级、不占槽、不进三选一；召唤物不继承装备/羁绊/词条，自身属性仅走角色配置表；精灵天赋弓箭由召唤物发射可见箭矢（拖尾+命中插箭+伤害飘字）。
+- 根因（旧实现缺陷）：双生召唤仅 while<2 补足、已满时只进冷却不刷新；召唤物无独立寿命/继承/buffs；玩家位移多处分散写入（输入、击退、房间切换）导致闪现穿模；天赋弓箭依赖召唤物但召唤物无独立实体表现。
+- 文件：`src/entities/summon.js`（id/life/inherited/buffs/expired/reduceFactor；头顶血条+「召唤物」标签+继承图标；接触减伤）、`src/systems/character.js`（makeSummon 继承+寿命；双生召唤刷新+飘字+特效；spawnBurstFx 修正）、`src/systems/skills.js`（inheritedSkills 锁 1 级）、`src/data/skills.js`（guardAura inheritToSummon）、`src/dungeon/scene.js`（movePlayer 统一位移管线+moveInfo；击退走 movePlayer；房间切换记录来源；updateSummons 到期归零；召唤生成带继承）、`src/game.js`（spawnCharacterSummon/characterContext 带继承；updateSummons 归零；drawMoveDebug F3 调试层）、`src/core/input.js`（F3 debugMove）、`src/config.js`（summon.duration）、`src/data/zh-CN.js`（summon.label、guardAura 文案）、`tests/summon-design.test.mjs`（新增 7 条）。
+- 规则：继承等级恒 1（召唤物侧不随玩家升级）；继承不占槽/不进三选一；召唤物无装备系统；位移每帧单次最终写入；冷却/持续/虚弱/连锁/回血比例全走配置。
+- 验收清单：
+  - [x] 连续 5 次右键双生召唤：每次补足/刷新（life 重置、weak 清空、锁血刷新）且冷却生效；清空后下次仍补足 2 只
+  - [x] 守护光环继承恒 1 级（玩家升 3 级后召唤物仍 1）；不进三选一
+  - [x] 召唤物血量/上限与玩家分离、不随玩家装备变化
+  - [x] 精灵天赋 1 级发射可见箭矢（shape arrow、fxLevel≥2 拖尾）
+  - [x] 高速位移不穿模且记录回退标记；击退/房间切换有来源
+  - [x] 旧存档平A占槽迁移保留等级（elfBow 用例）
+  - [x] node --test 299/299 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：召唤物寿命 25s 到期静默移除（无消失特效）；继承仅守护光环一张卡（其余 inheritToSummon 默认 false）；调试层 F3 仅显示 dungeon moveInfo（幸存者模式显示玩家坐标）；召唤物寻路仍为直线跟随+接触伤害简化模型。

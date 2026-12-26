@@ -112,6 +112,18 @@ export const SKILLS = [
     ],
   },
   {
+    id: "guardAura",
+    type: "weapon",
+    behavior: "aura",
+    inheritToSummon: true,
+    icon: "#81c784",
+    levels: [
+      { damage: 4, radius: 120, tick: 0.6, reduce: 0.15 },
+      { damage: 6, radius: 140, tick: 0.55, reduce: 0.2 },
+      { damage: 8, radius: 160, tick: 0.5, reduce: 0.25 },
+    ],
+  },
+  {
     id: "elfBow",
     type: "weapon",
     behavior: "summonBow",

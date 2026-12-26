@@ -115,6 +115,7 @@ export class DungeonScene {
     this.bossDragon = null;
     this.bossAttacks = [];
     this.bossIntro = null;
+    this.moveInfo = null;
     this.bossArena = generateRoom({
       width: ROOM_CONFIG.boss.w * ROOM_CONFIG.cell,
       height: ROOM_CONFIG.boss.h * ROOM_CONFIG.cell,
@@ -185,7 +186,8 @@ export class DungeonScene {
     this.enemyPools = [];
     this.bossMinions = [];
     this.summons = [];
-    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player));
+    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player, this.skills.inheritedSkills()));
+    this.moveInfo = { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "room-transition" };
     this.bossEntity = null;
     makeFloater(this.floaters, this.player.x, this.player.y - 70, p.label, { color: "#90caf9", size: 24, life: 1.8 });
     this.syncSkillEffects();
@@ -272,6 +274,7 @@ export class DungeonScene {
     this.player.x = fl.x + 240;
     this.player.y = fl.y + fl.h / 2;
     this.player.invuln = 0;
+    this.moveInfo = { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "room-transition" };
     const introDragonId = p.dragonId || DRAGON_ORDER[(p.round - 1) % DRAGON_ORDER.length];
     this.bossIntro = {
       dragon: DRAGON_CONFIG[introDragonId] || DRAGON_CONFIG.ember,
@@ -698,6 +701,30 @@ export class DungeonScene {
     return { x: px + this.camera.x - VIEW_W / 2, y: py + this.camera.y - VIEW_H / 2 };
   }
 
+  movePlayer(dx, dy, dt, source) {
+    const p = this.player;
+    const room = this.room;
+    const fr = this.campaign.floorRun;
+    const doorOpen = fr ? fr.door.isOpen() : false;
+    const obsRoom = this.obstacleRoom();
+    const dist = Math.hypot(dx, dy);
+    const steps = Math.max(1, Math.ceil(dist / Math.max(6, p.radius * 0.7)));
+    let x = p.x;
+    let y = p.y;
+    let rollback = false;
+    for (let i = 0; i < steps; i++) {
+      const tx = x + dx / steps;
+      const ty = y + dy / steps;
+      if (isWalkable(room, tx, y, p.radius, doorOpen) && !obstacleAt(obsRoom, tx, y, p.radius)) x = tx;
+      else rollback = true;
+      if (isWalkable(room, x, ty, p.radius, doorOpen) && !obstacleAt(obsRoom, x, ty, p.radius)) y = ty;
+      else rollback = true;
+    }
+    p.x = x;
+    p.y = y;
+    this.moveInfo = { x, y, vx: dt > 0 ? dx / dt : 0, vy: dt > 0 ? dy / dt : 0, rollback, source };
+  }
+
   updatePlayer(dt) {
     const move = InputChannels.move();
     const room = this.room;
@@ -705,18 +732,7 @@ export class DungeonScene {
     const doorOpen = fr ? fr.door.isOpen() : false;
     const obsRoom = this.obstacleRoom();
     const speed = this.player.stats.speed * slowFactorAt(obsRoom, this.player.x, this.player.y, this.player.radius);
-    const nx = this.player.x + move.x * speed * dt;
-    const ny = this.player.y + move.y * speed * dt;
-    if (isWalkable(room, nx, this.player.y, this.player.radius, doorOpen)) this.player.x = nx;
-    if (isWalkable(room, this.player.x, ny, this.player.radius, doorOpen)) this.player.y = ny;
-    const stuck = obstacleAt(obsRoom, this.player.x, this.player.y, this.player.radius);
-    if (stuck) {
-      const push = pushOutCircleRect(this.player.x, this.player.y, this.player.radius, obstacleRect(stuck));
-      if (push) {
-        this.player.x += push.x;
-        this.player.y += push.y;
-      }
-    }
+    this.movePlayer(move.x * speed * dt, move.y * speed * dt, dt, "input");
     if (move.x || move.y) {
       this.player.facing = Math.atan2(move.y, move.x);
       this.player.moving = true;
@@ -1030,6 +1046,7 @@ export class DungeonScene {
       ...summonContext(this.player, this.skills),
     };
     for (const s of this.summons) s.update(dt, sctx);
+    this.summons = this.summons.filter((s) => !s.expired);
   }
 
   combatTargets() {
@@ -1066,11 +1083,7 @@ export class DungeonScene {
       const dx = p.x - e.x;
       const dy = p.y - e.y;
       const d = Math.hypot(dx, dy) || 1;
-      p.x += (dx / d) * sk.knockback;
-      p.y += (dy / d) * sk.knockback;
-      const fl = this.obstacleRoom().floor;
-      p.x = Math.min(Math.max(p.x, fl.x + p.radius), fl.x + fl.w - p.radius);
-      p.y = Math.min(Math.max(p.y, fl.y + p.radius), fl.y + fl.h - p.radius);
+      this.movePlayer((dx / d) * sk.knockback, (dy / d) * sk.knockback, 0.1, "knockback");
       applyShake(this.game, fxTier(2, false));
     } else if (e.giantSkill === "slamJump") {
       this.effects.push({ kind: "shockwave", x: e.x, y: e.y, radius: sk.radius, life: 0.5, maxLife: 0.5, color: sk.color });

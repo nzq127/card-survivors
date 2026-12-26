@@ -3,9 +3,9 @@ import { skillById } from "../data/skills.js";
 import { t } from "../data/zh-CN.js";
 import { makeFloater } from "../entities/floater.js";
 import { Summon } from "../entities/summon.js";
-import { fxTier, fxEnabled, spawnHitSparks, spawnCritFlash } from "./fx.js";
+import { fxTier, fxEnabled, spawnHitSparks, spawnCritFlash, spawnBurstFx } from "./fx.js";
 
-export function makeSummon(player) {
+export function makeSummon(player, inherited = []) {
   const cfg = CHARACTER_SKILL_CONFIG.summon;
   return new Summon({
     x: player.x + 40,
@@ -20,6 +20,8 @@ export function makeSummon(player) {
     downRegen: cfg.downRegen,
     follow: cfg.follow,
     hitCd: cfg.hitCd,
+    life: cfg.duration,
+    inherited,
   });
 }
 
@@ -107,8 +109,20 @@ export function triggerCharacterSkill(ctx) {
   if (ch.activeSkill === "twinSummon") {
     const cfg = CHARACTER_SKILL_CONFIG.twinSummon;
     while (ctx.summons.length < 2) ctx.summons.push(ctx.makeSummon());
+    for (const s of ctx.summons) {
+      s.life = CHARACTER_SKILL_CONFIG.summon.duration;
+      s.weak = null;
+    }
     p.summonLock = { time: cfg.duration, dmgMul: cfg.dmgMul * (cfg.levelMul[lvIdx] || 1) };
     p.charSkillCd = cfg.cooldown * (cfg.levelCdMul[lvIdx] || 1);
+    makeFloater(ctx.floaters, p.x, p.y - 44, t(`skill.${ch.activeSkill}.name`), {
+      color: "#a5d6a7",
+      size: 18,
+      life: 1.4,
+    });
+    if (fxEnabled()) {
+      spawnBurstFx(ctx.particles, p.x, p.y - 20, fxTier(fxLevel, false));
+    }
     return { status: "ok", count: ctx.summons.length };
   }
   return { status: "none" };

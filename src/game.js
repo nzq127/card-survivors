@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG } from "./config.js";
+import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
 import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
@@ -81,7 +81,7 @@ export class Game {
 
   spawnCharacterSummon() {
     this.summons = [];
-    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player));
+    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player, this.skills.inheritedSkills()));
   }
 
   startRun() {
@@ -227,7 +227,7 @@ export class Game {
       floaters: this.floaterList(),
       effects: dungeon ? this.scene.effects : this.effects,
       summons: dungeon ? this.scene.summons : this.summons,
-      makeSummon: () => makeSummon(this.player),
+      makeSummon: () => makeSummon(this.player, this.skills.inheritedSkills()),
       fxLevel: this.skills.exclusiveLevel() || 1,
       orbDamage: exclusiveDamage(this.player, this.skills),
       rollAttack: dungeon
@@ -270,6 +270,7 @@ export class Game {
       ...summonContext(this.player, this.skills),
     };
     for (const s of this.summons) s.update(dt, sctx);
+    this.summons = this.summons.filter((s) => !s.expired);
   }
 
   updatePlaying(dt) {
@@ -317,6 +318,23 @@ export class Game {
 
   floaterList() {
     return this.dungeonMode && this.scene ? this.scene.floaters : this.floaters;
+  }
+
+  drawMoveDebug(ctx) {
+    const mi =
+      this.dungeonMode && this.scene
+        ? this.scene.moveInfo
+        : { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "player-update" };
+    if (!mi) return;
+    ctx.fillStyle = "#80deea";
+    ctx.font = `12px ${FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(
+      `pos ${mi.x.toFixed(1)},${mi.y.toFixed(1)}  vel ${mi.vx.toFixed(0)},${mi.vy.toFixed(0)}  rollback ${mi.rollback ? "Y" : "N"}  src ${mi.source}`,
+      16,
+      620
+    );
   }
 
   handleSkillInput() {
@@ -723,6 +741,7 @@ export class Game {
       this.scene.render(ctx);
       drawHud(ctx, this);
       if (this.scene.introActive) this.scene.drawBossIntro(ctx);
+      if (Input.debugMove) this.drawMoveDebug(ctx);
       if (this.state === "cardSelect") drawCardSelect(ctx, this);
       else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
       else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);
@@ -731,6 +750,7 @@ export class Game {
     }
     this.drawWorld(ctx);
     drawHud(ctx, this);
+    if (Input.debugMove) this.drawMoveDebug(ctx);
     if (this.state === "cardSelect") drawCardSelect(ctx, this);
     else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
     else if (this.state === "paused") drawPause(ctx, this.skills);

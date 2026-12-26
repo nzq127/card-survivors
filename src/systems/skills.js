@@ -104,6 +104,18 @@ export class SkillSystem {
     return n;
   }
 
+  inheritedSkills() {
+    const out = [];
+    for (const id of this.slots) {
+      if (!id) continue;
+      const sk = skillById(id);
+      if (sk && sk.inheritToSummon) {
+        out.push({ skillId: id, icon: sk.icon, params: sk.levels[0], level: 1 });
+      }
+    }
+    return out;
+  }
+
   resolveSlot(preferSlotIndex) {
     if (
       preferSlotIndex >= 0 &&

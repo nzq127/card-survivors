@@ -14,6 +14,7 @@ export const Input = {
   touch: { joystick: null },
   touchActive: false,
   muted: false,
+  debugMove: false,
   touchButtonRects: {
     confirm: { x: VIEW_W - 170, y: VIEW_H - 100, w: 150, h: 64 },
     cancel: { x: VIEW_W - 335, y: VIEW_H - 100, w: 150, h: 64 },
@@ -24,6 +25,10 @@ export const Input = {
 
   handleKeyDown(code) {
     keys.add(code);
+    if (code === "F3") {
+      this.debugMove = !this.debugMove;
+      return true;
+    }
     if (code === "Space" || code === "Enter" || code === "KeyE") {
       confirmFlag = true;
       return true;
