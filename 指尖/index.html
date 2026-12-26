@@ -9,6 +9,11 @@
 <body>
 <canvas id="game"></canvas>
 
+<!-- 暂停遮罩：模糊底 + 暗罩（第二批升级为纸质面板 + 按钮 + 倒计时） -->
+<div id="pauseVeil" class="hidden">
+  <div class="pause-paper">暂停 · PAUSED<span>按 ESC 继续</span></div>
+</div>
+
 <!-- 菜单：选谱面（结算面板已改为 canvas 手绘绘制） -->
 <div id="menu" class="overlay">
   <div class="panel">
@@ -25,16 +30,31 @@
   </div>
 </div>
 
+<div id="fxToast" class="fx-toast hidden"></div>
+
+<!-- FX 设置（批次一）：档位显示 + 手动覆盖 + FLASH_SAFE -->
+<button id="btnSettings" class="fx-gear">FX</button>
+<div id="fxPanel" class="fx-panel hidden">
+  <div class="fx-title">特效设置 · FX_QUALITY</div>
+  <div id="fxInfo" class="fx-info"></div>
+  <div class="fx-row">档位覆盖：<span id="fxTierBtns"></span></div>
+  <label class="fx-row"><input type="checkbox" id="fxFlashSafe" checked> FLASH_SAFE：局部光晕替代全屏泛白</label>
+</div>
+
+<script src="js/deviceProfile.js" defer></script>
 <script src="js/config.js" defer></script>
 <script src="js/handdraw.js" defer></script>
 <script src="js/chart.js" defer></script>
 <script src="js/audio.js" defer></script>
+<script src="js/audioEngine.js" defer></script>
 <script src="js/particles.js" defer></script>
 <script src="js/judge.js" defer></script>
 <script src="js/renderer_bg.js" defer></script>
 <script src="js/renderer_piano.js" defer></script>
 <script src="js/renderer_notes.js" defer></script>
 <script src="js/renderer_ui.js" defer></script>
+<script src="js/effectLayer.js" defer></script>
+<script src="js/effects.js" defer></script>
 <script src="js/renderer.js" defer></script>
 <script src="js/input.js" defer></script>
 <script src="js/main.js" defer></script>

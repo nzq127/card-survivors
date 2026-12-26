@@ -93,3 +93,32 @@ const list = [twinkle, ode, elise, SK.Charts.parse({ bpm: 100, offset: 0, notes:
 - Canvas æŒ‰ `devicePixelRatio` ç¼©æ”¾ï¼Œæ¨ªç«–å±è‡ªé€‚åº”ï¼ˆç«–å±é”®ç›˜åŒºä¸Šç§»ï¼‰ã€‚
 - åˆ¤å®šåŸºäº `AudioContext.currentTime`ï¼Œä¸å—æ¸²æŸ“å¸§ç‡å½±å“ã€‚
 - ç¾æœ¯å±‚ï¼ˆbg/piano/notes/uiï¼‰ä¸é€»è¾‘å±‚ï¼ˆchart/judge/audio/input/particlesï¼‰å®Œå…¨è§£è€¦ï¼Œæ¢çš®ä¸æ¢éª¨ã€‚
+## Åú´ÎÆß£ºÍâ²¿ÒôÀÖ + ÀëÏßÆ×ÃæÉú³É
+
+### ÒôÆµË«Â·¾¶£¨js/audioEngine.js£©
+- \ile://\£º\<audio>\ ÔªËØ + \createMediaElementSource\ ½ÓÈë Web Audio Í¼£¨lowBoost/pad ÈÔÉúĞ§£©£»²»Éè crossorigin
+- \http/https\£ºfetch + decodeAudioData + AudioBufferSourceNode ¾«È·½âÂë
+- Í³Ò»½Ó¿Ú£ºload / play / pause / resume / seek / getCurrentTime / setVolume / tick
+- Òô»­¶ÔÆë£ºÃ¿Ö¡ tick(gameTime) ÓëÒôÆµÊ±ÖÓ²îÖµ²¹³¥£¬Èİ²î ¡À30ms ÄÚ²»¶¯
+- ¶µµ×£ºÒôÆµ¼ÓÔØÊ§°Ü ¡ú ºÏ³ÉÄ£Ê½£¨console ÌáÊ¾¡¸Î´ÕÒµ½ÒôÆµÎÄ¼ş£¬ÒÑÇĞ»»ºÏ³ÉÄ£Ê½¡¹£©£¬ÓÎÏ·ÕÕ³£¿ÉÍæ
+- Ê×´Î²¥·Å°óÔÚÑ¡Çúµã»÷ÊÖÊÆÉÏ£¬²»×Ô¶¯²¥
+
+### Çú¿âÓë manifest
+- \ssets/charts/manifest.json\ ÊÖÌîÇúÄ¿Çåµ¥£¨ÇúÃû/×÷Õß/ÊÚÈ¨/ÄÑ¶È/bpm/Æ×Ãæ/ÒôÀÖ/seed£©
+- file:// ²»ÄÜÁĞÄ¿Â¼Ò²²» fetch£ºÊ¹ÓÃ main.js ÄÚÖÃÕ¼Î»Çåµ¥£¨3 Ê× = ÄÚÖÃÆ×Ãæ + ÒôÀÖ²Û£©
+- http(s) ÏÂ×Ô¶¯¶Á manifest ¸²¸ÇÕ¼Î»Çåµ¥
+- Ñ¡Çú½çÃæÏÔÊ¾£ºÇúÃû/ÄÑ¶ÈĞÇ/BPM/Òô·ûÊı/Ê±³¤/seed/ÒôÀÖÊğÃû£»CC BY ÇúÄ¿µ¥¶À±ê¼ÇÊğÃû
+- seed ¿ÉÊÖ¶¯ÊäÈë£ºÉú³ÉÆ×ÃæĞèÀëÏß \genchart --seed\ ÖØÅÜºóÉúĞ§
+
+### ÀëÏßÆ×ÃæÉú³É£¨tools/genchart.js£¬Node ½Å±¾²»½øä¯ÀÀÆ÷£©
+\\\
+node tools/genchart.js assets/music/xxx.mp3 [--bpm 120] [--seed 0] [--out path]
+\\\
+- wav ÁãÒÀÀµ´¿ JS ½âÂë£»mp3 Ğè \
+pm i node-mp3-decoder\£¨»òÏÈ×ª wav£©
+- FFT ÆµÆ×Í¨Á¿ onset ¡ú ×ÔÏà¹Ø¹À BPM ¡ú Á¿»¯µ½½ÚÅÄÍø¸ñ(¡À50ms) ¡ú Òô¸ß´Ö¹ÀÂä C4~C5
+- ¹ı chartNormalizer£¨js/config.js ¹Ì¶¨ÕÛËã¹æÔò£©¹é 8 ¼ü£»·Ö²¼¼ì²éÈÎÒ»¼ü >35% Î¢µ÷/»» seed ÖØÊÔ ¡Ü5
+- Êä³ö \{bpm, offset, duration, notes[], seed, source, generatedAt}\ µ½ assets/charts/
+
+### ÊÚÈ¨
+assets/LICENSES.md£ºÖ»ÊÕ CC0 / ÃâÊğÃû¿ÉÉÌÓÃ£»CC BY µ¥¶À±ê¼Ç²¢½çÃæÊğÃû¡£µ±Ç° assets/music/ ÔİÎŞ mp3£¬×ßºÏ³É¶µµ×¡£

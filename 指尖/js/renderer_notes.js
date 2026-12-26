@@ -76,8 +76,8 @@ SK.NOTES = (function () {
     c.restore();
   }
 
-  // 音符头块
-  function drawBlock(c, cx, yTop, w, h, label, seed, held) {
+  // 音符头块；edge/hue：tier2 流动光边（HSL 色相缓慢偏移）
+  function drawBlock(c, cx, yTop, w, h, label, seed, held, edge, hue) {
     const x = cx - w / 2;
     c.save();
     if (held) {
@@ -92,6 +92,14 @@ SK.NOTES = (function () {
     c.lineWidth = 2.5;
     handPath(c, x, yTop, w, h, Math.min(8, w * 0.3), seed);
     c.stroke();
+    // tier2：描边流动光边（复用当前路径，色相由调用方按 3s 周期偏移）
+    if (edge > 0) {
+      c.strokeStyle = 'hsl(' + ((hue || 0) | 0) + ',85%,65%)';
+      c.globalAlpha = edge * 0.9;
+      c.lineWidth = 2.5;
+      c.stroke();
+      c.globalAlpha = 1;
+    }
 
     // 右上白色高光三角
     c.fillStyle = 'rgba(255,255,255,0.75)';
@@ -128,5 +136,10 @@ SK.NOTES = (function () {
     c.restore();
   }
 
-  return { drawBlock: drawBlock, drawTail: drawTail };
+  // 仅构建块体路径（彩虹残影描边用）
+  function blockPath(c, cx, yTop, w, h, seed) {
+    handPath(c, cx - w / 2, yTop, w, h, Math.min(8, w * 0.3), seed);
+  }
+
+  return { drawBlock: drawBlock, drawTail: drawTail, blockPath: blockPath };
 })();

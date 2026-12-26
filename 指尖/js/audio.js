@@ -102,5 +102,57 @@ SK.Audio = (function () {
     pedal = !!on;
   }
 
-  return { ensure: ensure, playNote: playNote, setPedal: setPedal, midiToFreq: midiToFreq };
+  // ---- 批次五附加：段位低频加强 + 爆发态 pad 铺底（合成链路追加节点，不改音色模型） ----
+  let lowNode = null;
+  let padNodes = null, padGain = null;
+  function graph() {
+    if (!lowNode) {
+      lowNode = ctx.createBiquadFilter();
+      lowNode.type = 'lowshelf';
+      lowNode.frequency.value = 200;
+      lowNode.gain.value = 0;
+      master.connect(lowNode);
+      lowNode.connect(ctx.destination);
+    }
+  }
+  // tier4+：低频微加强（dB）
+  function setLowBoost(db) {
+    if (!ctx) return;
+    graph();
+    lowNode.gain.setTargetAtTime(db || 0, ctx.currentTime, 0.15);
+  }
+  // 爆发态：正弦叠加 pad 铺底，淡入 1s / 淡出 1s
+  function setPad(on) {
+    if (!ctx) return;
+    graph();
+    if (on && !padNodes) {
+      padGain = ctx.createGain();
+      padGain.gain.value = 0;
+      padGain.connect(master);
+      padNodes = [220, 277.18, 329.63].map(function (f) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = f;
+        const g = ctx.createGain();
+        g.gain.value = 0.33;
+        o.connect(g);
+        g.connect(padGain);
+        o.start();
+        return o;
+      });
+      padGain.gain.setTargetAtTime(0.05, ctx.currentTime, 0.4);
+    } else if (!on && padNodes) {
+      padGain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
+      const nodes = padNodes;
+      padNodes = null;
+      padGain = null;
+      setTimeout(function () {
+        nodes.forEach(function (o) { try { o.stop(); } catch (e) { /* 已停止 */ } });
+      }, 1200);
+    }
+  }
+
+  return { ensure: ensure, playNote: playNote, setPedal: setPedal, midiToFreq: midiToFreq,
+           setLowBoost: setLowBoost, setPad: setPad,
+           out: function () { return master; } }; // 批次七：音乐总线（lowBoost/pad 仍生效）
 })();

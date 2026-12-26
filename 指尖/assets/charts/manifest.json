@@ -1,0 +1,37 @@
+{
+  "tracks": [
+    {
+      "name": "小星星",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 1,
+      "bpm": 96,
+      "chartIndex": 0,
+      "chart": "assets/charts/twinkle.json",
+      "music": "assets/music/twinkle.mp3",
+      "seed": 0
+    },
+    {
+      "name": "欢乐颂",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 2,
+      "bpm": 120,
+      "chartIndex": 1,
+      "chart": "assets/charts/ode.json",
+      "music": "assets/music/ode.mp3",
+      "seed": 0
+    },
+    {
+      "name": "致爱丽丝·片段",
+      "author": "Beethoven",
+      "license": "CC0",
+      "diff": 3,
+      "bpm": 132,
+      "chartIndex": 2,
+      "chart": "assets/charts/elise.json",
+      "music": "assets/music/elise.mp3",
+      "seed": 0
+    }
+  ]
+}

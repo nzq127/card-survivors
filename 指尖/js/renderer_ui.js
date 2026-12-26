@@ -39,16 +39,38 @@ SK.UI = (function () {
     c.stroke();
   }
 
+  // Combo 段位颜色：0-9白 / 10-29黄 / 30-49紫 / 50+彩虹流动（HSL 色相随时间偏移）
+  function comboColor(combo, now) {
+    if (combo < 10) return '#F7F5EF';
+    if (combo < 30) return '#F5D76E';
+    if (combo < 50) return '#C9B6F5';
+    return 'hsl(' + ((now * 120) % 360).toFixed(0) + ',90%,65%)';
+  }
+
   // ---------- HUD：分数 + Combo ----------
   function drawHUD(c, stats, combo, maxCombo, comboPopAt, now) {
     HD.handText(c, 'SCORE', 18, 32, 15, '#F7F5EF', 11);
     HD.handText(c, String(stats.score).padStart(7, '0'), 18, 60, 26, '#F5D76E', 12);
     if (combo > 0) {
-      const pop = Math.max(0, 1 - (now - comboPopAt) / 200);
+      const u = Math.max(0, 1 - (now - comboPopAt) / 250);
+      const scale = 1 + 1.0 * u * Math.cos(u * 5);          // 放大 2.0 倍回弹
+      const rot = (8 * Math.PI / 180) * u * Math.sin(u * 7); // 旋转 ±8°
+      const col = comboColor(combo, now);
+      if (u > 0.01) { // 扩散光环
+        c.save();
+        c.globalAlpha = u * 0.5;
+        c.strokeStyle = col;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(60, 90, 24 + (1 - u) * 50, 0, 7);
+        c.stroke();
+        c.restore();
+      }
       c.save();
       c.translate(20, 96);
-      c.scale(1 + 0.25 * pop, 1 + 0.25 * pop);
-      HD.handText(c, combo + ' COMBO', 0, 0, 22, '#C9B6F5', 13);
+      c.rotate(rot);
+      c.scale(scale, scale);
+      HD.handText(c, combo + ' COMBO', 0, 0, 22, col, 13);
       c.restore();
       c.font = 'bold 13px "Segoe Print",sans-serif';
       c.textAlign = 'left';

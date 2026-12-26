@@ -43,7 +43,7 @@ SK.PIANO = (function () {
     c.closePath();
   }
 
-  function draw(c, pressed, t) {
+  function draw(c, pressed, t, judgeGlow) {
     const x0 = whites[0].x, x1 = whites[7].x + whites[7].w;
 
     // ---- 判定线：键盘上沿，静态紫虚线 + 固定不规则边（无逐帧扰动）----
@@ -63,6 +63,12 @@ SK.PIANO = (function () {
     c.setLineDash([12, 8]);
     c.stroke();
     c.setLineDash([]);
+    // tier2 段位：判定线常驻发光（alpha 0.4 呼吸，周期 1.5s，由调用方传入）
+    if (judgeGlow > 0) {
+      c.strokeStyle = 'rgba(245,215,110,' + judgeGlow.toFixed(3) + ')';
+      c.lineWidth = 6;
+      c.stroke(); // 复用当前路径
+    }
     c.restore();
 
     // ---- 8 个白键 ----

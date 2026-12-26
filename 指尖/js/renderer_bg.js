@@ -273,7 +273,7 @@ SK.BG = (function () {
   }
 
   // ---- 每帧合成：静态三层 + 动态投影 + 光影层 ----
-  function draw(t) {
+  function draw(t, boost) {
     const dt = Math.min(0.05, Math.max(0.001, t - lastT || 0.016));
     lastT = t;
     const C = (window.SK && SK.CONFIG) || {};
@@ -344,7 +344,8 @@ SK.BG = (function () {
     }
 
     // 主光晕呼吸：9s 脉动 0.45~0.75 + 21s 椭圆漂移（半径 ≤12px）
-    const ha = 0.6 + 0.15 * Math.sin(TAU * tl / 9);
+    // tier1 段位：背景光影提亮 15%（上限 0.75→0.86）
+    const ha = 0.6 + 0.15 * Math.sin(TAU * tl / 9) + 0.11 * boost;
     const hx = W * 0.82 + 12 * Math.sin(TAU * tl / 21);
     const hy = H * 0.18 + 7 * Math.cos(TAU * tl / 21);
     const hg = lctx.createRadialGradient(hx, hy, 10, hx, hy, 200);
