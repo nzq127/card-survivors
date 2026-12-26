@@ -964,3 +964,16 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 体型 > 巨型怪上限、翼展钳制不穿墙
   - [x] node --test 331/331 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：倒地表现为翻转椭圆+脉冲环（非逐帧骨骼动画）；特效裁剪容差 240px/160px 固定；wakeT 起身插值 0.8s；分区碰撞为圆近似（翼为圆而非矩形膜翼）。
+## 43. 技能槽卸下/装配状态管理修复（2026-12-26 追加）
+### 第 1 阶段：槽位单一数据源 + 显式置空 + 装配拒绝原因 + 存档镜像同步
+- 范围：修复「槽满卸下一件后点击新技能无法装配」：卸下流程固定为确认→普通槽数组显式置 null→清理该技能 buff/计时器/悬停焦点/词条联动→applyAll 刷新面板与库列表→写回存档镜像；失败回滚快照并中文提示「卸下失败，请重试」。装配流程固定为 tryEquip：严格遍历 0~5 取第一个 null（禁用 length/缓存索引）→校验未重复装配、角色池相符→写入→刷新→写回镜像；无空槽提示「技能槽已满」，重复提示「该技能已在槽位中」，池不符提示「角色技能池不符」，全部中文原因、禁止静默失败。技能库点击装配自动取第一个空槽（或键盘已选空槽），两路径均可用；卸下后焦点状态（skillEquipSlot/skillLibSelected/skillSelectedIndex）重置。存档镜像 cs.skillMirror 与逻辑数组同源同步（gainSkill/tryEquip/unequip 均写回），启动时校验角色与池后恢复（restoreSlots）。F3 调试层输出装配尝试目标槽与拒绝原因。
+- 根因：旧装配经 gainSkill 的 resolveSlot 虽取 indexOf(null)，但库点击路径在 §41 被改为只读 selectLib 不再触发装配；卸下后焦点索引未重置导致后续点击传入旧槽/越界；无存档镜像造成显示与持久层不同步风险。
+- 文件：`src/systems/skills.js`（tryEquip/restoreSlots/cleanupSkillEffects/persist、unequip 快照回滚+清理+写回、gainSkill 各分支写回）、`src/core/storage.js`（saveSkillMirror/loadSkillMirror）、`src/game.js`（库点击装配路径+拒绝原因飘字+lastEquipAttempt、卸下确认焦点重置与失败提示、构造期镜像恢复、F3 装配调试行）、`src/data/zh-CN.js`（slotFull/alreadyEquipped/poolMismatch/unequipFailed）、`tests/slot-state.test.mjs`（新增 5 条）。
+- 验收清单：
+  - [x] 装满 6→卸下第 3 槽显式 null→库点击装入第一个空槽（索引 2）
+  - [x] 5 轮装满→卸下→装配循环槽数与顺序正确、无残留
+  - [x] 卸下后 buff/计时器/词条联动同步失效；重复装配拒绝并提示
+  - [x] 未选中槽位时库点击自动装入空槽；越界/undefined 目标槽不静默（reject+reason）
+  - [x] 存档镜像与逻辑数组同步；启动恢复校验角色与池
+  - [x] node --test 336/336 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：镜像仅存 slots/levels/charId（不存解锁库）；restoreSlots 仅在同角色且池相符时生效；tryEquip 不校验解锁状态（库点击路径已过滤 unlocked）；F3 调试行仅显示最近一次装配尝试。

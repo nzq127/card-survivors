@@ -1,5 +1,6 @@
 import { SKILLS, skillById } from "../data/skills.js";
 import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY } from "../config.js";
+import { saveSkillMirror, loadSkillMirror } from "../core/storage.js";
 
 const STAT_KEYS = new Set([
   "speedPct",
@@ -227,18 +228,21 @@ export class SkillSystem {
       if (slot === -1) return { status: "stored", skillId, level: 1 };
       this.slots[slot] = skillId;
       this.applyAll();
+      this.persist();
       return { status: "acquired", skillId, level: 1, slotIndex: slot };
     }
     const equippedAt = this.slots.indexOf(skillId);
     if (equippedAt !== -1) {
       this.levels[skillId] += 1;
       this.applyAll();
+      this.persist();
       return { status: "upgraded", skillId, level: this.levels[skillId], slotIndex: equippedAt };
     }
     const slot = this.resolveSlot(preferSlotIndex);
     if (slot === -1) return { status: "needSlot", skillId, level: this.levels[skillId] };
     this.slots[slot] = skillId;
     this.applyAll();
+    this.persist();
     return { status: "equipped", skillId, level: this.levels[skillId], slotIndex: slot };
   }
 
@@ -257,12 +261,90 @@ export class SkillSystem {
     return { skillId: id, level: this.levels[id] };
   }
 
+  persist() {
+    saveSkillMirror({ charId: this.charId, slots: this.slots.slice(), levels: { ...this.levels } });
+  }
+
+  restoreSlots(mirror) {
+    if (!mirror || !Array.isArray(mirror.slots) || mirror.slots.length !== SKILL_CONFIG.slotCount) return false;
+    const role = this.charId ? ROLE_POOL_OF_CHARACTER[this.charId] : null;
+    const slots = [];
+    for (const id of mirror.slots) {
+      const sk = id ? skillById(id) : null;
+      if (!sk || sk.exclusive) {
+        slots.push(null);
+        continue;
+      }
+      if (role && sk.rolePool && sk.rolePool !== "general" && sk.rolePool !== role) {
+        slots.push(null);
+        continue;
+      }
+      slots.push(id);
+    }
+    const levels = { ...this.levels };
+    for (const id of slots) {
+      if (!id) continue;
+      const lv = mirror.levels && mirror.levels[id];
+      levels[id] = Math.max(1, Math.min(SKILL_CONFIG.maxLevel, lv ?? 1));
+    }
+    this.slots = slots;
+    this.levels = levels;
+    this.applyAll();
+    this.persist();
+    return true;
+  }
+
+  cleanupSkillEffects(id) {
+    if (id === "arcaneOverload") this.player.stacks.arcane = 0;
+    if (id === "windwalker") this.player.windStacks = 0;
+    this.player.lastHitId = null;
+  }
+
+  tryEquip(skillId, preferSlotIndex = -1) {
+    const sk = skillById(skillId);
+    if (!sk) return { status: "reject", reason: "unknown" };
+    if (sk.exclusive) return { status: "reject", reason: "exclusive" };
+    const role = this.charId ? ROLE_POOL_OF_CHARACTER[this.charId] : null;
+    if (role && sk.rolePool && sk.rolePool !== "general" && sk.rolePool !== role) {
+      return { status: "reject", reason: "pool" };
+    }
+    if (this.slots.includes(skillId)) return { status: "reject", reason: "duplicate" };
+    let idx = -1;
+    if (preferSlotIndex >= 0 && preferSlotIndex < this.slots.length && this.slots[preferSlotIndex] === null) {
+      idx = preferSlotIndex;
+    } else {
+      for (let i = 0; i < this.slots.length; i++) {
+        if (this.slots[i] === null) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    if (idx === -1) return { status: "reject", reason: "full" };
+    this.slots[idx] = skillId;
+    this.levels[skillId] = this.levels[skillId] ?? 1;
+    this.applyAll();
+    this.persist();
+    return { status: "ok", slotIndex: idx, level: this.levels[skillId] };
+  }
+
   unequip(slotIndex) {
     const id = this.slots[slotIndex];
     if (!id) return { status: "missing", slotIndex };
-    this.slots[slotIndex] = null;
-    this.applyAll();
-    return { status: "unequipped", skillId: id, slotIndex };
+    const snapshotSlots = this.slots.slice();
+    const snapshotLevels = { ...this.levels };
+    try {
+      this.slots[slotIndex] = null;
+      this.cleanupSkillEffects(id);
+      this.applyAll();
+      this.persist();
+      return { status: "unequipped", skillId: id, slotIndex };
+    } catch {
+      this.slots = snapshotSlots;
+      this.levels = snapshotLevels;
+      this.applyAll();
+      return { status: "failed", skillId: id, slotIndex };
+    }
   }
 
   pickupFromField(field, id) {

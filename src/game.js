@@ -1,5 +1,5 @@
 import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
-import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData } from "./core/storage.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, loadSkillMirror } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -48,6 +48,8 @@ export class Game {
     this.resetRun();
     if (this.characterId) {
       this.skills.setCharacter(this.characterId);
+      const mirror = loadSkillMirror();
+      if (mirror && mirror.charId === this.characterId) this.skills.restoreSlots(mirror);
       this.state = "menu";
     } else {
       this.state = "charSelect";
@@ -433,6 +435,13 @@ export class Game {
       16,
       636
     );
+    if (this.lastEquipAttempt) {
+      ctx.fillText(
+        `equip try slot ${this.lastEquipAttempt.slot} reason ${this.lastEquipAttempt.reason ?? "-"}`,
+        16,
+        652
+      );
+    }
   }
 
   handleSkillInput() {
@@ -461,9 +470,17 @@ export class Game {
             t("skill.unequipped", { name: t(`skill.${res.skillId}.name`) }),
             { color: "#90caf9", size: 16, life: 1.4 }
           );
+        } else if (res.status === "failed") {
+          makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.unequipFailed"), {
+            color: "#ef9a9a",
+            size: 16,
+            life: 1.4,
+          });
         }
         this.skillUnequip = null;
         this.skillSelectedIndex = -1;
+        this.skillEquipSlot = -1;
+        this.skillLibSelected = -1;
         this.skillUnequipEntered = false;
       } else if (action === "cancel") {
         makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.cancelled"), {
@@ -551,9 +568,16 @@ export class Game {
             t("skill.unequipped", { name: t(`skill.${res.skillId}.name`) }),
             { color: "#90caf9", size: 18, life: 1.4 }
           );
+        } else if (res.status === "failed") {
+          makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.unequipFailed"), {
+            color: "#ef9a9a",
+            size: 16,
+            life: 1.4,
+          });
         }
         this.skillUnequip = null;
         this.skillEquipSlot = -1;
+        this.skillLibSelected = -1;
         this.skillUnequipEntered = false;
       } else if (action === "cancel") {
         makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.cancelled"), {
@@ -563,6 +587,7 @@ export class Game {
         });
         this.skillUnequip = null;
         this.skillEquipSlot = -1;
+        this.skillLibSelected = -1;
         this.skillUnequipEntered = false;
       }
       return;
@@ -603,6 +628,31 @@ export class Game {
     }
     if (action.type === "selectLib") {
       this.skillLibSelected = action.slotIndex;
+      const skillId = this.skills.unlocked[action.slotIndex];
+      if (!skillId || this.skills.slots.includes(skillId)) return;
+      const res = this.skills.tryEquip(skillId, this.skillEquipSlot);
+      this.lastEquipAttempt = { slot: res.slotIndex ?? -1, reason: res.status === "ok" ? null : res.reason };
+      if (res.status === "ok") {
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.got", { name: t(`skill.${skillId}.name`), level: res.level }), {
+          color: "#c5e1a5",
+          size: 18,
+          life: 1.4,
+        });
+      } else {
+        const reasonKey =
+          res.reason === "full"
+            ? "skill.slotFull"
+            : res.reason === "duplicate"
+              ? "skill.alreadyEquipped"
+              : res.reason === "pool"
+                ? "skill.poolMismatch"
+                : "skill.locked";
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t(reasonKey), {
+          color: "#ffb300",
+          size: 16,
+          life: 1.4,
+        });
+      }
       return;
     }
   }

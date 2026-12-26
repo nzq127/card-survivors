@@ -64,6 +64,25 @@ export function cleanLegacySkillData() {
   return cleaned;
 }
 
+const SKILL_MIRROR_KEY = "cs.skillMirror";
+
+export function saveSkillMirror(state) {
+  try {
+    localStorage.setItem(SKILL_MIRROR_KEY, JSON.stringify(state));
+  } catch {
+    /* mirror best-effort */
+  }
+}
+
+export function loadSkillMirror() {
+  try {
+    const v = localStorage.getItem(SKILL_MIRROR_KEY);
+    return v ? JSON.parse(v) : null;
+  } catch {
+    return null;
+  }
+}
+
 const LEGACY_SUMMON_KEYS = ["cs.summonSkills", "cs.summons"];
 
 export function cleanLegacySummonData() {
