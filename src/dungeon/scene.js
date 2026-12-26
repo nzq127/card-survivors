@@ -186,7 +186,14 @@ export class DungeonScene {
     this.enemyPools = [];
     this.bossMinions = [];
     this.summons = [];
-    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player, this.skills.inheritedSkills()));
+    if (this.player.characterId === "elf") {
+      this.summons.push(makeSummon(this.player, this.skills, this.manager.activeEffects));
+      makeFloater(this.floaters, this.player.x, this.player.y - 40, t("summon.ready"), {
+        color: "#a5d6a7",
+        size: 16,
+        life: 1.6,
+      });
+    }
     this.moveInfo = { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "room-transition" };
     this.bossEntity = null;
     makeFloater(this.floaters, this.player.x, this.player.y - 70, p.label, { color: "#90caf9", size: 24, life: 1.8 });
@@ -1035,18 +1042,27 @@ export class DungeonScene {
     const fr = this.campaign.floorRun;
     const enemies = fr ? fr.enemies : this.bossMinions;
     const lock = this.player.summonLock;
+    const mirror = this.skills.summonMirror(this.manager.activeEffects);
+    for (const s of this.summons) s.mirror = mirror;
     const sctx = {
       player: this.player,
       enemies,
       projectiles: this.projectiles,
       particles: this.particles,
       floaters: this.floaters,
+      summons: this.summons,
+      obstacles: this.obstacleRoom().obstacles || [],
+      rng: this.combatRng,
+      damageEnemy: (e, dmg, crit, lvl, id) => this.damageEnemyRecord(e, dmg, crit, lvl, id),
+      slowEnemy: (e, factor, dur) => {
+        e.slowUntil = this.time + dur;
+        e.slowFactor = factor;
+      },
       lockActive: !!lock,
       lockDmgMul: lock ? lock.dmgMul : 1,
       ...summonContext(this.player, this.skills),
     };
     for (const s of this.summons) s.update(dt, sctx);
-    this.summons = this.summons.filter((s) => !s.expired);
   }
 
   combatTargets() {

@@ -106,6 +106,11 @@ export function drawMenu(ctx, game) {
   ctx.fillStyle = "#78909c";
   ctx.font = `15px ${FONT}`;
   ctx.fillText(t("menu.hint"), VIEW_W / 2, 600);
+  if (game.legacySummonCleaned) {
+    ctx.fillStyle = "#ffb300";
+    ctx.font = `14px ${FONT}`;
+    ctx.fillText(t("summon.legacyCleaned"), VIEW_W / 2, 630);
+  }
 }
 
 export function drawPause(ctx, skills) {

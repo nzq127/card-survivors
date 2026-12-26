@@ -104,16 +104,19 @@ export class SkillSystem {
     return n;
   }
 
-  inheritedSkills() {
-    const out = [];
+  summonMirror(bonds = []) {
+    const tsk = this.talentId ? skillById(this.talentId) : null;
+    const talent = tsk ? { skillId: tsk.id, level: 1, params: tsk.levels[0], icon: tsk.icon } : null;
+    const slots = [];
+    const triggers = {};
     for (const id of this.slots) {
       if (!id) continue;
       const sk = skillById(id);
-      if (sk && sk.inheritToSummon) {
-        out.push({ skillId: id, icon: sk.icon, params: sk.levels[0], level: 1 });
-      }
+      slots.push({ skillId: id, level: 1, params: sk.levels[0], icon: sk.icon });
+      if (sk.type === "trigger") triggers[sk.id] = sk.levels[0];
     }
-    return out;
+    if (talent && tsk.type === "trigger") triggers[tsk.id] = talent.params;
+    return { talent, slots, triggers, bonds: bonds.map((b) => ({ type: b.type, value: b.value })) };
   }
 
   resolveSlot(preferSlotIndex) {

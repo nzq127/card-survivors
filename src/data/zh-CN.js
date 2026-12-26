@@ -317,6 +317,8 @@ const TEXT = {
   },
   summon: {
     label: "召唤物",
+    ready: "召唤物就绪",
+    legacyCleaned: "已清理召唤物历史数据",
     down: "召唤物休整中",
     back: "召唤物已重返战斗",
     weakEnd: "召唤物虚弱结束，恢复正常",

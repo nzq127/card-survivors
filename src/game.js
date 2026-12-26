@@ -1,5 +1,5 @@
 import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
-import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter } from "./core/storage.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -40,6 +40,7 @@ export class Game {
     this.summons = [];
     this.charSwitchConfirm = false;
     this.pauseHomeConfirm = false;
+    this.legacySummonCleaned = cleanLegacySummonData();
     this.characterId = loadCharacter();
     this.resetRun();
     if (this.characterId) {
@@ -81,7 +82,14 @@ export class Game {
 
   spawnCharacterSummon() {
     this.summons = [];
-    if (this.player.characterId === "elf") this.summons.push(makeSummon(this.player, this.skills.inheritedSkills()));
+    if (this.player.characterId === "elf") {
+      this.summons.push(makeSummon(this.player, this.skills, []));
+      makeFloater(this.floaters, this.player.x, this.player.y - 40, t("summon.ready"), {
+        color: "#a5d6a7",
+        size: 16,
+        life: 1.6,
+      });
+    }
   }
 
   startRun() {
@@ -227,7 +235,8 @@ export class Game {
       floaters: this.floaterList(),
       effects: dungeon ? this.scene.effects : this.effects,
       summons: dungeon ? this.scene.summons : this.summons,
-      makeSummon: () => makeSummon(this.player, this.skills.inheritedSkills()),
+      makeSummon: () =>
+        makeSummon(this.player, this.skills, dungeon ? this.scene.manager.activeEffects : []),
       fxLevel: this.skills.exclusiveLevel() || 1,
       orbDamage: exclusiveDamage(this.player, this.skills),
       rollAttack: dungeon
@@ -259,18 +268,24 @@ export class Game {
   updateSummons(dt) {
     if (!this.summons.length) return;
     const lock = this.player.summonLock;
+    const mirror = this.skills.summonMirror([]);
+    for (const s of this.summons) s.mirror = mirror;
     const sctx = {
       player: this.player,
       enemies: this.enemies,
       projectiles: this.projectiles,
       particles: this.particles,
       floaters: this.floaters,
+      summons: this.summons,
+      obstacles: [],
+      rng: Math.random,
+      damageEnemy: (e, dmg, crit, lvl, id) => damageEnemy(this, e, dmg, crit, lvl, id),
+      slowEnemy: () => {},
       lockActive: !!lock,
       lockDmgMul: lock ? lock.dmgMul : 1,
       ...summonContext(this.player, this.skills),
     };
     for (const s of this.summons) s.update(dt, sctx);
-    this.summons = this.summons.filter((s) => !s.expired);
   }
 
   updatePlaying(dt) {
@@ -550,6 +565,8 @@ export class Game {
     this.scene.update(dt);
     if (this.scene.result) {
       this.state = "over";
+      this.summons = [];
+      if (this.scene) this.scene.summons = [];
       sfx(this.scene.result === "victory" ? "levelup" : "death");
       return;
     }

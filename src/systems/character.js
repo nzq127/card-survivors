@@ -5,7 +5,7 @@ import { makeFloater } from "../entities/floater.js";
 import { Summon } from "../entities/summon.js";
 import { fxTier, fxEnabled, spawnHitSparks, spawnCritFlash, spawnBurstFx } from "./fx.js";
 
-export function makeSummon(player, inherited = []) {
+export function makeSummon(player, skills, bonds = []) {
   const cfg = CHARACTER_SKILL_CONFIG.summon;
   return new Summon({
     x: player.x + 40,
@@ -20,8 +20,7 @@ export function makeSummon(player, inherited = []) {
     downRegen: cfg.downRegen,
     follow: cfg.follow,
     hitCd: cfg.hitCd,
-    life: cfg.duration,
-    inherited,
+    mirror: skills ? skills.summonMirror(bonds) : undefined,
   });
 }
 
@@ -110,7 +109,6 @@ export function triggerCharacterSkill(ctx) {
     const cfg = CHARACTER_SKILL_CONFIG.twinSummon;
     while (ctx.summons.length < 2) ctx.summons.push(ctx.makeSummon());
     for (const s of ctx.summons) {
-      s.life = CHARACTER_SKILL_CONFIG.summon.duration;
       s.weak = null;
     }
     p.summonLock = { time: cfg.duration, dmgMul: cfg.dmgMul * (cfg.levelMul[lvIdx] || 1) };

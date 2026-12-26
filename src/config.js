@@ -600,7 +600,6 @@ export const CHARACTER_SKILL_CONFIG = {
     downRegen: 12,
     follow: 130,
     hitCd: 0.6,
-    duration: 25,
   },
 };
 

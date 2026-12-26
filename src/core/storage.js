@@ -46,3 +46,20 @@ export function loadCharacter() {
 export function saveCharacter(id) {
   rawSet(STORAGE_CHARACTER_KEY, id);
 }
+
+const LEGACY_SUMMON_KEYS = ["cs.summonSkills", "cs.summons"];
+
+export function cleanLegacySummonData() {
+  let cleaned = false;
+  try {
+    for (const k of LEGACY_SUMMON_KEYS) {
+      if (localStorage.getItem(k) !== null) {
+        localStorage.removeItem(k);
+        cleaned = true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return cleaned;
+}

@@ -1,12 +1,28 @@
 import { t } from "../data/zh-CN.js";
 import { FONT } from "../config.js";
+import { circleRectHit, obstacleRect } from "../dungeon/obstacles.js";
 import { makeFloater } from "./floater.js";
 
-let summonSeq = 0;
+function hitsObstacles(obs, x, y, r) {
+  for (const o of obs) {
+    if (!o.alive || o.kind === "semi") continue;
+    if (circleRectHit(x, y, r, obstacleRect(o))) return true;
+  }
+  return false;
+}
+
+function bondSum(mirror, type) {
+  if (!mirror || !mirror.bonds) return 0;
+  let sum = 0;
+  for (const b of mirror.bonds) {
+    if (b.type === type) sum += b.value;
+  }
+  return sum;
+}
 
 export class Summon {
   constructor(opts) {
-    this.id = opts.id ?? `summon-${++summonSeq}`;
+    this.id = opts.id ?? `summon-${Summon.seq++}`;
     this.x = opts.x;
     this.y = opts.y;
     this.maxHp = opts.maxHp;
@@ -20,11 +36,7 @@ export class Summon {
     this.downRegen = opts.downRegen;
     this.follow = opts.follow;
     this.hitCd = opts.hitCd;
-    this.life = opts.life ?? Infinity;
-    this.inherited = opts.inherited ?? [];
-    this.buffs = {};
-    for (const inh of this.inherited) this.buffs[inh.skillId] = { level: 1, params: inh.params };
-    this.expired = false;
+    this.mirror = opts.mirror ?? { talent: null, slots: [], triggers: {}, bonds: [] };
     this.state = "active";
     this.timer = 0;
     this.weak = null;
@@ -33,19 +45,12 @@ export class Summon {
   }
 
   reduceFactor() {
-    const guard = this.buffs.guardAura;
+    const guard = this.mirror.slots.find((s) => s.skillId === "guardAura");
     return guard ? guard.params.reduce || 0 : 0;
   }
 
   update(dt, ctx) {
     const p = ctx.player;
-    if (this.state === "active") {
-      this.life -= dt;
-      if (this.life <= 0) {
-        this.expired = true;
-        return;
-      }
-    }
     if (this.state === "down") {
       this.hp += this.downRegen * dt;
       if (this.hp >= this.maxHp) {
@@ -75,13 +80,37 @@ export class Summon {
     const d = Math.hypot(dx, dy) || 1;
     if (d > this.follow) {
       const sp = this.speed * (this.weak ? this.weak.speedMul : 1);
-      this.x += (dx / d) * sp * dt;
-      this.y += (dy / d) * sp * dt;
+      const obs = ctx.obstacles || [];
+      const nx = this.x + (dx / d) * sp * dt;
+      if (!hitsObstacles(obs, nx, this.y, this.radius)) this.x = nx;
+      const ny = this.y + (dy / d) * sp * dt;
+      if (!hitsObstacles(obs, this.x, ny, this.radius)) this.y = ny;
+    }
+    for (const other of ctx.summons || []) {
+      if (other === this) continue;
+      const ox = this.x - other.x;
+      const oy = this.y - other.y;
+      const od = Math.hypot(ox, oy) || 1;
+      const minD = this.radius + other.radius;
+      if (od < minD) {
+        this.x += (ox / od) * (minD - od) * 0.5;
+        this.y += (oy / od) * (minD - od) * 0.5;
+      }
+    }
+    const pd = Math.hypot(p.x - this.x, p.y - this.y) || 1;
+    if (pd < this.radius + p.radius) {
+      const push = this.radius + p.radius - pd;
+      this.x -= ((p.x - this.x) / pd) * push;
+      this.y -= ((p.y - this.y) / pd) * push;
     }
     this.timer -= dt;
     this.contactCd = Math.max(0, this.contactCd - dt);
     const locked = !!ctx.lockActive;
-    const dmgMul = (this.weak ? this.weak.dmgMul : 1) * (locked ? ctx.lockDmgMul || 1 : 1);
+    const dmgMul =
+      (this.weak ? this.weak.dmgMul : 1) *
+      (locked ? ctx.lockDmgMul || 1 : 1) *
+      (1 + bondSum(this.mirror, "damagePercent") / 100);
+    const critChance = bondSum(this.mirror, "critRate");
     const cd = this.cooldown / (this.weak ? this.weak.speedMul : 1);
     let target = null;
     let best = Infinity;
@@ -96,14 +125,15 @@ export class Summon {
     if (this.timer <= 0 && target) {
       this.timer = cd;
       const ang = Math.atan2(target.y - this.y, target.x - this.x);
+      const crit = ctx.rng ? ctx.rng() < critChance : false;
       ctx.projectiles.push({
         x: this.x,
         y: this.y,
         vx: Math.cos(ang) * this.projectileSpeed,
         vy: Math.sin(ang) * this.projectileSpeed,
         speed: this.projectileSpeed,
-        dmg: Math.max(1, Math.round((ctx.dmgBase || 10) * dmgMul)),
-        crit: false,
+        dmg: Math.max(1, Math.round((ctx.dmgBase || 10) * dmgMul * (crit ? 2 : 1))),
+        crit,
         pierce: 1,
         life: this.range / this.projectileSpeed + 0.3,
         r: 5,
@@ -117,6 +147,27 @@ export class Summon {
         fxLevel: 2,
         skillId: ctx.skillId || null,
       });
+      const mir = this.mirror;
+      if (mir && mir.triggers && ctx.rng) {
+        const chain = mir.triggers.chain;
+        if (chain && ctx.rng() < chain.chainChance) {
+          let other = null;
+          let bd = Infinity;
+          for (const e of ctx.enemies) {
+            if (!e.alive || e === target) continue;
+            const ed = Math.hypot(e.x - this.x, e.y - this.y);
+            if (ed <= chain.chainRadius && ed < bd) {
+              bd = ed;
+              other = e;
+            }
+          }
+          if (other && ctx.damageEnemy) ctx.damageEnemy(other, chain.chainDamage, false, 1, "chain");
+        }
+        const slow = mir.triggers.slow;
+        if (slow && ctx.rng() < slow.chainChance) {
+          if (ctx.slowEnemy) ctx.slowEnemy(target, slow.slowFactor, slow.slowDuration);
+        }
+      }
     }
     if (this.contactCd <= 0 && !locked) {
       for (const e of ctx.enemies) {
@@ -141,6 +192,8 @@ export class Summon {
   }
 }
 
+Summon.seq = 0;
+
 export function drawSummon(ctx, s, cam, time) {
   const x = cam.sx(s.x);
   const y = cam.sy(s.y);
@@ -158,66 +211,14 @@ export function drawSummon(ctx, s, cam, time) {
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
   ctx.fillText(t("summon.label"), x, y - s.radius - 20);
-  for (let i = 0; i < s.inherited.length; i++) {
-    ctx.fillStyle = s.inherited[i].icon;
+  const icons = s.mirror ? s.mirror.slots : [];
+  for (let i = 0; i < icons.length && i < 6; i++) {
+    const sk = icons[i];
+    ctx.fillStyle = sk.icon || "#81c784";
     ctx.beginPath();
-    ctx.arc(x - 10 + i * 10, y - s.radius - 34, 4, 0, Math.PI * 2);
+    ctx.arc(x - 15 + i * 10, y - s.radius - 34, 4, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  if (s.state === "down") {
-    ctx.fillStyle = "#78909c";
-    ctx.beginPath();
-    ctx.ellipse(x, y, s.radius, s.radius * 0.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#b0bec5";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y, s.radius + 5, 0, Math.PI * 2);
-    ctx.stroke();
-    return;
-  }
-  const bob = Math.sin(time * 6 + s.wobble) * 2;
-  const main = s.weak ? "#8a9a8b" : s.color;
-  const dark = s.weak ? "#6b7a6c" : "#1b5e20";
-  ctx.fillStyle = dark;
-  ctx.beginPath();
-  ctx.moveTo(x - 4, y + bob - 4);
-  ctx.lineTo(x - 9, y + bob + 8);
-  ctx.lineTo(x - 2, y + bob + 6);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = main;
-  ctx.fillRect(x - 3, y + bob - 5, 6, 10);
-  ctx.fillStyle = "#ffcc80";
-  ctx.beginPath();
-  ctx.arc(x, y + bob - 9, 3.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x - 4, y + bob - 10);
-  ctx.lineTo(x - 6, y + bob - 13);
-  ctx.lineTo(x - 3, y + bob - 11);
-  ctx.closePath();
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x + 4, y + bob - 10);
-  ctx.lineTo(x + 6, y + bob - 13);
-  ctx.lineTo(x + 3, y + bob - 11);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = s.weak ? "#6b7a6c" : "#2e7d32";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x + 6, y + bob - 2, 6, -Math.PI / 2.4, Math.PI / 2.4);
-  ctx.stroke();
-  if (s.weak) {
-    ctx.globalAlpha = 0.5;
-    ctx.strokeStyle = "#90a4ae";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y + bob, s.radius + 6, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
 }

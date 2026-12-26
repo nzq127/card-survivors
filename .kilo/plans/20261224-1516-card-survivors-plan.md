@@ -882,3 +882,18 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 旧存档平A占槽迁移保留等级（elfBow 用例）
   - [x] node --test 299/299 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：召唤物寿命 25s 到期静默移除（无消失特效）；继承仅守护光环一张卡（其余 inheritToSummon 默认 false）；调试层 F3 仅显示 dungeon moveInfo（幸存者模式显示玩家坐标）；召唤物寻路仍为直线跟随+接触伤害简化模型。
+## 37. 召唤物全量继承 + 局末清空 + 存档迁移（2026-12-26 追加）
+### 第 1 阶段：删除白名单改全量镜像 / 同帧动态同步 / 局末销毁 / 存档清理 / 取消寿命
+- 范围：删除 inheritToSummon 字段与全部可继承分类逻辑；继承来源改为玩家当前实际拥有的全部技能（天赋+1~6 槽装配+已生效套装羁绊+触发类），逐帧重建镜像表同帧增删；召唤物侧等级恒 1、不占槽、不进三选一、不可卸下；羁绊效果作为镜像 bonds 同步（critRate/damagePercent 等作用于召唤物弹体与减伤）；触发类技能（连锁/缓速）改由召唤物自身攻击触发（ctx.damageEnemy/slowEnemy 钩子）；召唤物无寿命字段与到期移除（仅战斗/休整两态无限循环）；双生召唤持续时间只控制锁血增伤 buff，结束进入虚弱再恢复；跟随带分轴避障+与玩家/其他召唤物分离碰撞；局末（死亡/通关结算、返回主页面、重开）销毁全部召唤物实体与镜像；新局召唤物仅继承天赋并提示「召唤物就绪」；存档不持久化召唤物技能，旧残留字段启动清理并提示「已清理召唤物历史数据」。
+- 根因（旧实现缺陷）：白名单继承漏技能且不同步；召唤物有寿命到期静默消失；局末残留实体；存档无清理路径。
+- 文件：`src/entities/summon.js`（mirror 镜像字段、无 life/expired、避障跟随+分离碰撞、自身触发链/缓速、羁绊 crit/dmg 作用、头顶血条+「召唤物」+继承图标）、`src/systems/skills.js`（summonMirror 全量镜像锁 1 级，删除 inheritedSkills）、`src/data/skills.js`（删除 inheritToSummon）、`src/systems/character.js`（makeSummon 带 skills+bonds；双生召唤仅刷新 weak）、`src/dungeon/scene.js`（updateSummons 每帧重建镜像+ctx 钩子 obstacles/rng/damageEnemy/slowEnemy；onRoundStart 就绪飘字；删除到期过滤）、`src/game.js`（幸存者镜像重建+ctx；结算/重开清理召唤物；legacySummonCleaned）、`src/core/storage.js`（cleanLegacySummonData）、`src/ui/overlays.js`（主菜单清理提示）、`src/data/zh-CN.js`（summon.ready/legacyCleaned）、`tests/summon-design.test.mjs`（重写 13 条）。
+- 验收清单：
+  - [x] 装配任意技能同帧镜像、等级 1；卸下同帧失去、重装配恢复
+  - [x] 玩家升 3 级召唤物镜像仍 1 级
+  - [x] 羁绊激活同帧进入镜像 bonds
+  - [x] 不继承装备面板属性；无 duration 字段且 60 秒仍存活
+  - [x] 触发类由召唤物自身攻击触发（chain 钩子命中）
+  - [x] 死亡结算后实体与镜像清空；新局仅天赋+就绪提示
+  - [x] 旧存档残留字段清理+中文提示；读档不恢复旧局召唤物技能
+  - [x] node --test 306/306 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：羁绊镜像仅复制 type/value（召唤物侧仅 critRate/damagePercent 生效）；触发钩子在幸存者模式 slowEnemy 为空操作；镜像每帧重建（O(槽数) 开销可忽略）；分离碰撞为半径推挤简化模型。

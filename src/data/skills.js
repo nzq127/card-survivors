@@ -115,7 +115,6 @@ export const SKILLS = [
     id: "guardAura",
     type: "weapon",
     behavior: "aura",
-    inheritToSummon: true,
     icon: "#81c784",
     levels: [
       { damage: 4, radius: 120, tick: 0.6, reduce: 0.15 },
