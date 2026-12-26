@@ -48,6 +48,7 @@
     lastEndMs = 0;
     for (let i = 0; i < noteCount; i++) {
       const src = chart.notes[i];
+      const n = pool[i]; // 对象池复用槽位
       // 黑键 / 超域音按 config.js 固定规则折叠映射到 8 键音域
       const rk = SK.CONFIG.resolveKey(src.key);
       n.midi = C.noteToMidi(rk);
