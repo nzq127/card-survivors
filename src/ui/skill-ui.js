@@ -224,7 +224,7 @@ export function drawSkillTooltip(ctx, skills, skillId, x, y) {
   const h = 46 + curLines.length * 18 + (nextLines.length ? 24 + nextLines.length * 18 : 0);
   const px = Math.min(Math.max(x, 8), VIEW_W - w - 8);
   const py = Math.min(Math.max(y, 8), VIEW_H - h - 8);
-  ctx.fillStyle = "rgba(12,16,22,0.94)";
+  ctx.fillStyle = "#0c1016";
   ctx.fillRect(px, py, w, h);
   ctx.strokeStyle = sk.icon;
   ctx.lineWidth = 2;
@@ -389,7 +389,7 @@ export function drawSkillBar(ctx, skills, ui) {
   if (ui.confirmSkill) drawSkillUnequipConfirm(ctx, skills, ui.confirmSkill);
 }
 
-export function skillPanelLayout(skills) {
+export function skillPanelLayout(skills, scroll = 0) {
   const slotW = 150;
   const slotH = 90;
   const gap = 16;
@@ -406,17 +406,37 @@ export function skillPanelLayout(skills) {
   const chipH = 46;
   const colGap = 20;
   const libX0 = (VIEW_W - (2 * chipW + colGap)) / 2;
-  const libY0 = activeRect.y + activeRect.h + 44;
+  const headerY = activeRect.y + activeRect.h + 18;
+  const vpX = libX0 - 12;
+  const vpY = headerY + 28;
+  const vpW = 2 * chipW + colGap + 40;
+  const vpH = VIEW_H - 18 - vpY;
+  const rows = Math.ceil(skills.unlocked.length / 2);
+  const contentH = rows * (chipH + 10);
+  const maxScroll = Math.max(0, contentH - vpH);
+  const s = Math.max(0, Math.min(scroll, maxScroll));
   const library = skills.unlocked.map((skillId, i) => ({
     skillId,
     rect: {
       x: libX0 + (i % 2) * (chipW + colGap),
-      y: libY0 + Math.floor(i / 2) * (chipH + 10),
+      y: vpY + Math.floor(i / 2) * (chipH + 10) - s,
       w: chipW,
       h: chipH,
     },
   }));
-  return { talentRect, slots, activeRect, library };
+  const libViewport = { x: vpX, y: vpY, w: vpW, h: vpH };
+  let scrollTrack = null;
+  let scrollThumb = null;
+  if (maxScroll > 0 && contentH > 0) {
+    const trackX = vpX + vpW - 18;
+    const trackY = vpY + 4;
+    const trackH = vpH - 8;
+    scrollTrack = { x: trackX, y: trackY, w: 10, h: trackH };
+    const thumbH = Math.max(28, (vpH / contentH) * trackH);
+    const thumbY = trackY + (s / maxScroll) * (trackH - thumbH);
+    scrollThumb = { x: trackX, y: thumbY, w: 10, h: thumbH };
+  }
+  return { talentRect, slots, activeRect, library, libViewport, libHeader: { x: libX0, y: headerY }, maxScroll, scroll: s, scrollTrack, scrollThumb };
 }
 
 function chipLine(ctx, text, x, y, maxW) {
@@ -438,7 +458,7 @@ export function drawSkillPanel(ctx, skills, ui) {
   ctx.font = `13px ${FONT}`;
   ctx.fillText(t("skill.panelClose"), VIEW_W - 24, 48);
 
-  const layout = skillPanelLayout(skills);
+  const layout = skillPanelLayout(skills, ui.libScroll || 0);
   const max = SKILL_CONFIG.maxLevel;
 
   ctx.fillStyle = "rgba(16,21,28,0.9)";
@@ -527,42 +547,59 @@ export function drawSkillPanel(ctx, skills, ui) {
   ctx.textAlign = "left";
   ctx.fillStyle = "#b0bec5";
   ctx.font = `16px ${FONT}`;
-  const libLabelX = layout.library.length > 0 ? layout.library[0].rect.x : layout.slots[0].x;
-  ctx.fillText(t("skill.libraryTitle"), libLabelX, layout.activeRect.y + layout.activeRect.h + 18);
+  ctx.fillText(t("skill.libraryCount", { n: skills.unlocked.length }), layout.libHeader.x, layout.libHeader.y);
+  ctx.fillStyle = "rgba(16,21,28,0.55)";
+  ctx.fillRect(layout.libViewport.x, layout.libViewport.y, layout.libViewport.w, layout.libViewport.h);
+  ctx.strokeStyle = "#37474f";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(layout.libViewport.x, layout.libViewport.y, layout.libViewport.w, layout.libViewport.h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(layout.libViewport.x, layout.libViewport.y, layout.libViewport.w, layout.libViewport.h);
+  ctx.clip();
   if (layout.library.length === 0) {
     ctx.textAlign = "center";
     ctx.fillStyle = "#78909c";
     ctx.font = `14px ${FONT}`;
-    ctx.fillText(t("skill.libraryEmpty"), VIEW_W / 2, layout.activeRect.y + layout.activeRect.h + 50);
-  }
-  for (let ci = 0; ci < layout.library.length; ci++) {
-    const chip = layout.library[ci];
-    ctx.fillStyle = "rgba(16,21,28,0.9)";
-    ctx.fillRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
-    ctx.strokeStyle = ui.selectedLib === ci ? "#ffd54f" : "#37474f";
-    ctx.lineWidth = ui.selectedLib === ci ? 2 : 1;
-    ctx.strokeRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
-    const level = skills.levelOf(chip.skillId);
-    const sk = skillById(chip.skillId);
-    ctx.fillStyle = sk.icon;
-    ctx.beginPath();
-    ctx.arc(chip.rect.x + 18, chip.rect.y + 16, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `14px ${FONT}`;
+    ctx.fillText(t("skill.libraryEmpty"), VIEW_W / 2, layout.libViewport.y + 40);
     ctx.textAlign = "left";
-    ctx.fillText(t(`skill.${chip.skillId}.name`), chip.rect.x + 34, chip.rect.y + 6);
-    if (level > 0) {
-      ctx.fillStyle = "#ffd54f";
-      ctx.font = `12px ${FONT}`;
-      ctx.textAlign = "right";
-      ctx.fillText(t("skill.levelLabel", { level, max }), chip.rect.x + chip.rect.w - 10, chip.rect.y + 8);
+  } else {
+    for (let ci = 0; ci < layout.library.length; ci++) {
+      const chip = layout.library[ci];
+      ctx.fillStyle = "rgba(16,21,28,0.9)";
+      ctx.fillRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
+      ctx.strokeStyle = ui.selectedLib === ci ? "#ffd54f" : "#37474f";
+      ctx.lineWidth = ui.selectedLib === ci ? 2 : 1;
+      ctx.strokeRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
+      const level = skills.levelOf(chip.skillId);
+      const sk = skillById(chip.skillId);
+      ctx.fillStyle = sk.icon;
+      ctx.beginPath();
+      ctx.arc(chip.rect.x + 18, chip.rect.y + 16, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `14px ${FONT}`;
       ctx.textAlign = "left";
+      ctx.fillText(t(`skill.${chip.skillId}.name`), chip.rect.x + 34, chip.rect.y + 6);
+      if (level > 0) {
+        ctx.fillStyle = "#ffd54f";
+        ctx.font = `12px ${FONT}`;
+        ctx.textAlign = "right";
+        ctx.fillText(t("skill.levelLabel", { level, max }), chip.rect.x + chip.rect.w - 10, chip.rect.y + 8);
+        ctx.textAlign = "left";
+      }
+      ctx.fillStyle = "#90a4ae";
+      ctx.font = `12px ${FONT}`;
+      const descText = level > 0 ? t(`skill.${chip.skillId}.levels.${level}`) : t(`skill.${chip.skillId}.desc`);
+      chipLine(ctx, descText, chip.rect.x + 34, chip.rect.y + 26, chip.rect.w - 44);
     }
-    ctx.fillStyle = "#90a4ae";
-    ctx.font = `12px ${FONT}`;
-    const descText = level > 0 ? t(`skill.${chip.skillId}.levels.${level}`) : t(`skill.${chip.skillId}.desc`);
-    chipLine(ctx, descText, chip.rect.x + 34, chip.rect.y + 26, chip.rect.w - 44);
+  }
+  ctx.restore();
+  if (layout.scrollTrack && layout.scrollThumb) {
+    ctx.fillStyle = "#263238";
+    ctx.fillRect(layout.scrollTrack.x, layout.scrollTrack.y, layout.scrollTrack.w, layout.scrollTrack.h);
+    ctx.fillStyle = "#546e7a";
+    ctx.fillRect(layout.scrollThumb.x, layout.scrollThumb.y, layout.scrollThumb.w, layout.scrollThumb.h);
   }
 
   if (!ui.confirmSkill) {
@@ -589,8 +626,8 @@ export function drawSkillPanel(ctx, skills, ui) {
   if (ui.confirmSkill) drawSkillUnequipConfirm(ctx, skills, ui.confirmSkill);
 }
 
-export function routeSkillPanelAction(input, skills) {
-  const layout = skillPanelLayout(skills);
+export function routeSkillPanelAction(input, skills, scroll = 0) {
+  const layout = skillPanelLayout(skills, scroll);
   if (input.pointer.rightClicked) {
     for (let i = 0; i < layout.slots.length; i++) {
       if (skills.slots[i] && inRect(layout.slots[i], input.pointer)) {

@@ -1018,3 +1018,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 两套规则共用同一 combatActive；F3 显示战斗状态与剩余窗口
   - [x] node --test 374/374 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：跃击为自动触发的光环技能（无按键绑定），「按位移键/冷却中重复按提示」适用于未来按键式位移技能（combat.cooldown 文案已备）；当前仅跃击一个位移技能，位移词条与位移类装备效果尚不存在（displacementAllowed 钩子已备好）；幸存模式与地牢模式各自维护战斗状态（同语义双实现，模式间不互通）；战斗光环为脚下脉冲环，无独立状态图标。
+
+## 47. 技能库无上限 + 可滚动面板 + 库内单击只读（2026-12-26 追加）
+### 第 1 阶段：库容量/持久化/滚动展示
+- 范围：①技能库容量无上限：数据层本就无上限分支（unlock 无条件 push），本次补齐持久化缺口——mirror 增存 unlocked 库、gainSkill 的 stored 路径补 persist()（此前入库技能不存档，重启即丢，为真实丢失根因）；restoreSlots 恢复库并按 mirror.levels 回收旧档中「有等级但不在库/槽」的技能（recovered），mirror 既无 unlocked 也无 levels 时判定 lost 并启动飘字「部分历史技能数据已丢失」，不静默丢弃。②全部来源（普通怪/巨型怪/Boss 掉落、宝箱、三选一、存档恢复、调试）统一经 gainSkill/unlock 入库，同名只升级不新增条目，不同技能各占一条。③技能面板库区改为可滚动列表：滚轮（Input.wheelDelta/consumeWheel）+ 可拖动滚动条，滚动范围随条目数自动增长（maxScroll 无硬上限），越界钳制不回弹；库顶常驻「已解锁技能 N」，空库「暂无已解锁技能」；悬停浮窗改不透明底色（#0c1016）且绘制于裁剪区外层级最高。④库内单击只做选中与查看详情：移除 updateSkillPanel selectLib 处理器中的 tryEquip 自动装配（违反「单击绝不触发装配」），装配沿用既有规则（tryEquip 与拾取装配提示不变）。
+- 根因：mirror 仅存 slots/levels 不存 unlocked，且 stored 路径不 persist，库内技能重启丢失；库 chips 无界向下绘制且无滚动，条目多时溢出屏幕可视丢失；库内单击曾自动装配，违反只读要求。
+- 文件：`src/core/input.js`（wheelDelta/consumeWheel/canvas wheel 监听）、`src/systems/skills.js`（persist 增 unlocked、stored 路径 persist、restoreSlots 库恢复+levels 回收+lost 判定+restoreReport）、`src/game.js`（libScroll 状态、滚轮/拖动滚动、route 传 scroll、selectLib 只选中、libraryLossNotice 飘字）、`src/ui/skill-ui.js`（skillPanelLayout 滚动视口/滚动条/maxScroll、drawSkillPanel 裁剪+计数头+滚动条、routeSkillPanelAction scroll 参数、tooltip 不透明）、`src/data/zh-CN.js`（libraryCount/libraryEmpty/libraryLost）、`tests/skill-library.test.mjs`（新增 9 条）、`tests/slot-state.test.mjs`（库内单击改只读断言）。
+- 验收清单：
+  - [x] 37 个非专属技能全部入库无丢失；Boss 池技能与普通技能一视同仁
+  - [x] 滚动范围随条目增长、两端钳制、滚动后数据完整；滚轮与拖动均可滚动且 consumeWheel 清零
+  - [x] 库顶常驻计数、空库提示、悬停浮窗不透明且层级最高
+  - [x] 库内单击仅选中：不装配、不升级、等级不变；显式 tryEquip 装配沿用既有规则
+  - [x] mirror 持久化库并在恢复时带回；旧档 levels 可回收；裸 mirror 报 lost 并飘字提示
+  - [x] node --test 383/383 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：当前技能池共 37 个非专属技能，「60 个不同技能」以全量 37 个验证（容量无上限由代码无分支+滚动无硬上限保证，后续加技能无需改逻辑）；事件/任务奖励系统不存在，现有来源已全部覆盖；装配入口为拾取装配提示与显式 tryEquip，面板库内单击按本条要求改为只读。

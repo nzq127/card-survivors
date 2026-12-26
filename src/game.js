@@ -22,7 +22,7 @@ import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitch
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
-import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect } from "./ui/skill-ui.js";
+import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout } from "./ui/skill-ui.js";
 import { drawMenu, drawPause, drawResult, uiRects, inRect, pauseHomeConfirmRects, drawPauseHomeConfirm } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
 import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
@@ -46,12 +46,17 @@ export class Game {
     this.skillMigrationNotice = cleanLegacySkillData();
     this.equipmentCleanNotice = false;
     this.characterId = loadCharacter();
+    this.libraryLossNotice = false;
+    this.libScroll = 0;
     this.resetRun();
     if (this.characterId) {
       this.equipmentCleanNotice = cleanLegacyEquipmentData(this.characterId) > 0;
       this.skills.setCharacter(this.characterId);
       const mirror = loadSkillMirror();
-      if (mirror && mirror.charId === this.characterId) this.skills.restoreSlots(mirror);
+      if (mirror && mirror.charId === this.characterId) {
+        this.skills.restoreSlots(mirror);
+        if (this.skills.restoreReport && this.skills.restoreReport.lost) this.libraryLossNotice = true;
+      }
       this.state = "menu";
     } else {
       this.state = "charSelect";
@@ -90,6 +95,7 @@ export class Game {
     this.hitStop = 0;
     this.fxHitStopCd = 0;
     this.fxUltCd = {};
+    this.libScroll = 0;
     this.combatLastHit = -1e9;
     this.combatLastAttack = -1e9;
     this.combatActive = false;
@@ -172,6 +178,14 @@ export class Game {
         life: 2.0,
       });
       this.equipmentCleanNotice = false;
+    }
+    if (this.libraryLossNotice) {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 60, t("skill.libraryLost"), {
+        color: "#ef9a9a",
+        size: 16,
+        life: 2.2,
+      });
+      this.libraryLossNotice = false;
     }
   }
 
@@ -576,6 +590,8 @@ export class Game {
   openSkillPanel() {
     this.stateBeforePanel = this.state;
     this.state = "skillPanel";
+    this.libScroll = 0;
+    Input.wheelDelta = 0;
     sfx("click");
   }
 
@@ -591,6 +607,7 @@ export class Game {
     return {
       selectedSlot: this.skillEquipSlot,
       selectedLib: this.skillLibSelected,
+      libScroll: this.libScroll,
       confirmSkill:
         this.skillUnequip !== null && this.skills.slots[this.skillUnequip]
           ? this.skills.slots[this.skillUnequip]
@@ -656,7 +673,17 @@ export class Game {
       }
       return;
     }
-    const action = routeSkillPanelAction(Input, this.skills);
+    const layout = skillPanelLayout(this.skills, this.libScroll);
+    const wheel = Input.consumeWheel();
+    if (wheel !== 0 && layout.maxScroll > 0) {
+      this.libScroll = Math.max(0, Math.min(layout.maxScroll, this.libScroll + wheel));
+    }
+    if (layout.scrollThumb && Input.pointer.down && inRect(layout.scrollThumb, Input.pointer)) {
+      const usable = Math.max(1, layout.scrollTrack.h - layout.scrollThumb.h);
+      const ratio = (Input.pointer.y - layout.scrollTrack.y) / usable;
+      this.libScroll = Math.max(0, Math.min(layout.maxScroll, ratio * layout.maxScroll));
+    }
+    const action = routeSkillPanelAction(Input, this.skills, this.libScroll);
     if (!action) return;
     if (action.type === "close") {
       this.closeSkillPanel();
@@ -677,31 +704,6 @@ export class Game {
     }
     if (action.type === "selectLib") {
       this.skillLibSelected = action.slotIndex;
-      const skillId = this.skills.unlocked[action.slotIndex];
-      if (!skillId || this.skills.slots.includes(skillId)) return;
-      const res = this.skills.tryEquip(skillId, this.skillEquipSlot);
-      this.lastEquipAttempt = { slot: res.slotIndex ?? -1, reason: res.status === "ok" ? null : res.reason };
-      if (res.status === "ok") {
-        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.got", { name: t(`skill.${skillId}.name`), level: res.level }), {
-          color: "#c5e1a5",
-          size: 18,
-          life: 1.4,
-        });
-      } else {
-        const reasonKey =
-          res.reason === "full"
-            ? "skill.slotFull"
-            : res.reason === "duplicate"
-              ? "skill.alreadyEquipped"
-              : res.reason === "pool"
-                ? "skill.poolMismatch"
-                : "skill.locked";
-        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t(reasonKey), {
-          color: "#ffb300",
-          size: 16,
-          life: 1.4,
-        });
-      }
       return;
     }
   }

@@ -29,7 +29,7 @@ function makeGame(charId = "mage") {
   return game;
 }
 
-test("unequip nulls the slot and library click refills the first empty slot", () => {
+test("unequip nulls the slot; library click selects only; explicit equip refills", () => {
   const game = makeGame();
   const skills = game.skills;
   for (const id of FILL_IDS) skills.gainSkill(id);
@@ -52,6 +52,12 @@ test("unequip nulls the slot and library click refills the first empty slot", ()
   Input.pointer.y = chip.rect.y + 5;
   game.skillEquipSlot = -1;
   game.updateSkillPanel();
+  assert.equal(game.skillLibSelected, libIndex);
+  assert.equal(skills.slots[2], null);
+  assert.equal(skills.equippedCount(), 5);
+  const refill = skills.tryEquip(EXTRA_ID, -1);
+  assert.equal(refill.status, "ok");
+  assert.equal(refill.slotIndex, 2);
   assert.equal(skills.slots[2], EXTRA_ID);
   assert.equal(skills.equippedCount(), 6);
 });

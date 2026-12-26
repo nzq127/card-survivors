@@ -28,6 +28,7 @@ export class SkillSystem {
     this.dedupedCount = 0;
     this.charId = null;
     this.migrationNotice = false;
+    this.restoreReport = { recovered: 0, lost: false };
     this.player.weapons = [{ def: BASIC_WEAPON, timer: 0 }];
     this.migrateLegacy();
     this.migrateDuplicates();
@@ -226,7 +227,10 @@ export class SkillSystem {
     if (!this.isUnlocked(skillId)) {
       this.unlock(skillId);
       const slot = this.resolveSlot(preferSlotIndex);
-      if (slot === -1) return { status: "stored", skillId, level: 1 };
+      if (slot === -1) {
+        this.persist();
+        return { status: "stored", skillId, level: 1 };
+      }
       this.slots[slot] = skillId;
       this.applyAll();
       this.persist();
@@ -280,7 +284,12 @@ export class SkillSystem {
   }
 
   persist() {
-    saveSkillMirror({ charId: this.charId, slots: this.slots.slice(), levels: { ...this.levels } });
+    saveSkillMirror({
+      charId: this.charId,
+      slots: this.slots.slice(),
+      levels: { ...this.levels },
+      unlocked: this.unlocked.slice(),
+    });
   }
 
   restoreSlots(mirror) {
@@ -299,16 +308,41 @@ export class SkillSystem {
       }
       slots.push(id);
     }
+    const valid = (id) => {
+      if (!id) return false;
+      const sk = skillById(id);
+      return !!sk && !sk.exclusive && id !== this.talentId;
+    };
     const levels = { ...this.levels };
     for (const id of slots) {
       if (!id) continue;
       const lv = mirror.levels && mirror.levels[id];
       levels[id] = Math.max(1, Math.min(SKILL_CONFIG.maxLevel, lv ?? 1));
     }
+    const lib = new Set();
+    if (Array.isArray(mirror.unlocked)) {
+      for (const id of mirror.unlocked) if (valid(id)) lib.add(id);
+    }
+    let recovered = 0;
+    const mirrorLevels = mirror.levels && typeof mirror.levels === "object" ? mirror.levels : null;
+    if (mirrorLevels) {
+      for (const [id, lv] of Object.entries(mirrorLevels)) {
+        if (!valid(id) || lib.has(id) || slots.includes(id)) continue;
+        if (typeof lv === "number" && lv >= 1) {
+          lib.add(id);
+          recovered++;
+          levels[id] = Math.max(1, Math.min(SKILL_CONFIG.maxLevel, lv));
+        }
+      }
+    }
+    for (const id of lib) levels[id] = Math.max(1, levels[id] ?? 1);
+    const lost = !Array.isArray(mirror.unlocked) && !mirrorLevels;
+    this.unlocked = [...lib];
     this.slots = slots;
     this.levels = levels;
     this.applyAll();
     this.persist();
+    this.restoreReport = { recovered, lost };
     return true;
   }
 

@@ -16,6 +16,7 @@ export const Input = {
   touchActive: false,
   muted: false,
   debugMove: false,
+  wheelDelta: 0,
   touchButtonRects: {
     confirm: { x: VIEW_W - 170, y: VIEW_H - 100, w: 150, h: 64 },
     cancel: { x: VIEW_W - 335, y: VIEW_H - 100, w: 150, h: 64 },
@@ -129,6 +130,14 @@ export const Input = {
     window.addEventListener("mouseup", () => {
       this.pointer.down = false;
     });
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        this.wheelDelta += e.deltaY;
+      },
+      { passive: false }
+    );
   },
 
   attachTouch(canvas) {
@@ -251,6 +260,11 @@ export const Input = {
   consumeDebugUpgrade() {
     const v = debugUpgradeFlag;
     debugUpgradeFlag = false;
+    return v;
+  },
+  consumeWheel() {
+    const v = this.wheelDelta;
+    this.wheelDelta = 0;
     return v;
   },
   flushFrame() {
