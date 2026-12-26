@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, POOL_SYNERGY } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTER_SKILL_CONFIG, POOL_SYNERGY } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { SKILLS, skillById } from "../data/skills.js";
