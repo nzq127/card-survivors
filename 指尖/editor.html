@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>NoteTool · StarryKeys 谱面编辑器</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="edcanvas"></canvas>
+
+<div class="editor-bar">
+  <label class="field">BPM <input id="inpBpm" type="number" value="120" min="40" max="300"></label>
+  <label class="field">Offset <input id="inpOffset" type="number" value="0" step="50"></label>
+  <button class="btn small" id="btnMode">模式：单击</button>
+  <button class="btn small" id="btnPlay">预览</button>
+  <button class="btn small" id="btnClear">清空</button>
+  <button class="btn small" id="btnExport">导出 JSON</button>
+  <button class="btn small" id="btnImport">导入</button>
+  <button class="btn small" id="btnSave">保存</button>
+  <button class="btn small" id="btnLoad">读取</button>
+  <a class="btn small" href="index.html">返回游戏</a>
+</div>
+
+<textarea id="jsonBox" placeholder="导出的 JSON 会出现在这里；也可以粘贴 JSON 后点「导入」"></textarea>
+<div id="noteList"></div>
+
+<div class="editor-hint">点击屏幕下方琴键即可在光标处加入音符；「预览」会滚动播放并合成声音。</div>
+
+<script src="js/config.js" defer></script>
+<script src="js/handdraw.js" defer></script>
+<script src="js/chart.js" defer></script>
+<script src="js/audio.js" defer></script>
+<script src="js/renderer_bg.js" defer></script>
+<script src="js/renderer_piano.js" defer></script>
+<script src="js/renderer_notes.js" defer></script>
+<script src="js/renderer_ui.js" defer></script>
+<script src="js/renderer.js" defer></script>
+<script src="js/editor.js" defer></script>
+</body>
+</html>

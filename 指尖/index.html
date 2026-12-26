@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>StarryKeys · 指尖星键</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- 菜单：选谱面（结算面板已改为 canvas 手绘绘制） -->
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>StarryKeys · 指尖星键</h1>
+    <div class="sub">星夜厚涂风 · 下落式钢琴音游</div>
+    <div id="chartBtns"></div>
+    <button class="btn" id="btnEditor">NoteTool 谱面编辑器</button>
+    <div class="hint">
+      键盘：左排 A S D F（C4~F4）· 右排 H J K L（G4~C5）· 空格 = 延音踏板<br>
+      黑键与超域音自动折叠进 8 键音域：C#/Db→C · D#/Eb→D · F#/Gb→G · G#/Ab→A · A#/Bb→B · 越界加减八度<br>
+      长按音符：命中后持续按住直到拖尾结束<br>
+      键盘固定于画布底部（22% 高），判定线为键盘上沿
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js" defer></script>
+<script src="js/handdraw.js" defer></script>
+<script src="js/chart.js" defer></script>
+<script src="js/audio.js" defer></script>
+<script src="js/particles.js" defer></script>
+<script src="js/judge.js" defer></script>
+<script src="js/renderer_bg.js" defer></script>
+<script src="js/renderer_piano.js" defer></script>
+<script src="js/renderer_notes.js" defer></script>
+<script src="js/renderer_ui.js" defer></script>
+<script src="js/renderer.js" defer></script>
+<script src="js/input.js" defer></script>
+<script src="js/main.js" defer></script>
+</body>
+</html>

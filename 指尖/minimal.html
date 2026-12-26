@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StarryKeys · 星夜完整版</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1e40; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function () {
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+  var KEYS = ['A', 'S', 'D', 'F', 'J', 'K', 'L'];
+  var pressed = new Set();
+  var W = 0, H = 0, keys = [];
+
+  // ---------- 手绘工具：种子随机 + 抖动描边 ----------
+  function rng(seed) {
+    var a = (seed >>> 0) || 1;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // 抖动直线：分段沿法线偏移 1~2px，模拟铅笔手抖
+  function jitterLine(x1, y1, x2, y2, seed, amp) {
+    amp = amp == null ? 1.5 : amp;
+    var rand = rng(seed);
+    var dx = x2 - x1, dy = y2 - y1;
+    var len = Math.hypot(dx, dy) || 1;
+    var nx = -dy / len, ny = dx / len;
+    var segs = Math.max(4, Math.floor(len / 26));
+    ctx.beginPath();
+    ctx.moveTo(x1 + (rand() - 0.5) * amp, y1 + (rand() - 0.5) * amp);
+    for (var i = 1; i <= segs; i++) {
+      var tt = i / segs;
+      var off = (rand() - 0.5) * 2 * amp * (i === segs ? 0.4 : 1);
+      ctx.lineTo(x1 + dx * tt + nx * off, y1 + dy * tt + ny * off);
+    }
+    ctx.stroke();
+  }
+  function jitterRect(x, y, w, h, seed, amp) {
+    jitterLine(x, y, x + w, y, seed + 1, amp);
+    jitterLine(x + w, y, x + w, y + h, seed + 2, amp);
+    jitterLine(x + w, y + h, x, y + h, seed + 3, amp);
+    jitterLine(x, y + h, x, y, seed + 4, amp);
+  }
+  // 抖动圆角矩形路径（只建路径，由调用者 fill/stroke）
+  function jitterRoundRect(x, y, w, h, r, seed, amp) {
+    var rand = rng(seed);
+    function j() { return (rand() - 0.5) * 2 * amp; }
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r + j(), y + j());
+    ctx.lineTo(x + w - r + j(), y + j());
+    ctx.quadraticCurveTo(x + w + j(), y + j(), x + w + j(), y + r + j());
+    ctx.lineTo(x + w + j(), y + h - r + j());
+    ctx.quadraticCurveTo(x + w + j(), y + h + j(), x + w - r + j(), y + h + j());
+    ctx.lineTo(x + r + j(), y + h + j());
+    ctx.quadraticCurveTo(x + j(), y + h + j(), x + j(), y + h - r + j());
+    ctx.lineTo(x + j(), y + r + j());
+    ctx.quadraticCurveTo(x + j(), y + j(), x + r + j(), y + j());
+    ctx.closePath();
+  }
+  // 手写感文字：粗描边 + 填充 + 轻微旋转
+  function handText(text, x, y, size, fill, seed, align) {
+    var rand = rng(seed || 1);
+    ctx.save();
+    ctx.font = 'bold ' + size + 'px "Segoe Print","Comic Sans MS","Microsoft YaHei",sans-serif';
+    ctx.textAlign = align || 'left';
+    ctx.translate(x, y);
+    ctx.rotate((rand() - 0.5) * 0.05);
+    ctx.lineWidth = Math.max(2, size * 0.16);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(20,26,38,0.85)';
+    ctx.strokeText(text, 0, 0);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  // ---------- 星夜涡旋背景 ----------
+  var swirlDefs = [
+    { fx: 0.20, fy: 0.30, fr: 0.15, arms: 3, speed: 0.22, phase: 0.5 },
+    { fx: 0.52, fy: 0.20, fr: 0.10, arms: 3, speed: -0.18, phase: 2.1 },
+    { fx: 0.76, fy: 0.40, fr: 0.12, arms: 3, speed: 0.16, phase: 4.0 },
+    { fx: 0.36, fy: 0.55, fr: 0.085, arms: 2, speed: -0.26, phase: 1.2 },
+    { fx: 0.08, fy: 0.60, fr: 0.075, arms: 2, speed: 0.20, phase: 3.3 },
+    { fx: 0.62, fy: 0.66, fr: 0.065, arms: 2, speed: -0.15, phase: 5.1 }
+  ];
+  var swirls = [];
+  var stars = [];
+  for (var si = 0; si < 40; si++) {
+    stars.push({ x: Math.random(), y: Math.random() * 0.7, r: 1 + Math.random() * 2, p: Math.random() * 6.28 });
+  }
+  function buildSky() {
+    swirls = swirlDefs.map(function (d) {
+      return { cx: d.fx * W, cy: d.fy * H, r: d.fr * Math.min(W, H) * 1.6, arms: d.arms, speed: d.speed, phase: d.phase };
+    });
+  }
+  function drawBands(t) {
+    ctx.lineCap = 'round';
+    for (var b = 0; b < 5; b++) {
+      var y0 = H * (0.10 + b * 0.13);
+      ctx.beginPath();
+      for (var x = 0; x <= W + 16; x += 16) {
+        var y = y0 + Math.sin(x * 0.012 + t * 0.4 + b * 1.7) * 7 + Math.sin(x * 0.031 - t * 0.25) * 3;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = b % 2 ? 'rgba(247,245,239,0.06)' : 'rgba(201,182,245,0.07)';
+      ctx.lineWidth = 5 + b;
+      ctx.stroke();
+    }
+  }
+  // 涡旋：螺旋线 + 正弦扰动，相位随时间缓慢流动
+  function drawSwirls(t) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (var s = 0; s < swirls.length; s++) {
+      var sw = swirls[s];
+      for (var a = 0; a < sw.arms; a++) {
+        ctx.beginPath();
+        var N = 26;
+        for (var i = 0; i <= N; i++) {
+          var f = i / N;
+          var ang = sw.phase + a * (Math.PI * 2 / sw.arms) + f * 4.6 + t * sw.speed;
+          var rad = sw.r * (0.12 + 0.88 * f) * (1 + 0.12 * Math.sin(f * 9 + t * 0.7 + sw.phase));
+          var x = sw.cx + Math.cos(ang) * rad;
+          var y = sw.cy + Math.sin(ang) * rad * 0.72;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(46,109,164,0.5)';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(245,215,110,0.18)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // ---------- JSON 谱面：《小星星》第一乐句 ----------
+  var CHART = {
+    bpm: 96,
+    notes: [
+      { time: 0,    key: 'A' }, { time: 600,  key: 'A' }, { time: 1200, key: 'J' },
+      { time: 1800, key: 'J' }, { time: 2400, key: 'K' }, { time: 3000, key: 'K' },
+      { time: 3600, key: 'J' }, { time: 4800, key: 'D' }, { time: 5400, key: 'D' },
+      { time: 6000, key: 'F' }, { time: 6600, key: 'F' }, { time: 7200, key: 'S' },
+      { time: 7800, key: 'S' }, { time: 8400, key: 'A' }
+    ]
+  };
+
+  // ---------- 判定 / 下落 / 状态 ----------
+  var TRAVEL_MS = 1500;
+  var WIN = { perfect: 30, good: 90, ok: 150 };
+  var NOTE_H = 26;
+  var startTime = 0;
+  var feedbacks = [];
+  var state = 'play';            // play | result
+  var pedal = false;
+  var combo = 0, maxCombo = 0, comboPopAt = -1;
+  var stats = null;
+  function newStats() {
+    return { score: 0, combo: 0, maxCombo: 0, perfect: 0, good: 0, ok: 0, miss: 0, judged: 0 };
+  }
+  stats = newStats();
+
+  var notes = [];
+  function resetChart() {
+    notes = CHART.notes.map(function (n, i) {
+      return { time: n.time, key: n.key, judged: false, seed: i * 137 + 11 };
+    });
+    startTime = performance.now() + TRAVEL_MS;
+  }
+  function songTime() { return performance.now() - startTime; }
+  function okWindow() { return WIN.ok * (pedal ? 1.1 : 1); }
+
+  // ---------- Web Audio 程序化钢琴音色 ----------
+  var FREQ = { A: 261.63, S: 293.66, D: 329.63, F: 349.23, J: 392.00, K: 440.00, L: 493.88 };
+  var actx = null, master = null;
+  function audio() {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      master = actx.createGain();
+      master.gain.value = 0.45;
+      master.connect(actx.destination);
+    }
+    if (actx.state === 'suspended') actx.resume();
+    return actx;
+  }
+  function playNote(freq) {
+    var c = audio(), t = c.currentTime;
+    var g = c.createGain();
+    g.gain.value = 0;
+    var filt = c.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(Math.min(9000, freq * 7), t);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(350, freq * 2), t + 0.6);
+    var o1 = c.createOscillator();
+    o1.type = 'triangle';
+    o1.frequency.value = freq;
+    var o2 = c.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = freq * 2;
+    o2.detune.value = 5;
+    var g2 = c.createGain();
+    g2.gain.value = 0.35;
+    o1.connect(filt);
+    o2.connect(g2);
+    g2.connect(filt);
+    filt.connect(g);
+    g.connect(master);
+    // 踏板开启时释放拖长（延音效果）
+    var rel = pedal ? 1.6 : 0.7;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.55, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.27, t + 0.18);
+    g.gain.setTargetAtTime(0.0001, t + rel, 0.12);
+    o1.start(t); o2.start(t);
+    o1.stop(t + rel + 1.8); o2.stop(t + rel + 1.8);
+  }
+
+  // ---------- 星点粒子（对象池） ----------
+  var PMAX = 200;
+  var parts = [];
+  for (var pi = 0; pi < PMAX; pi++) {
+    parts.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, size: 2, color: '#fff', rot: 0, vr: 0 });
+  }
+  var pCur = 0;
+  var PCOLORS = ['#F5D76E', '#F7F5EF', '#C9B6F5'];
+  function spawnParts(x, y, count, base) {
+    for (var i = 0; i < count; i++) {
+      var p = parts[pCur];
+      pCur = (pCur + 1) % PMAX;
+      var ang = Math.random() * Math.PI * 2;
+      var sp = 60 + Math.random() * 230;
+      p.active = true;
+      p.x = x; p.y = y;
+      p.vx = Math.cos(ang) * sp;
+      p.vy = Math.sin(ang) * sp - 70;
+      p.max = 0.45 + Math.random() * 0.5;
+      p.life = p.max;
+      p.size = 2 + Math.random() * 4;
+      p.color = Math.random() < 0.6 ? base : PCOLORS[(Math.random() * PCOLORS.length) | 0];
+      p.rot = Math.random() * Math.PI;
+      p.vr = (Math.random() - 0.5) * 7;
+    }
+  }
+  function updateParts(dt) {
+    var s = dt / 1000;
+    for (var i = 0; i < PMAX; i++) {
+      var p = parts[i];
+      if (!p.active) continue;
+      p.life -= s;
+      if (p.life <= 0) { p.active = false; continue; }
+      p.x += p.vx * s;
+      p.y += p.vy * s;
+      p.vy += 420 * s;
+      p.vx *= (1 - 0.9 * s);
+      p.rot += p.vr * s;
+    }
+  }
+  function drawParts() {
+    for (var i = 0; i < PMAX; i++) {
+      var p = parts[i];
+      if (!p.active) continue;
+      var a = p.life / p.max;
+      var s = p.size * (0.5 + a * 0.8);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 2);
+      ctx.lineTo(s * 0.45, -s * 0.45);
+      ctx.lineTo(s * 2, 0);
+      ctx.lineTo(s * 0.45, s * 0.45);
+      ctx.lineTo(0, s * 2);
+      ctx.lineTo(-s * 0.45, s * 0.45);
+      ctx.lineTo(-s * 2, 0);
+      ctx.lineTo(-s * 0.45, -s * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function layout() {
+    var kbH = Math.max(90, Math.min(H * 0.22, 170));
+    var kbY = H - kbH;
+    var pad = W * 0.06;
+    var wW = (W - pad * 2) / KEYS.length;
+    keys = KEYS.map(function (k, i) {
+      return { label: k, x: pad + i * wW, y: kbY, w: wW, h: kbH, seed: 100 + i * 17 };
+    });
+    buildSky();
+  }
+
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    layout();
+  }
+
+  window.addEventListener('resize', resize);
+
+  function keyCenter(letter) {
+    for (var i = 0; i < keys.length; i++) if (keys[i].label === letter) return keys[i];
+    return null;
+  }
+
+  // ---------- 判定 ----------
+  function applyResult(g) {
+    stats.judged++;
+    if (g === 'miss') { stats.miss++; stats.combo = 0; combo = 0; return; }
+    stats[g]++;
+    combo++;
+    stats.combo = combo;
+    if (combo > maxCombo) { maxCombo = combo; stats.maxCombo = maxCombo; }
+    var base = g === 'perfect' ? 300 : g === 'good' ? 200 : 100;
+    stats.score += base + Math.min(combo, 50) * 2;
+    comboPopAt = performance.now();
+  }
+
+  function tryHit(letter) {
+    var st = songTime();
+    var win = okWindow();
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < notes.length; i++) {
+      var n = notes[i];
+      if (n.time - st > win) break;
+      if (n.judged || n.key !== letter) continue;
+      var d = Math.abs(st - n.time);
+      if (d < bestD) { bestD = d; best = n; }
+    }
+    if (!best || bestD > win) return;
+    best.judged = true;
+
+    var scale = pedal ? 1.1 : 1;
+    var g, color;
+    if (bestD <= WIN.perfect * scale) { g = 'perfect'; color = '#F5D76E'; feedbacks.push({ text: 'PERFECT!', color: color, born: performance.now() }); }
+    else if (bestD <= WIN.good * scale) { g = 'good'; color = '#C9B6F5'; feedbacks.push({ text: 'GOOD', color: color, born: performance.now() }); }
+    else { g = 'ok'; color = '#9db6d8'; feedbacks.push({ text: 'OK', color: color, born: performance.now() }); }
+    applyResult(g);
+
+    playNote(FREQ[letter]);
+    var k = keyCenter(letter);
+    spawnParts(k.x + k.w / 2, keys[0].y - 16, g === 'perfect' ? 22 : 12, color);
+  }
+
+  function updateMisses(st) {
+    var now = performance.now();
+    for (var i = 0; i < notes.length; i++) {
+      var n = notes[i];
+      if (!n.judged && st > n.time + okWindow()) {
+        n.judged = true;
+        feedbacks.push({ text: 'MISS', color: '#e26d5a', born: now });
+        applyResult('miss');
+      }
+    }
+    // 谱面结束 → 结算面板
+    var last = CHART.notes[CHART.notes.length - 1].time;
+    if (st > last + 2000) {
+      state = 'result';
+      var acc = stats.judged ? (stats.perfect + stats.good * 0.72 + stats.ok * 0.45) / stats.judged : 1;
+      resultData = {
+        acc: acc,
+        rating: acc >= 0.95 && stats.miss === 0 ? 'S' : acc >= 0.85 ? 'A' : acc >= 0.70 ? 'B' : 'C'
+      };
+    }
+  }
+  var resultData = { acc: 1, rating: 'C' };
+
+  function restart() {
+    resetChart();
+    stats = newStats();
+    combo = 0; maxCombo = 0;
+    feedbacks = [];
+    pedal = false;
+    state = 'play';
+  }
+
+  // ---------- 输入 ----------
+  window.addEventListener('keydown', function (e) {
+    if (e.repeat) return;
+    var k = e.key.toLowerCase();
+    if (k === ' ') {
+      e.preventDefault();
+      if (state === 'result') restart();
+      else pedal = true;
+      return;
+    }
+    var ku = e.key.toUpperCase();
+    if (KEYS.indexOf(ku) >= 0) {
+      if (state === 'play') { pressed.add(ku); tryHit(ku); }
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.key === ' ') { pedal = false; return; }
+    pressed.delete(e.key.toUpperCase());
+  });
+  canvas.addEventListener('pointerdown', function () {
+    if (state === 'result') restart();
+  });
+
+  // ---------- 结算面板（canvas 手绘风） ----------
+  function drawResult(t) {
+    var pw = Math.min(430, W * 0.86), ph = 350;
+    var px = (W - pw) / 2, py = (H - ph) / 2 - 20;
+    ctx.fillStyle = 'rgba(247,245,239,0.95)';
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = '#1B3A6B';
+    ctx.lineWidth = 3;
+    jitterRect(px, py, pw, ph, 501, 2);
+
+    handText('结算', px + pw / 2, py + 42, 26, '#1B3A6B', 502, 'center');
+    // 评级大字
+    handText(resultData.rating, px + pw / 2, py + 122, 64, '#F5D76E', 503, 'center');
+
+    var rows = [
+      ['分数', String(stats.score)],
+      ['最大连击', String(maxCombo)],
+      ['PERFECT', String(stats.perfect)],
+      ['GOOD', String(stats.good)],
+      ['OK', String(stats.ok)],
+      ['MISS', String(stats.miss)],
+      ['准确率', (resultData.acc * 100).toFixed(1) + '%']
+    ];
+    ctx.font = '15px "Segoe Print","Microsoft YaHei",sans-serif';
+    for (var i = 0; i < rows.length; i++) {
+      var ry = py + 156 + i * 24;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#1B3A6B';
+      ctx.fillText(rows[i][0], px + 46, ry);
+      ctx.textAlign = 'right';
+      ctx.font = 'bold 15px "Segoe Print",sans-serif';
+      ctx.fillText(rows[i][1], px + pw - 46, ry);
+      ctx.font = '15px "Segoe Print","Microsoft YaHei",sans-serif';
+    }
+    handText('空格 / 点击 再来一次', px + pw / 2, py + ph - 18, 14, '#2E6DA4', 504, 'center');
+  }
+
+  // ---------- Ped. 踏板标识 ----------
+  function drawPedal() {
+    var x = 22, y = keys[0].y - 34;
+    if (pedal) {
+      ctx.fillStyle = 'rgba(121,196,127,0.25)';
+      ctx.beginPath();
+      ctx.arc(x + 24, y - 8, 30, 0, 7);
+      ctx.fill();
+    }
+    handText('Ped.', x, y, 22, pedal ? '#a5e8aa' : '#79c47f', 31);
+    ctx.strokeStyle = pedal ? '#a5e8aa' : '#79c47f';
+    ctx.lineWidth = 2;
+    jitterRect(x - 4, y + 4, 58, 12, 32, 1.2);
+  }
+
+  var lastNow = 0;
+  function draw(t) {
+    requestAnimationFrame(draw);
+    var now = performance.now();
+    var dt = Math.min(50, now - lastNow || 16);
+    lastNow = now;
+
+    // 星夜背景：渐变 + 波纹 + 涡旋动画 + 星星
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#0c1e40');
+    g.addColorStop(0.5, '#1B3A6B');
+    g.addColorStop(0.8, '#2E6DA4');
+    g.addColorStop(1, '#b9a94e');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    drawBands(t);
+    drawSwirls(t);
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      var a = 0.35 + 0.4 * Math.sin(t * 1.5 + s.p);
+      ctx.fillStyle = 'rgba(245,215,110,' + a.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(s.x * W, s.y * H, s.r, 0, 7);
+      ctx.fill();
+    }
+
+    // 踏板泛黄滤镜
+    if (pedal && state === 'play') {
+      ctx.fillStyle = 'rgba(245,215,110,0.07)';
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    var judgeY = keys[0].y - 16;
+
+    if (state === 'play') {
+      var st = songTime();
+
+      // 判定线：手绘抖动 + 光晕
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(245,215,110,0.30)';
+      ctx.lineWidth = 8;
+      jitterLine(W * 0.05 - 12, judgeY, W * 0.95 + 12, judgeY, 6, 2);
+      ctx.strokeStyle = '#F7F5EF';
+      ctx.lineWidth = 3;
+      jitterLine(W * 0.05 - 12, judgeY, W * 0.95 + 12, judgeY, 5, 2);
+
+      // 音符下落（手绘抖动圆角块）
+      updateMisses(st);
+      var speed = (judgeY + 60) / TRAVEL_MS;
+      for (var j = 0; j < notes.length; j++) {
+        var n = notes[j];
+        if (n.judged) continue;
+        var yTop = judgeY - (n.time - st) * speed - NOTE_H / 2;
+        if (yTop < -NOTE_H || yTop > judgeY + 60) continue;
+        var k = keyCenter(n.key);
+        if (!k) continue;
+        ctx.fillStyle = '#C9B6F5';
+        jitterRoundRect(k.x + k.w * 0.15, yTop, k.w * 0.7, NOTE_H, 7, n.seed, 1.4);
+        ctx.fill();
+        ctx.strokeStyle = '#141a26';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // HUD：分数 + Combo
+      handText('SCORE', 18, 32, 15, '#F7F5EF', 11);
+      handText(String(stats.score).padStart(7, '0'), 18, 60, 26, '#F5D76E', 12);
+      if (combo > 0) {
+        var pop = Math.max(0, 1 - (now - comboPopAt) / 200);
+        ctx.save();
+        ctx.translate(20, 96);
+        ctx.scale(1 + 0.25 * pop, 1 + 0.25 * pop);
+        handText(combo + ' COMBO', 0, 0, 22, '#C9B6F5', 13);
+        ctx.restore();
+        ctx.font = 'bold 13px "Segoe Print",sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(247,245,239,0.75)';
+        ctx.fillText('MAX ' + maxCombo, 22, 116);
+      }
+    }
+
+    // 钢琴键（手绘抖动边框）
+    for (var m = 0; m < keys.length; m++) {
+      var kk = keys[m];
+      var down = pressed.has(kk.label);
+      var ky = kk.y + (down ? 2 : 0);
+      var kh = kk.h - (down ? 2 : 0);
+      var kg = ctx.createLinearGradient(0, kk.y, 0, kk.y + kk.h);
+      kg.addColorStop(0, '#fdfcf8');
+      kg.addColorStop(1, '#dcd6c4');
+      ctx.fillStyle = kg;
+      ctx.fillRect(kk.x, ky, kk.w, kh);
+      if (down) {
+        ctx.fillStyle = 'rgba(245,215,110,0.45)';
+        ctx.fillRect(kk.x, ky, kk.w, kh);
+      }
+      ctx.strokeStyle = '#141a26';
+      ctx.lineWidth = 2;
+      jitterRect(kk.x, ky, kk.w, kh, kk.seed, 1.2);
+      ctx.fillStyle = down ? '#7a5b00' : 'rgba(27,58,107,0.8)';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(kk.label, kk.x + kk.w / 2, ky + kk.h - 14);
+    }
+
+    // 粒子
+    updateParts(dt);
+    drawParts();
+
+    if (state === 'play') {
+      drawPedal();
+
+      // 判定弹字
+      feedbacks = feedbacks.filter(function (f) { return now - f.born < 700; });
+      for (var b = 0; b < feedbacks.length; b++) {
+        var f = feedbacks[b];
+        var age = (now - f.born) / 700;
+        var scale = age < 0.15 ? 1 + 0.3 * (age / 0.15) : 1.3 - 0.3 * age;
+        ctx.save();
+        ctx.globalAlpha = 1 - age * age;
+        ctx.font = 'bold ' + (44 * scale) + 'px "Segoe Print","Comic Sans MS",sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 7;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(20,26,38,0.9)';
+        var fy = H * 0.35 - age * 26;
+        ctx.strokeText(f.text, W / 2, fy);
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, W / 2, fy);
+        ctx.restore();
+      }
+    } else {
+      drawResult(t);
+    }
+  }
+
+  resize();
+  resetChart();
+  requestAnimationFrame(function (n) { lastNow = n; draw(n / 1000); });
+})();
+</script>
+</body>
+</html>
