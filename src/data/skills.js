@@ -339,6 +339,14 @@ export const SKILLS = [
     levels: [{ xpPct: 15 }, { xpPct: 20 }, { xpPct: 25 }],
   },
   {
+    id: "rapidCombo",
+    type: "passive",
+    rolePool: "general",
+    icon: "#ffee58",
+    symbol: "»",
+    levels: [{ attackSpeedPct: 12 }, { attackSpeedPct: 24 }, { attackSpeedPct: 36 }],
+  },
+  {
     id: "dragonFlame",
     type: "passive",
     rolePool: "boss",

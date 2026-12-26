@@ -139,7 +139,7 @@ export class Summon {
       (ctx.summonDmgMul || 1) *
       (1 + bondSum(this.mirror, "damagePercent") / 100);
     const critChance = bondSum(this.mirror, "critRate");
-    const cd = this.cooldown / (this.weak ? this.weak.speedMul : 1);
+    const cd = (ctx.cooldown ?? this.cooldown) / (this.weak ? this.weak.speedMul : 1);
     let target = null;
     let best = Infinity;
     for (const e of ctx.enemies) {

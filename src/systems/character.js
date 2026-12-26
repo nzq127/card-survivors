@@ -4,6 +4,7 @@ import { t } from "../data/zh-CN.js";
 import { makeFloater } from "../entities/floater.js";
 import { Summon } from "../entities/summon.js";
 import { fxTier, fxEnabled, spawnHitSparks, spawnCritFlash, spawnBurstFx } from "./fx.js";
+import { sfx } from "./audio.js";
 
 export function makeSummon(player, skills, bonds = [], life = undefined) {
   const cfg = CHARACTER_SKILL_CONFIG.summon;
@@ -83,25 +84,20 @@ export function triggerCharacterSkill(ctx) {
     const chosen = within.slice(0, maxChain);
     if (chosen.length === 0) return { status: "noTarget" };
     const points = [{ x: p.x, y: p.y }].concat(chosen.map((e) => ({ x: e.x, y: e.y })));
-    for (const e of chosen) {
-      const roll = ctx.rollAttack(base * cfg.damageMul);
-      ctx.damage(e, roll.dmg, roll.crit, fxLevel, "chainLightning");
-      if (fxEnabled()) {
-        spawnHitSparks(ctx.particles, e.x, e.y, fxTier(fxLevel, !!e.affix), cfg.color);
-        if (roll.crit) spawnCritFlash(ctx.particles, e.x, e.y);
-      }
-    }
-    if (fxEnabled()) {
-      ctx.effects.push({
-        kind: "chainArc",
-        points,
-        life: cfg.arcLife,
-        maxLife: cfg.arcLife,
-        color: cfg.color,
-        fxLevel,
-      });
-    }
+    const rolls = chosen.map((e) => ctx.rollAttack(base * cfg.damageMul));
+    p.chainQueue = {
+      targets: chosen,
+      points,
+      rolls,
+      damageFn: ctx.damage,
+      idx: 0,
+      timer: 0,
+      fxLevel,
+      color: cfg.color,
+      fx: cfg.chainFx,
+    };
     p.charSkillCd = cfg.cooldown * (cfg.levelCdMul[lvIdx] || 1);
+    sfx("zap");
     return { status: "ok", targets: chosen.length };
   }
   if (ch.activeSkill === "bloodBattle") {
@@ -136,11 +132,69 @@ export function triggerCharacterSkill(ctx) {
   return { status: "none" };
 }
 
+export function updateChainQueue(host, dt) {
+  const p = host.player;
+  const q = p.chainQueue;
+  if (!q) return;
+  q.timer -= dt;
+  if (q.timer > 0) return;
+  const i = q.idx;
+  if (i >= q.targets.length) {
+    p.chainQueue = null;
+    return;
+  }
+  const e = q.targets[i];
+  const roll = q.rolls[i];
+  const fx = q.fx;
+  const decay = Math.pow(fx.decay, i);
+  if (e.alive && q.damageFn) q.damageFn(e, roll.dmg, roll.crit, q.fxLevel, "chainLightning");
+  if (e.alive) e.hitFlash = 0.14;
+  if (fxEnabled()) {
+    host.effects.push({
+      kind: "chainSeg",
+      from: q.points[i],
+      to: q.points[i + 1],
+      life: fx.segLife,
+      maxLife: fx.segLife,
+      color: q.color,
+      width: (2 + q.fxLevel) * decay,
+      alpha: decay,
+      segments: fx.segments,
+      jitter: fx.jitter,
+      index: i,
+    });
+    host.effects.push({
+      kind: "shockwave",
+      x: q.points[i + 1].x,
+      y: q.points[i + 1].y,
+      radius: fx.burstRadius,
+      life: 0.22,
+      maxLife: 0.22,
+      color: q.color,
+    });
+  }
+  if (roll.crit && e.alive) {
+    makeFloater(host.floaters, e.x, e.y - (e.radius ?? 12), t("floater.crit", { v: roll.dmg }), {
+      color: q.color,
+      size: 21,
+      life: 0.9,
+      outline: q.color,
+    });
+  }
+  sfx("zap");
+  q.idx += 1;
+  q.timer += fx.jumpDelay;
+}
+
 export function summonContext(player, skills) {
   const lv = skills.exclusiveLevel() || 1;
   const sk = skillById(skills.exclusiveId());
-  return {
+  const ctx = {
     dmgBase: sk ? sk.levels[lv - 1].damage : 10,
     skillId: skills.exclusiveId(),
   };
+  if (skills.exclusiveId() === "elfBow" && sk && sk.levels[lv - 1]) {
+    ctx.cooldown = sk.levels[lv - 1].cooldown;
+  }
+  return ctx;
 }

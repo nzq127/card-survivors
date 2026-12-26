@@ -1032,3 +1032,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] mirror 持久化库并在恢复时带回；旧档 levels 可回收；裸 mirror 报 lost 并飘字提示
   - [x] node --test 383/383 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：当前技能池共 37 个非专属技能，「60 个不同技能」以全量 37 个验证（容量无上限由代码无分支+滚动无硬上限保证，后续加技能无需改逻辑）；事件/任务奖励系统不存在，现有来源已全部覆盖；装配入口为拾取装配提示与显式 tryEquip，面板库内单击按本条要求改为只读。
+
+## 48. 连锁闪电特效强化 + 天赋随等级升阶 + 急速连击（2026-12-26 追加）
+### 第 1 阶段：纯加法三项
+- 范围：①连锁闪电逐段可见：触发后不再一帧结算，改为 player.chainQueue 逐跳延迟传播（chainFx.jumpDelay），每跳生成折线电弧 chainSeg（fx.drawChainSeg 带抖动折线+拖尾残影）、落点光爆 shockwave、目标受击闪白 hitFlash、电火花、伤害飘字，暴击飘字放大并加电光描边（floater outline 新选项），链身亮度/粗细按跳跃序号 decay 递减，每跳 zap 音效；参数全部走 CHARACTER_SKILL_CONFIG.chainLightning.chainFx 配置表，特效降级只减粒子数不关闪电链与飘字。②天赋随角色等级升阶：TALENT_TIERS=[1,5,15]，exclusiveLevel 改为 talentTierFor(player.level) 派生（1~4→Lv.1、5~14→Lv.2、15+→Lv.3，上限 3），不占普通槽不可卸下；applyAll/syncTalentLevel 同步 levels[talentId]；三角色天赋（法球/手刀/弓箭）伤害、频率、弹体/攻击次数随档位真实提升（levels 数组）；精灵升阶同时提升召唤物弓箭伤害与频率（summonContext 增 cooldown 覆盖，summon.js 用 ctx.cooldown），召唤物继承等级恒为 1 不变；升到 5/15 级播放全屏中文公告「天赋进阶：XX Lv.N」+进阶特效（game.talentBanner + 粒子）；旧存档残留天赋等级按当前角色等级重算钳制并启动提示「天赋等级已同步」。③新增通用池被动「急速连击」rapidCombo：每级 +12% 攻速（12/24/36），STAT_KEYS 增 attackSpeedPct → player.stats.atkSpeedMul，scene/combat 两处武器计时（含天赋平A、1~6 槽武器、光环 tick）除以 atkSpeedMul，叠加方式走 ATTACK_SPEED_CONFIG（乘算，与 windwalker/bloodRage 一致），不改变角色技能冷却；进入三池（ROLE_POOLS.general）均可抽取，同名叠加至 3 级，悬停显示当前加成与下一级预览。
+- 根因：旧连锁闪电一帧内对全部目标结算+单一 chainArc，过程不可见、无落点/闪白/描边；旧天赋等级靠 levelUpExclusive 每次升级 +1（且地牢模式从不同步），与角色等级档位脱钩、旧存档残留高水位；攻速无统一乘数入口。
+- 文件：`src/config.js`（TALENT_TIERS/talentTierFor/ATTACK_SPEED_CONFIG/chainFx/ROLE_POOLS.general 增 rapidCombo）、`src/data/skills.js`（rapidCombo）、`src/systems/skills.js`（STAT_KEYS+attackSpeedPct、exclusiveLevel 派生、syncTalentLevel、levelUpExclusive→sync、applyAll 同步天赋）、`src/systems/character.js`（chainQueue+updateChainQueue、summonContext cooldown 覆盖、zap 音效）、`src/entities/summon.js`（ctx.cooldown）、`src/entities/floater.js`（outline）、`src/entities/player.js`（atkSpeedMul）、`src/systems/fx.js`（drawChainSeg）、`src/systems/audio.js`（zap）、`src/systems/combat.js`（攻速计时、hitFlash 衰减、chainSeg 渲染、updateChainQueue 调用）、`src/dungeon/scene.js`（updateChainQueue、hitFlash 衰减+闪白渲染、chainSeg 渲染、攻速计时、升级天赋同步+公告）、`src/game.js`（talentBanner+渲染+tick、announceTalentAdvance、启动天赋同步提示、updateGems 公告、updateChainQueue 调用）、`src/data/zh-CN.js`（talentAdvance/talentSynced/rapidCombo）、`tests/talent-chain-speed.test.mjs`（新增 9 条）、`tests/characters.test.mjs`/`tests/summon-design.test.mjs`/`tests/skill-zones.test.mjs`（适配天赋档位新模型）。
+- 验收清单：
+  - [x] 法师 4→5 级天赋升 Lv.2、14→15 级升 Lv.3，伤害/频率/弹体数真实提升；三角色均适用
+  - [x] 连锁闪电每段跳跃生成特效实体（chainSeg 逐跳、延迟传播、一帧不结算、亮度粗细递减、落点光爆、闪白、暴击描边飘字、zap 音效）
+  - [x] 精灵升阶提升召唤物弓箭伤害与频率，召唤物继承等级恒 1
+  - [x] 旧存档残留天赋等级钳制到档位并启动提示「天赋等级已同步」
+  - [x] 急速连击可升 3 级、攻速 +36%、武器攻击间隔真实缩短（/1.36）、角色技能冷却不变、三池可抽取
+  - [x] node --test 392/392 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：连锁闪电命中 Boss 时走 applyHit 的 Boss 路径（伤害正确），但 hitFlash 闪白渲染仅接入普通怪物 drawMonster，Boss 不闪白；幸存（playing）模式敌人闪白衰减已接入但渲染未加白色覆盖层（主模式地牢已接入）；天赋档位为派生值，旧存档的手动天赋等级在启动同步时被钳制（符合「禁止高于档位残留」）；急速连击只压缩武器/光环攻击间隔，不压缩触发类技能内部冷却与角色主动技冷却。

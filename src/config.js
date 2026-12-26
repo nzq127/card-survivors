@@ -240,6 +240,20 @@ export const COMBAT_CONFIG = {
   hintCd: 1.6,
 };
 
+export const TALENT_TIERS = [1, 5, 15];
+
+export const ATTACK_SPEED_CONFIG = {
+  stackMode: "multiplicative",
+};
+
+export function talentTierFor(level) {
+  let tier = 1;
+  for (let i = 0; i < TALENT_TIERS.length; i++) {
+    if ((level ?? 1) >= TALENT_TIERS[i]) tier = i + 1;
+  }
+  return tier;
+}
+
 export const BOSS_INTRO_CONFIG = {
   perLine: 1.8,
   dimAlpha: 0.55,
@@ -690,7 +704,7 @@ export const ROLE_POOLS = {
   mage: ["arcaneOverload", "frostNova", "manaSiphon", "mirrorImage", "chainAmplify", "annihilationCollapse"],
   melee: ["whirlwindSlash", "shieldCounter", "warCry", "bloodRage", "leapStrike", "unbreakable"],
   nature: ["brambleBind", "vineGrowth", "beastLeader", "moonBlessing", "natureWrath", "windwalker"],
-  general: ["boots", "greedy", "lucky", "hunterInstinct", "spareMagazine", "scholarNotes"],
+  general: ["boots", "greedy", "lucky", "hunterInstinct", "spareMagazine", "scholarNotes", "rapidCombo"],
   boss: ["dragonFlame", "dragonScale", "dragonStep"],
 };
 
@@ -729,6 +743,15 @@ export const CHARACTER_SKILL_CONFIG = {
     color: "#81d4fa",
     levelMul: [1, 1.2, 1.45],
     levelCdMul: [1, 0.9, 0.8],
+    chainFx: {
+      jumpDelay: 0.085,
+      segments: 7,
+      jitter: 13,
+      decay: 0.8,
+      segLife: 0.3,
+      trailLife: 0.22,
+      burstRadius: 26,
+    },
   },
   bloodBattle: {
     cooldown: 12,

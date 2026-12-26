@@ -49,6 +49,7 @@ export class Player {
       xpMul: 1 + (ss.xpPct || 0) / 100,
       summonDmgMul: 1 + (ss.summonDmgPct || 0) / 100,
       summonSpeedMul: 1 + (ss.summonSpeedPct || 0) / 100,
+      atkSpeedMul: 1 + (ss.attackSpeedPct || 0) / 100,
       armorSlots: ch ? ch.stats.armorSlots : 6,
       skillSlots: SKILL_CONFIG.slotCount,
     };

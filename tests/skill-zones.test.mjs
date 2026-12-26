@@ -150,7 +150,7 @@ test("legacy basic-attack-in-slot migrates to talent keeping level", () => {
   assert.equal(skills.slots[0], null);
   skills.setCharacter("mage");
   assert.equal(skills.talentId, "mageOrb");
-  assert.equal(skills.exclusiveLevel(), 2);
+  assert.equal(skills.exclusiveLevel(), 1);
   assert.ok(!skills.slots.includes("mageOrb"));
   assert.equal(player.weapons[0].def.id, "mageOrb");
 });

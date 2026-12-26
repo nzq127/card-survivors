@@ -195,14 +195,14 @@ test("high-speed move does not tunnel and records rollback", () => {
   assert.equal(scene.moveInfo.rollback, true);
 });
 
-test("legacy elf bow in normal slot migrates to talent with level kept", () => {
+test("legacy elf bow in normal slot migrates to talent", () => {
   const player = new Player();
   const skills = new SkillSystem(player);
   skills.slots[0] = "elfBow";
   skills.levels["elfBow"] = 2;
   assert.equal(skills.migrateLegacy(), true);
   assert.equal(skills.talentId, "elfBow");
-  assert.equal(skills.exclusiveLevel(), 2);
+  assert.equal(skills.exclusiveLevel(), 1);
   assert.equal(skills.slots[0], null);
 });
 

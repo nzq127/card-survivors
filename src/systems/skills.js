@@ -1,5 +1,5 @@
 import { SKILLS, skillById } from "../data/skills.js";
-import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY } from "../config.js";
+import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY, talentTierFor } from "../config.js";
 import { saveSkillMirror, loadSkillMirror } from "../core/storage.js";
 
 const STAT_KEYS = new Set([
@@ -12,6 +12,7 @@ const STAT_KEYS = new Set([
   "xpPct",
   "summonDmgPct",
   "summonSpeedPct",
+  "attackSpeedPct",
 ]);
 
 export class SkillSystem {
@@ -118,17 +119,22 @@ export class SkillSystem {
   }
 
   exclusiveLevel() {
-    return this.talentId ? this.levels[this.talentId] ?? 1 : 0;
+    if (!this.talentId) return 0;
+    return talentTierFor(this.player.level ?? 1);
+  }
+
+  syncTalentLevel() {
+    if (!this.talentId) return null;
+    const tier = talentTierFor(this.player.level ?? 1);
+    const prev = this.levels[this.talentId] ?? 1;
+    if (tier === prev) return null;
+    this.levels[this.talentId] = tier;
+    this.applyAll();
+    return { skillId: this.talentId, level: tier, up: tier > prev };
   }
 
   levelUpExclusive(ups = 1) {
-    const id = this.talentId;
-    if (!id) return null;
-    const cur = this.levels[id] ?? 1;
-    if (cur >= SKILL_CONFIG.maxLevel) return null;
-    this.levels[id] = Math.min(SKILL_CONFIG.maxLevel, cur + ups);
-    this.applyAll();
-    return { skillId: id, level: this.levels[id] };
+    return this.syncTalentLevel();
   }
 
   on(fn) {
@@ -428,6 +434,9 @@ export class SkillSystem {
   }
 
   applyAll() {
+    if (this.talentId) {
+      this.levels[this.talentId] = talentTierFor(this.player.level ?? 1);
+    }
     const timers = new Map();
     for (const w of this.player.weapons) timers.set(w.def.id, w.timer);
     const weapons = this.charId ? [] : [{ def: BASIC_WEAPON, timer: timers.get("basic") ?? 0 }];

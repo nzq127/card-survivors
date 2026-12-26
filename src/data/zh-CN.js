@@ -295,6 +295,8 @@ const TEXT = {
     libraryCount: "已解锁技能 {n}",
     libraryEmpty: "暂无已解锁技能",
     libraryLost: "部分历史技能数据已丢失",
+    talentAdvance: "天赋进阶：{name} Lv.{level}",
+    talentSynced: "天赋等级已同步",
     equippedTitle: "当前装配（6 槽）",
     equippedEmpty: "未装配技能",
     got: "已获得技能：{name}（{level}级）",
@@ -349,6 +351,7 @@ const TEXT = {
     warriorSlash: { name: "手刀", desc: "战士专属近战自动攻击", levels: { 1: "近身手刀，伤害 14", 2: "伤害 19，弧面更宽", 3: "伤害 26，弧面更大" } },
     elfBow: { name: "弓箭", desc: "精灵召唤物的远程自动攻击", levels: { 1: "召唤物弓箭，伤害 10", 2: "伤害 14，射速更快", 3: "伤害 19，射程更远" } },
     chainLightning: { name: "连锁闪电", desc: "大范围释放，必定连锁至多 3 个目标，吃暴击加成" },
+    rapidCombo: { name: "急速连击", desc: "提升整体攻击频率，压缩天赋平A与技能攻击间隔", levels: { 1: "攻击速度 +12%", 2: "攻击速度 +24%", 3: "攻击速度 +36%" } },
     arcaneOverload: {
       name: "奥术过载",
       desc: "法球命中叠加奥术层，满层引爆范围伤害",

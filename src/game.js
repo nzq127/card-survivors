@@ -14,10 +14,10 @@ import { Spawner } from "./systems/spawner.js";
 import { SkillSystem } from "./systems/skills.js";
 import { updateWeapons, updateEnemies, updateProjectiles, updateEffects, drawEffects, calcDamage, damageEnemy } from "./systems/combat.js";
 import { computeAttack } from "./dungeon/equipment-effects.js";
-import { triggerCharacterSkill, makeSummon, exclusiveDamage, updateCharacterTimers, summonContext } from "./systems/character.js";
+import { triggerCharacterSkill, makeSummon, exclusiveDamage, updateCharacterTimers, summonContext, updateChainQueue } from "./systems/character.js";
 import { drawSummon, Summon } from "./entities/summon.js";
 import { updateSkillEffects, drawZones } from "./systems/skill-effects.js";
-import { fxDegraded } from "./systems/fx.js";
+import { fxDegraded, fxEnabled, fxTier, spawnBurstFx } from "./systems/fx.js";
 import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
@@ -47,6 +47,8 @@ export class Game {
     this.equipmentCleanNotice = false;
     this.characterId = loadCharacter();
     this.libraryLossNotice = false;
+    this.talentSyncNotice = false;
+    this.talentBanner = null;
     this.libScroll = 0;
     this.resetRun();
     if (this.characterId) {
@@ -55,6 +57,10 @@ export class Game {
       const mirror = loadSkillMirror();
       if (mirror && mirror.charId === this.characterId) {
         this.skills.restoreSlots(mirror);
+        if (mirror.levels && this.skills.talentId && typeof mirror.levels[this.skills.talentId] === "number") {
+          this.skills.levels[this.skills.talentId] = mirror.levels[this.skills.talentId];
+        }
+        if (this.skills.syncTalentLevel()) this.talentSyncNotice = true;
         if (this.skills.restoreReport && this.skills.restoreReport.lost) this.libraryLossNotice = true;
       }
       this.state = "menu";
@@ -96,6 +102,7 @@ export class Game {
     this.fxHitStopCd = 0;
     this.fxUltCd = {};
     this.libScroll = 0;
+    this.talentBanner = null;
     this.combatLastHit = -1e9;
     this.combatLastAttack = -1e9;
     this.combatActive = false;
@@ -187,6 +194,14 @@ export class Game {
       });
       this.libraryLossNotice = false;
     }
+    if (this.talentSyncNotice) {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 60, t("skill.talentSynced"), {
+        color: "#81d4fa",
+        size: 16,
+        life: 2.0,
+      });
+      this.talentSyncNotice = false;
+    }
   }
 
   gameOver() {
@@ -211,6 +226,7 @@ export class Game {
   update(dt) {
     Input.updateMove();
     noteFrame(dt);
+    this.tickTalentBanner(dt);
     if (Input.muted !== this.lastMuted) {
       this.lastMuted = Input.muted;
       makeFloater(this.floaters, this.player.x, this.player.y - 50, t(Input.muted ? "hud.muted" : "hud.unmuted"), {
@@ -407,6 +423,7 @@ export class Game {
       for (const s of this.summons) s.weak = { time: w.duration, dmgMul: w.dmgMul, speedMul: w.speedMul };
     }
     updateSkillEffects(this.skillHost(), dt);
+    updateChainQueue(this.skillHost(), dt);
     this.updateSummons(dt);
     this.updateGems(dt);
     updateFloaters(this.floaters, dt);
@@ -423,6 +440,38 @@ export class Game {
 
   floaterList() {
     return this.dungeonMode && this.scene ? this.scene.floaters : this.floaters;
+  }
+
+  announceTalentAdvance(adv) {
+    const name = t(`skill.${adv.skillId}.name`);
+    this.talentBanner = { text: t("skill.talentAdvance", { name, level: adv.level }), life: 2.4, maxLife: 2.4, color: "#81d4fa" };
+    const particles = this.dungeonMode && this.scene ? this.scene.particles : this.particles;
+    if (fxEnabled()) spawnBurstFx(particles, this.player.x, this.player.y - 20, fxTier(adv.level, false));
+    sfx("levelup");
+  }
+
+  tickTalentBanner(dt) {
+    if (!this.talentBanner) return;
+    this.talentBanner.life -= dt;
+    if (this.talentBanner.life <= 0) this.talentBanner = null;
+  }
+
+  drawTalentBanner(ctx) {
+    const b = this.talentBanner;
+    if (!b) return;
+    const k = b.life / b.maxLife;
+    const alpha = k > 0.85 ? (1 - k) / 0.15 : k < 0.3 ? k / 0.3 : 1;
+    ctx.globalAlpha = 0.9 * alpha;
+    ctx.fillStyle = "rgba(8,10,16,0.6)";
+    ctx.fillRect(0, 150, VIEW_W, 84);
+    ctx.fillStyle = b.color;
+    ctx.font = `bold 30px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(b.text, VIEW_W / 2, 192);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.globalAlpha = 1;
   }
 
   skillHost() {
@@ -762,6 +811,7 @@ export class Game {
               size: 16,
               life: 1.6,
             });
+            if (up.up) this.announceTalentAdvance(up);
           }
           sfx("levelup");
         }
@@ -948,6 +998,7 @@ export class Game {
       if (this.state === "cardSelect") drawCardSelect(ctx, this);
       else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
       else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);
+      this.drawTalentBanner(ctx);
       if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
       return;
     }
@@ -958,6 +1009,7 @@ export class Game {
     else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
     else if (this.state === "paused") drawPause(ctx, this.skills);
     else if (this.state === "over") drawResult(ctx, this);
+    this.drawTalentBanner(ctx);
     if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
   }
 

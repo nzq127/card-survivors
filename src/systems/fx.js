@@ -78,6 +78,39 @@ export function drawChainArc(ctx, e, cam) {
   ctx.globalAlpha = 1;
 }
 
+function strokeChainJitter(ctx, e, cam, jitterScale) {
+  const dx = e.to.x - e.from.x;
+  const dy = e.to.y - e.from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const segments = e.segments || 6;
+  const jitter = (e.jitter || 12) * jitterScale;
+  ctx.beginPath();
+  ctx.moveTo(cam.sx(e.from.x), cam.sy(e.from.y));
+  for (let i = 1; i < segments; i++) {
+    const k = i / segments;
+    const off = (i % 2 === 0 ? 1 : -1) * jitter * (0.45 + 0.55 * Math.sin(i * 2.7 + e.index * 1.3));
+    ctx.lineTo(cam.sx(e.from.x + dx * k + nx * off), cam.sy(e.from.y + dy * k + ny * off));
+  }
+  ctx.lineTo(cam.sx(e.to.x), cam.sy(e.to.y));
+  ctx.stroke();
+}
+
+export function drawChainSeg(ctx, e, cam) {
+  const a = Math.max(0, e.life / e.maxLife);
+  const alpha = (e.alpha ?? 1) * a;
+  ctx.lineCap = "round";
+  ctx.globalAlpha = alpha * 0.3;
+  ctx.strokeStyle = e.color;
+  ctx.lineWidth = (e.width || 3) * 2.4;
+  strokeChainJitter(ctx, e, cam, 0.6);
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = e.width || 3;
+  strokeChainJitter(ctx, e, cam, 1);
+  ctx.globalAlpha = 1;
+}
+
 export function fxParticleCount(base) {
   const scale = FX_CONFIG.particleScale[fxQuality()] ?? 1;
   return Math.max(1, Math.round(base * scale));

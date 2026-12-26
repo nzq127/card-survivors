@@ -23,6 +23,7 @@ import {
   floaterSize,
   playUltimateFloater,
   drawChainArc,
+  drawChainSeg,
 } from "./fx.js";
 
 function dist2(a, b) {
@@ -113,7 +114,7 @@ export function updateWeapons(game, dt) {
     const def = w.def;
     const par = def.params;
     if (def.behavior === "aura") {
-      w.timer = par.tick * p.stats.cdMul;
+      w.timer = (par.tick * p.stats.cdMul) / (p.stats.atkSpeedMul || 1);
       const lvl = fxLevelOf(def);
       const tier = fxTier(lvl, false);
       let hitAny = false;
@@ -136,7 +137,7 @@ export function updateWeapons(game, dt) {
     if (!target) continue;
     const windFx = (game.skills && game.skills.activeEffects && game.skills.activeEffects.windwalker) || null;
     const windMul = 1 / (1 + (windFx ? Math.min(p.windStacks || 0, windFx.maxStacks) * windFx.speedPerStack : 0) / 100);
-    w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul;
+    w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul / (p.stats.atkSpeedMul || 1);
     p.attackAnim = PLAYER_ART.attackTime;
     const magFx = (game.skills && game.skills.activeEffects && game.skills.activeEffects.spareMagazine) || null;
     if (magFx && Math.random() < magFx.chance) {
@@ -265,6 +266,7 @@ export function updateEnemies(game, dt) {
   const p = game.player;
   for (const e of game.enemies) {
     if (!e.alive) continue;
+    if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
     if (e.burnUntil !== undefined && game.elapsed < e.burnUntil) {
       e.hp -= e.burnDps * dt;
       if (e.hp <= 0) {
@@ -377,6 +379,8 @@ export function drawEffects(ctx, list, cam) {
       ctx.globalAlpha = 1;
     } else if (e.kind === "chainArc") {
       drawChainArc(ctx, e, cam);
+    } else if (e.kind === "chainSeg") {
+      drawChainSeg(ctx, e, cam);
     } else if (e.kind === "stuckArrow") {
       ctx.globalAlpha = a;
       ctx.strokeStyle = "#eceff1";

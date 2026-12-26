@@ -11,6 +11,7 @@ export function makeFloater(list, x, y, text, opts = {}) {
     color: opts.color ?? "#ffffff",
     size: opts.size ?? 16,
     vy: opts.vy ?? -40,
+    outline: opts.outline ?? null,
     alive: true,
   });
 }
@@ -32,8 +33,13 @@ export function drawFloaters(ctx, list, cam) {
   ctx.textBaseline = "middle";
   for (const f of list) {
     ctx.globalAlpha = Math.max(0, f.life / f.maxLife);
-    ctx.fillStyle = f.color;
     ctx.font = `${f.size}px ${FONT}`;
+    if (f.outline) {
+      ctx.strokeStyle = f.outline;
+      ctx.lineWidth = 3;
+      ctx.strokeText(f.text, cam.sx(f.x), cam.sy(f.y));
+    }
+    ctx.fillStyle = f.color;
     ctx.fillText(f.text, cam.sx(f.x), cam.sy(f.y));
   }
   ctx.globalAlpha = 1;

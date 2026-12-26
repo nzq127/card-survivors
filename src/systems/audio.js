@@ -35,6 +35,10 @@ export function sfx(name) {
     case "hit":
       tone(300, 0.08, "sawtooth", 0.04, 0, 120);
       break;
+    case "zap":
+      tone(880, 0.06, "square", 0.045, 0, 220);
+      tone(1320, 0.05, "sawtooth", 0.03, 0.02, 420);
+      break;
     case "kill":
       tone(200, 0.1, "triangle", 0.05, 0, 80);
       break;

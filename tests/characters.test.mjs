@@ -12,7 +12,7 @@ import { CampaignRun } from "../src/dungeon/campaign.js";
 import { DungeonScene } from "../src/dungeon/scene.js";
 import { Player } from "../src/entities/player.js";
 import { SkillSystem } from "../src/systems/skills.js";
-import { triggerCharacterSkill, makeSummon } from "../src/systems/character.js";
+import { triggerCharacterSkill, makeSummon, updateChainQueue } from "../src/systems/character.js";
 import { computeAttack } from "../src/dungeon/equipment-effects.js";
 import { fxLevelOf } from "../src/systems/fx.js";
 import { charSelectRects } from "../src/ui/charSelect.js";
@@ -113,7 +113,7 @@ test("character stat frame differs per config table", () => {
   }
 });
 
-test("mage chain lightning hits at most 3 targets and uses crit roll", () => {
+test("mage chain lightning staggers hits across up to 3 targets and uses crit roll", () => {
   const { scene, player } = makeScene("mage");
   const enemies = nearEnemies(scene, player, 5);
   const ctx = {
@@ -127,6 +127,8 @@ test("mage chain lightning hits at most 3 targets and uses crit roll", () => {
     makeSummon: () => makeSummon(player),
     fxLevel: 1,
     orbDamage: 12,
+    chainExtra: 0,
+    chainCap: 5,
     rollAttack: (base) => computeAttack(player, [], base, () => 0),
     damage: (e, dmg, crit, lvl, id) => scene.damageEnemyRecord(e, dmg, crit, lvl, id),
   };
@@ -134,9 +136,13 @@ test("mage chain lightning hits at most 3 targets and uses crit roll", () => {
   const res = triggerCharacterSkill(ctx);
   assert.equal(res.status, "ok");
   assert.equal(res.targets, 3);
+  assert.ok(player.chainQueue);
+  assert.equal(enemies.filter((e) => e.hp < 200).length, 0);
+  const host = scene.skillHost();
+  for (let i = 0; i < 60; i++) updateChainQueue(host, 1 / 60);
   const hurt = enemies.filter((e) => e.hp < 200);
   assert.equal(hurt.length, 3);
-  assert.ok(scene.effects.some((e) => e.kind === "chainArc"));
+  assert.ok(scene.effects.some((e) => e.kind === "chainSeg"));
   const orb = skillById(CHARACTERS.mage.exclusiveSkill);
   const perHit = 200 - hurt[0].hp;
   assert.ok(perHit > orb.levels[0].damage);
@@ -217,16 +223,26 @@ test("talent skill cannot be unequipped, picked up, or overridden", () => {
   assert.ok(skills.slots.every((id) => id !== ex));
 });
 
-test("exclusive skill levels 1 to 3 and stats really change", () => {
+test("exclusive skill levels track character level tiers and stats really change", () => {
   const { player, skills } = makeScene("mage");
   assert.equal(skills.exclusiveLevel(), 1);
   assert.equal(player.weapons[0].def.params.damage, 12);
-  skills.levelUpExclusive(1);
+  player.level = 4;
+  skills.syncTalentLevel();
+  assert.equal(skills.exclusiveLevel(), 1);
+  player.level = 5;
+  skills.syncTalentLevel();
   assert.equal(skills.exclusiveLevel(), 2);
   assert.equal(player.weapons[0].def.params.damage, 17);
-  skills.levelUpExclusive(1);
+  assert.equal(player.weapons[0].def.params.cooldown, 0.9);
+  player.level = 14;
+  skills.syncTalentLevel();
+  assert.equal(skills.exclusiveLevel(), 2);
+  player.level = 15;
+  skills.syncTalentLevel();
   assert.equal(skills.exclusiveLevel(), 3);
   assert.equal(player.weapons[0].def.params.damage, 24);
+  assert.equal(player.weapons[0].def.params.count, 2);
   assert.equal(fxLevelOf(player.weapons[0].def), 3);
   assert.equal(skills.levelUpExclusive(1), null);
   const warrior = makeScene("warrior");

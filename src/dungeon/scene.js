@@ -30,7 +30,7 @@ import { updateProjectile, drawProjectiles } from "../entities/projectile.js";
 import { updateGem } from "../entities/gem.js";
 import { makeFloater, updateFloaters, drawFloaters } from "../entities/floater.js";
 import { drawSummon, Summon } from "../entities/summon.js";
-import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon, exclusiveDamage } from "../systems/character.js";
+import { applyLifesteal, updateCharacterTimers, summonContext, makeSummon, exclusiveDamage, updateChainQueue } from "../systems/character.js";
 import { updateSkillEffects, onEnemyHit, onKill, onPlayerDamaged, tryUnbreakable, drawZones } from "../systems/skill-effects.js";
 
 import { spawnParticles, spawnBurst, updateParticles, drawParticles } from "../entities/particles.js";
@@ -49,6 +49,7 @@ import {
   floaterSize,
   playUltimateFloater,
   drawChainArc,
+  drawChainSeg,
   fxQuality,
   pushEffectBounded,
 } from "../systems/fx.js";
@@ -750,6 +751,7 @@ export class DungeonScene {
       this.updatePools(dt);
       this.updateCharacterSystems(dt);
       updateSkillEffects(this.skillHost(), dt);
+      updateChainQueue(this.skillHost(), dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
       this.updateDrops(dt);
@@ -772,6 +774,7 @@ export class DungeonScene {
       this.updatePools(dt);
       this.updateCharacterSystems(dt);
       updateSkillEffects(this.skillHost(), dt);
+      updateChainQueue(this.skillHost(), dt);
       this.updateBoss(dt);
       this.updateWeapons(dt);
       this.updateProjectiles(dt);
@@ -857,6 +860,7 @@ export class DungeonScene {
     if (!list || list.length === 0) return;
     for (const e of list) {
       if (!e.alive) continue;
+      if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.burnUntil !== undefined && this.time < e.burnUntil) {
         e.hp -= e.burnDps * dt;
         if (e.hp <= 0) {
@@ -1506,7 +1510,7 @@ export class DungeonScene {
       const def = w.def;
       const par = def.params;
       if (def.behavior === "aura") {
-        w.timer = par.tick * p.stats.cdMul;
+        w.timer = (par.tick * p.stats.cdMul) / (p.stats.atkSpeedMul || 1);
         const lvl = fxLevelOf(def);
         const tier = fxTier(lvl, false);
         const obstacles = this.obstacleRoom().obstacles || [];
@@ -1537,7 +1541,7 @@ export class DungeonScene {
       if (!target) continue;
       const windFx = this.skills.activeEffects.windwalker;
       const windMul = 1 / (1 + (windFx ? Math.min(p.windStacks || 0, windFx.maxStacks) * windFx.speedPerStack : 0) / 100);
-      w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul;
+      w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul / (p.stats.atkSpeedMul || 1);
       p.attackAnim = PLAYER_ART.attackTime;
       const magFx = this.skills.activeEffects.spareMagazine;
       if (magFx && this.combatRng() < magFx.chance) {
@@ -1963,7 +1967,18 @@ export class DungeonScene {
       if (d.kind === "gem") {
         if (updateGem(d, dt, this.player)) {
           const res = this.campaign.takeGem(d.id, this.player);
-          if (res && res.levelUps > 0) this.pendingLevels += res.levelUps;
+          if (res && res.levelUps > 0) {
+            this.pendingLevels += res.levelUps;
+            const adv = this.skills.syncTalentLevel();
+            if (adv && adv.up) {
+              makeFloater(this.floaters, this.player.x, this.player.y - 70, t("skill.talentAdvance", { name: t(`skill.${adv.skillId}.name`), level: adv.level }), {
+                color: "#81d4fa",
+                size: 18,
+                life: 1.8,
+              });
+              if (this.game.announceTalentAdvance) this.game.announceTalentAdvance(adv);
+            }
+          }
         }
       } else if (d.kind === "skillCard") {
         const dx = this.player.x - d.x;
@@ -3040,6 +3055,14 @@ export class DungeonScene {
       const cx = this.camera.sx(e.x);
       const cy = this.camera.sy(e.y);
       this.drawMonster(ctx, e, cx, cy, r);
+      if (e.hitFlash > 0) {
+        ctx.globalAlpha = Math.min(0.75, (e.hitFlash / 0.14) * 0.75);
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       if (e.giant) {
         const bw = r * 2.2;
         const bx = cx - bw / 2;
@@ -3294,6 +3317,8 @@ export class DungeonScene {
       const a = Math.max(0, e.life / e.maxLife);
       if (e.kind === "chainArc") {
         drawChainArc(ctx, e, this.camera);
+      } else if (e.kind === "chainSeg") {
+        drawChainSeg(ctx, e, this.camera);
       } else if (e.kind === "stuckArrow") {
         ctx.globalAlpha = a;
         ctx.strokeStyle = "#eceff1";
