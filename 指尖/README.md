@@ -37,7 +37,7 @@
     ├── particles.js    # 星点粒子对象池（不变）
     ├── judge.js        # 四档判定 / 计分 / 评级（不变）
     ├── input.js        # 固定 8 键键盘输入 + 踏板
-    ├── renderer_bg.js     # 美术①：厚涂星夜背景（漩涡笔触 + 波纹星 + 毛边月亮 + 布纹噪点）
+    ├── renderer_bg.js     # 美术①：静态便签墙背景（软木 + 三层便签 + 图钉，一次绘制缓存，每帧仅 drawImage）
     ├── renderer_piano.js  # 美术②：固定 8 键双排键盘 + 静态紫虚线判定线
     ├── renderer_notes.js  # 美术④：手绘音符块（正弦扰动描边 + 高光三角 + hold 虚线拖尾）
     ├── renderer_ui.js     # 美术⑤⑥：纸张撕裂边结算面板 + Ped. 发光标识 + HUD/弹字

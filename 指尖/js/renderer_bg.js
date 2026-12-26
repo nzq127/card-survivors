@@ -1,161 +1,389 @@
-/* renderer_bg.js —— 任务一：厚涂油画质感《星月夜》背景
- * 径向渐变底 + 多层堆叠厚涂笔触漩涡（阿基米德螺线取点）+ 同心波纹星 + 毛边月亮 + 布纹噪点 */
+/* renderer_bg.js —— 便签墙背景（批次二完整：静态纸面 + 独立光影层）
+ * 静态部分（一次绘制缓存，永不重绘/移动）：
+ *   corkCanvas  软木底 + 暖橙滤镜 + 颗粒噪点 + 木孔斑块
+ *   noteCanvas  三层便签 + 图钉（不含投影）
+ *   topCanvas   中央薄纱 + 底部键盘区压暗 + HUD 底板 + 四角暗角
+ * 投影部分：每张便签的硬边斜投影预渲染为 sprite，纸面不动、仅投影按太阳角度重摆
+ * 光影部分（唯一动画源，全部正弦驱动、零每帧随机）：
+ *   光晕呼吸(9s) + 椭圆漂移(21s) / 窗格漏光带(7/11/13/17s 错相位 + 25s 斜向平移) /
+ *   浮尘 / 纸面受光乘法层(14s)；半分辨率渲染后 lighter 放大合成
+ */
 window.SK = window.SK || {};
 SK.BG = (function () {
 
   const HD = SK.HandDraw;
-  const STROKE_COLORS = ['#7FB2E6', '#F5D76E', '#FFFFFF'];
-  let ctx = null, W = 0, H = 0;
-  let swirls = [], stars = [], moon = null, noisePat = null;
+  const PAPERS = ['#F2E2BE', '#E8D3A5', '#D9BE8A', '#F5EBD0'];
+  const PIN_COLORS = ['#C0392B', '#27AE60', '#F1C40F'];
+  const CORK_DOTS = ['#6B4423', '#A9784A', '#8A5A2B'];
+  const TAU = Math.PI * 2;
+
+  let ctx = null, W = 0, H = 0, dpr = 1;
+  let corkCanvas = null, noteCanvas = null, topCanvas = null;
+  let lightCanvas = null, lctx = null;
+  let shadowSprites = [];
+  let dust = [];
+  let lastT = 0;
 
   function init(c) { ctx = c; }
 
   function resize(w, h, c) {
     W = w; H = h; ctx = c;
-    build();
-  }
-
-  // 预计算笔触参数（种子随机，保证厚涂形态稳定不闪）
-  function build() {
-    const rand = HD.rng(987654321);
-    const defs = [
-      { fx: 0.28, fy: 0.34, fr: 0.30, layers: 10, spd: 0.09 },
-      { fx: 0.62, fy: 0.26, fr: 0.22, layers: 9,  spd: -0.07 },
-      { fx: 0.78, fy: 0.55, fr: 0.26, layers: 10, spd: 0.12 },
-      { fx: 0.45, fy: 0.62, fr: 0.18, layers: 8,  spd: -0.10 },
-      { fx: 0.12, fy: 0.66, fr: 0.14, layers: 8,  spd: 0.06 }
-    ];
-    swirls = defs.map(function (d) {
-      const cx = d.fx * W, cy = d.fy * H;
-      const R = d.fr * Math.min(W, H);
-      const strokes = [];
-      for (let L = 0; L < d.layers; L++) {
-        const n = 10 + ((rand() * 6) | 0); // 每层螺线上的笔触数
-        for (let i = 0; i < n; i++) {
-          const f = (i + L * 0.35) / n;                 // 阿基米德螺线参数
-          const theta = f * Math.PI * 3.2 + L * 0.7;
-          strokes.push({
-            theta: theta,
-            r: R * (0.12 + 0.88 * f),
-            ang: rand() * Math.PI * 2,          // 随机角度偏移
-            len: 8 + rand() * 16,               // 粗短笔触
-            lw: 6 + rand() * 8,                 // lineWidth 6~14
-            alpha: 0.15 + rand() * 0.25,        // alpha 0.15~0.4
-            color: STROKE_COLORS[(rand() * 3) | 0]
-          });
-        }
-      }
-      return { cx: cx, cy: cy, strokes: strokes, spd: d.spd, phase: rand() * 6.28 };
-    });
-
-    stars = [];
-    for (let i = 0; i < 26; i++) {
-      stars.push({
-        x: rand() * W, y: rand() * H * 0.7,
-        r: 1.5 + rand() * 2.5,
-        rings: 4 + ((rand() * 5) | 0),   // 4~8 圈同心波纹
-        phase: rand() * 6.28
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    buildStatic();
+    // 光影层：半分辨率渲染再放大（省一半填充率）
+    lightCanvas = document.createElement('canvas');
+    lightCanvas.width = Math.max(1, Math.round(W / 2));
+    lightCanvas.height = Math.max(1, Math.round(H / 2));
+    lctx = lightCanvas.getContext('2d');
+    // 浮尘粒子（独立种子，不影响便签墙随机序列）
+    const dr = HD.rng(555);
+    dust = [];
+    for (let i = 0; i < 8; i++) {
+      dust.push({
+        bx: W * 0.4 + dr() * W * 0.55,
+        y: dr() * H * 0.75,
+        sp: 6 + dr() * 6,          // 6~12px/s 向上
+        ph: dr() * TAU,
+        band: i % 4
       });
     }
-
-    moon = { x: W * 0.85, y: H * 0.16, r: Math.min(W, H) * 0.055, edge: [] };
-    for (let i = 0; i < 14; i++) {
-      moon.edge.push({ a: rand() * 6.28, off: rand() * 3 - 1.5, r: rand() * 3 }); // 毛糙边缘扰动
-    }
-
-    // 离屏噪点（油画布纹）
-    const nc = document.createElement('canvas');
-    nc.width = nc.height = 180;
-    const g = nc.getContext('2d');
-    const img = g.createImageData(180, 180);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const v = Math.random() * 255;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-      img.data[i + 3] = 255;
-    }
-    g.putImageData(img, 0, 0);
-    noisePat = ctx.createPattern(nc, 'repeat');
   }
 
+  // ---- 手撕边圆角矩形路径：每条边 5 段 ±1.5px 随机凹凸 ----
+  function tornPath(c, w, h, rand) {
+    const hw = w / 2, hh = h / 2;
+    const r = Math.min(w, h) * 0.12;
+    const pts = [];
+    function seg(x0, y0, x1, y1, nx, ny, n) {
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        const b = (rand() - 0.5) * 3;
+        pts.push([x0 + (x1 - x0) * t + nx * b, y0 + (y1 - y0) * t + ny * b]);
+      }
+    }
+    function arc(cx, cy, a0, a1) {
+      for (let i = 0; i < 3; i++) {
+        const a = a0 + (a1 - a0) * i / 3;
+        const b = (rand() - 0.5) * 2;
+        pts.push([cx + Math.cos(a) * (r + b), cy + Math.sin(a) * (r + b)]);
+      }
+    }
+    seg(-hw + r, -hh, hw - r, -hh, 0, -1, 5);
+    arc(hw - r, -hh + r, -Math.PI / 2, 0);
+    seg(hw, -hh + r, hw, hh - r, 1, 0, 5);
+    arc(hw - r, hh - r, 0, Math.PI / 2);
+    seg(hw - r, hh, -hw + r, hh, 0, 1, 5);
+    arc(-hw + r, hh - r, Math.PI / 2, Math.PI);
+    seg(-hw, hh - r, -hw, -hh + r, -1, 0, 5);
+    arc(-hw + r, -hh + r, Math.PI, Math.PI * 1.5);
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+    c.closePath();
+  }
+
+  // ---- 投影 sprite：硬边斜投影预渲染（不模糊），之后仅重摆位置/角度 ----
+  function makeShadowSprite(w, h, rand) {
+    const M = 16;
+    const sw = w + M * 2, sh = h + M * 2;
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(sw * dpr));
+    cv.height = Math.max(1, Math.round(sh * dpr));
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.translate(sw / 2, sh / 2);
+    c.fillStyle = 'rgba(90,55,20,0.35)';
+    tornPath(c, w, h, rand);
+    c.fill();
+    return { canvas: cv, w: sw, h: sh };
+  }
+
+  // ---- 单张便签（纸面，不含投影）----
+  function drawNote(c, x, y, w, h, rot, paper, rand, alpha) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(rot);
+    c.globalAlpha = alpha;
+
+    c.fillStyle = paper;
+    tornPath(c, w, h, rand);
+    c.fill();
+    c.strokeStyle = 'rgba(120,90,50,0.35)';
+    c.lineWidth = 1;
+    c.stroke();
+
+    c.save();
+    c.clip();
+    // 细密横向纤维线
+    c.strokeStyle = 'rgba(122,90,48,0.06)';
+    c.lineWidth = 1;
+    for (let fy = -h / 2; fy < h / 2; fy += 3) {
+      c.beginPath();
+      c.moveTo(-w / 2, fy);
+      c.lineTo(w / 2, fy);
+      c.stroke();
+    }
+    // 1~2 块淡黄水渍
+    const stains = 1 + ((rand() * 2) | 0);
+    for (let i = 0; i < stains; i++) {
+      c.fillStyle = 'rgba(250,238,170,0.1)';
+      c.beginPath();
+      c.ellipse((rand() - 0.5) * w * 0.6, (rand() - 0.5) * h * 0.6,
+        w * (0.12 + rand() * 0.12), h * (0.1 + rand() * 0.1), rand() * 3, 0, 7);
+      c.fill();
+    }
+    // 4~6 行短横线模拟手写笔迹
+    const lines = 4 + ((rand() * 3) | 0);
+    c.strokeStyle = 'rgba(80,55,25,0.4)';
+    c.lineWidth = 1.2;
+    c.lineCap = 'round';
+    for (let i = 0; i < lines; i++) {
+      const ly = -h / 2 + 10 + (i + rand() * 0.6) * (h - 20) / lines;
+      const lx0 = -w / 2 + 8 + rand() * 6;
+      const lx1 = lx0 + w * (0.35 + rand() * 0.45);
+      c.beginPath();
+      c.moveTo(lx0, ly);
+      c.lineTo(lx0 + (lx1 - lx0) * 0.4, ly + (rand() - 0.5) * 2);
+      c.lineTo(lx1, ly + (rand() - 0.5) * 2);
+      c.stroke();
+    }
+    c.restore();
+
+    // 图钉：金属外环 + 彩色圆头 + 高光点 + 右下小投影
+    const px = (rand() - 0.5) * w * 0.4, py = -h / 2 + 10;
+    c.fillStyle = 'rgba(60,35,10,0.3)';
+    c.beginPath();
+    c.ellipse(px + 2, py + 2, 4.5, 3.5, 0, 0, 7);
+    c.fill();
+    c.strokeStyle = '#B9B9C2';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(px, py, 5, 0, 7);
+    c.stroke();
+    c.fillStyle = PIN_COLORS[(rand() * 3) | 0];
+    c.beginPath();
+    c.arc(px, py, 4, 0, 7);
+    c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.85)';
+    c.beginPath();
+    c.arc(px - 1.5, py - 1.5, 1.4, 0, 7);
+    c.fill();
+
+    c.restore();
+  }
+
+  function mkCanvas() {
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(W * dpr));
+    cv.height = Math.max(1, Math.round(H * dpr));
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { cv, c };
+  }
+
+  // ---- 一次性绘制三层静态缓存 + 投影 sprite ----
+  function buildStatic() {
+    const cork = mkCanvas(), note = mkCanvas(), top = mkCanvas();
+    corkCanvas = cork.cv; noteCanvas = note.cv; topCanvas = top.cv;
+    const rand = HD.rng(97531); // 固定种子：每次加载同一面墙
+    const canFilter = typeof cork.c.filter === 'string';
+
+    // 1) 软木底：暖棕渐变 + 暖橙滤镜 + 颗粒噪点 + 木孔斑块
+    const c0 = cork.c;
+    const g = c0.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#C8925A');
+    g.addColorStop(1, '#8A5A2B');
+    c0.fillStyle = g;
+    c0.fillRect(0, 0, W, H);
+    c0.fillStyle = 'rgba(240,190,120,0.35)';
+    c0.fillRect(0, 0, W, H);
+    const nd = Math.min(26000, Math.round(W * H / 45));
+    for (let i = 0; i < nd; i++) {
+      c0.fillStyle = CORK_DOTS[(rand() * 3) | 0];
+      c0.globalAlpha = 0.10 + rand() * 0.15;
+      c0.fillRect(rand() * W, rand() * H, 1 + rand(), 1 + rand());
+    }
+    c0.globalAlpha = 1;
+    for (let i = 0; i < 46; i++) {
+      const bx = rand() * W, by = rand() * H, br = 6 + rand() * 22;
+      c0.fillStyle = 'rgba(90,55,25,0.06)';
+      c0.beginPath();
+      c0.ellipse(bx, by, br, br * (0.5 + rand() * 0.6), rand() * 3, 0, 7);
+      c0.fill();
+    }
+
+    // 2) 三层便签：边缘密集成画框，中央稀疏低对比；投影做 sprite
+    shadowSprites = [];
+    const notes = [];
+    function addNote(x, y, lowC) {
+      const depth = rand();
+      const layer = depth < 0.3 ? 0 : depth < 0.7 ? 1 : 2;
+      const w = layer === 0 ? 60 + rand() * 30 : layer === 1 ? 110 + rand() * 50 : 180 + rand() * 60;
+      const h = w * (0.75 + rand() * 0.3);
+      const yClamped = Math.min(y, H * 0.78 - h / 2 - 2); // 底部 22% 不放便签
+      notes.push({
+        x, y: yClamped, w, h, layer, lowC: !!lowC,
+        rot: (rand() - 0.5) * (24 * Math.PI / 180),
+        paper: PAPERS[(rand() * PAPERS.length) | 0],
+        shadow: layer === 2 ? 6 + rand() * 4 : 4 + rand() * 4
+      });
+    }
+    for (let i = 0; i < 8; i++) addNote(rand() * W, rand() * H * 0.12, false);
+    for (let i = 0; i < 8; i++) addNote(rand() * W * 0.14, rand() * H * 0.76, false);
+    for (let i = 0; i < 8; i++) addNote(W - rand() * W * 0.14, rand() * H * 0.76, false);
+    for (let i = 0; i < 30; i++) {
+      const x = rand() * W, y = rand() * H * 0.76;
+      const inC = x > W * 0.2 && x < W * 0.8 && y > H * 0.14 && y < H * 0.72;
+      if (inC && rand() > 0.12) continue;
+      addNote(x, y, inC);
+    }
+    notes.sort(function (a, b) { return a.layer - b.layer; });
+
+    for (const n of notes) {
+      // sprite 先消耗 torn 随机序列，保持与批次一相同的墙面形态
+      const sprite = makeShadowSprite(n.w, n.h, rand);
+      shadowSprites.push({ x: n.x, y: n.y, rot: n.rot, sprite });
+      const alpha = (n.layer === 0 ? 0.5 : n.layer === 1 ? 0.9 : 0.95) * (n.lowC ? 0.55 : 1);
+      if (canFilter) note.c.filter = n.layer === 0 ? 'blur(2px)' : (n.layer === 2 ? 'blur(1px)' : 'none');
+      drawNote(note.c, n.x, n.y, n.w, n.h, n.rot, n.paper, rand, alpha);
+      if (canFilter) note.c.filter = 'none';
+    }
+
+    // 3) 顶层：中央薄纱 + 底部压暗 + HUD 底板 + 四角暗角
+    const c2 = top.c;
+    c2.fillStyle = 'rgba(90,55,20,0.10)';
+    c2.fillRect(W * 0.2, H * 0.14, W * 0.6, H * 0.58);
+    c2.fillStyle = 'rgba(30,18,8,0.3)';
+    c2.fillRect(0, H * 0.78, W, H * 0.22);
+    c2.fillStyle = 'rgba(60,35,10,0.4)';
+    const hx = 10, hy = 10, hw = 215, hh = 125, hr = 10;
+    c2.beginPath();
+    c2.moveTo(hx + hr, hy);
+    c2.arcTo(hx + hw, hy, hx + hw, hy + hh, hr);
+    c2.arcTo(hx + hw, hy + hh, hx, hy + hh, hr);
+    c2.arcTo(hx, hy + hh, hx, hy, hr);
+    c2.arcTo(hx, hy, hx + hw, hy, hr);
+    c2.closePath();
+    c2.fill();
+    const vg = c2.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.max(W, H) * 0.72);
+    vg.addColorStop(0, 'rgba(60,35,10,0)');
+    vg.addColorStop(1, 'rgba(60,35,10,0.45)');
+    c2.fillStyle = vg;
+    c2.fillRect(0, 0, W, H);
+  }
+
+  // ---- 每帧合成：静态三层 + 动态投影 + 光影层 ----
   function draw(t) {
-    // 径向渐变底：中心 #2E6DA4 → 外 #0E2444
-    const g = ctx.createRadialGradient(W / 2, H * 0.42, Math.min(W, H) * 0.12, W / 2, H * 0.42, Math.max(W, H) * 0.75);
-    g.addColorStop(0, '#2E6DA4');
-    g.addColorStop(1, '#0E2444');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    const dt = Math.min(0.05, Math.max(0.001, t - lastT || 0.016));
+    lastT = t;
+    const C = (window.SK && SK.CONFIG) || {};
+    const anim = C.BG_LIGHT_ANIM !== false;
+    const low = !!C.BG_LIGHT_LOW;
+    const speed = C.BG_LIGHT_SCALE == null ? 1 : C.BG_LIGHT_SCALE;
+    const tl = anim ? t * speed : 0; // scale=0 → 光影静止
 
-    // 漩涡：整体缓慢自转 + 厚涂短笔触堆叠
-    ctx.lineCap = 'round';
-    for (const s of swirls) {
-      ctx.save();
-      ctx.translate(s.cx, s.cy);
-      ctx.rotate(t * s.spd + s.phase);
-      for (const st of s.strokes) {
-        const x = Math.cos(st.theta) * st.r;
-        const y = Math.sin(st.theta) * st.r * 0.8;
-        ctx.strokeStyle = st.color;
-        ctx.globalAlpha = st.alpha;
-        ctx.lineWidth = st.lw;
-        ctx.beginPath();
-        ctx.moveTo(x - Math.cos(st.ang) * st.len / 2, y - Math.sin(st.ang) * st.len / 2);
-        ctx.lineTo(x + Math.cos(st.ang) * st.len / 2, y + Math.sin(st.ang) * st.len / 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    ctx.drawImage(corkCanvas, 0, 0, W, H);
 
-    // 星星：中心亮点 + 同心圆波纹光晕 + 呼吸脉动
-    for (const st of stars) {
-      const pulse = 0.5 + 0.5 * Math.sin(t * 1.6 + st.phase);
-      ctx.fillStyle = 'rgba(245,215,110,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
-      ctx.beginPath();
-      ctx.arc(st.x, st.y, st.r, 0, 7);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(245,215,110,' + (0.10 + 0.12 * pulse).toFixed(3) + ')';
-      ctx.lineWidth = 1.2;
-      for (let k = 1; k <= st.rings; k++) {
-        ctx.beginPath();
-        ctx.arc(st.x, st.y, st.r + k * 3.2, 0, 7);
-        ctx.stroke();
-      }
+    // 投影：太阳 40°~50° 来回(40s) → 长度 4~9px、方向偏转 ±3°；纸面不动
+    let len = 6.5, deflect = 0;
+    if (anim && !low && speed > 0) {
+      const s40 = Math.sin(TAU * tl / 40);
+      len = 6.5 + 2.5 * s40;
+      deflect = 5 * s40 * 0.6 * Math.PI / 180;
     }
-
-    // 月亮：柠檬黄实心 + 径向光晕 + 毛糙边缘
-    const m = moon;
-    const mg = ctx.createRadialGradient(m.x, m.y, m.r * 0.5, m.x, m.y, m.r * 3.2);
-    mg.addColorStop(0, 'rgba(245,215,110,0.5)');
-    mg.addColorStop(1, 'rgba(245,215,110,0)');
-    ctx.fillStyle = mg;
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r * 3.2, 0, 7);
-    ctx.fill();
-    ctx.fillStyle = '#F5D76E';
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, m.r, 0, 7);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(245,215,110,0.55)';
-    ctx.lineWidth = 2;
-    for (const e of m.edge) {
-      ctx.beginPath();
-      ctx.arc(m.x + Math.cos(e.a) * (m.r + e.off), m.y + Math.sin(e.a) * (m.r + e.off), m.r * 0.25 + e.r, 0, 7);
-      ctx.stroke();
-    }
-
-    // 布纹噪点叠加
-    if (noisePat) {
+    const dir = Math.PI / 4 + deflect;
+    const ox = Math.cos(dir) * len, oy = Math.sin(dir) * len;
+    for (const s of shadowSprites) {
       ctx.save();
-      ctx.globalAlpha = 0.06;
-      ctx.globalCompositeOperation = 'overlay';
-      ctx.fillStyle = noisePat;
-      ctx.fillRect(0, 0, W, H);
+      ctx.translate(s.x + ox, s.y + oy);
+      ctx.rotate(s.rot + deflect);
+      ctx.drawImage(s.sprite.canvas, -s.sprite.w / 2, -s.sprite.h / 2, s.sprite.w, s.sprite.h);
       ctx.restore();
     }
 
-    // 整体压暗，保证紫色音符对比度
-    ctx.fillStyle = 'rgba(8,12,30,0.22)';
+    ctx.drawImage(noteCanvas, 0, 0, W, H);
+    ctx.drawImage(topCanvas, 0, 0, W, H);
+
+    if (!anim) return;
+
+    // ---- 光影层（半分辨率，lighter 合成）----
+    lctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+    lctx.clearRect(0, 0, W, H);
+    const bandA = [0, 0, 0, 0];
+
+    if (!low) {
+      // 窗格漏光带：4 条互质周期 7/11/13/17s 错相位 + 25s 斜向平移 ±15px
+      const periods = [7, 11, 13, 17];
+      const gshift = 15 / Math.SQRT2 * Math.sin(TAU * tl / 25);
+      lctx.save();
+      lctx.translate(gshift, gshift);
+      for (let i = 0; i < 4; i++) {
+        const a = 0.06 + 0.06 * (1 + Math.sin(TAU * tl / periods[i] + i * 1.7));
+        bandA[i] = a;
+        const ang = (135 + i * 8) * Math.PI / 180;
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        const px = -dy, py = dx;
+        const OX = W * 0.95 + i * 26, OY = -H * 0.06;
+        const wb = 60 + i * 25, L = H * 1.5;
+        const bg = lctx.createLinearGradient(OX + px * wb / 2, OY + py * wb / 2, OX - px * wb / 2, OY - py * wb / 2);
+        bg.addColorStop(0, 'rgba(255,240,200,0)');
+        bg.addColorStop(0.5, 'rgba(255,240,200,' + a.toFixed(3) + ')');
+        bg.addColorStop(1, 'rgba(255,240,200,0)');
+        lctx.fillStyle = bg;
+        lctx.beginPath();
+        lctx.moveTo(OX + px * wb / 2, OY + py * wb / 2);
+        lctx.lineTo(OX - px * wb / 2, OY - py * wb / 2);
+        lctx.lineTo(OX - px * wb / 2 + dx * L, OY - py * wb / 2 + dy * L);
+        lctx.lineTo(OX + px * wb / 2 + dx * L, OY + py * wb / 2 + dy * L);
+        lctx.closePath();
+        lctx.fill();
+      }
+      lctx.restore();
+    }
+
+    // 主光晕呼吸：9s 脉动 0.45~0.75 + 21s 椭圆漂移（半径 ≤12px）
+    const ha = 0.6 + 0.15 * Math.sin(TAU * tl / 9);
+    const hx = W * 0.82 + 12 * Math.sin(TAU * tl / 21);
+    const hy = H * 0.18 + 7 * Math.cos(TAU * tl / 21);
+    const hg = lctx.createRadialGradient(hx, hy, 10, hx, hy, 200);
+    hg.addColorStop(0, 'rgba(255,255,255,0.9)');
+    hg.addColorStop(0.4, 'rgba(255,225,150,0.45)');
+    hg.addColorStop(1, 'rgba(255,225,150,0)');
+    lctx.globalAlpha = ha;
+    lctx.fillStyle = hg;
+    lctx.beginPath();
+    lctx.arc(hx, hy, 200, 0, 7);
+    lctx.fill();
+    lctx.globalAlpha = 1;
+
+    // 空气浮尘：光带范围内向上飘 + 正弦横摆 + 亮度随光带强度
+    if (!low) {
+      for (const p of dust) {
+        p.y -= p.sp * dt;
+        if (p.y < -10) { p.y = H * 0.75; p.bx = (p.bx + 137) % W; } // 出界底部重生（确定性）
+        const x = p.bx + Math.sin(tl * 1.3 + p.ph) * 6;
+        const inten = bandA[p.band] / 0.18;
+        const fall = Math.max(0, 1 - p.y / (H * 0.8));
+        lctx.globalAlpha = 0.15 + 0.5 * inten * fall;
+        lctx.fillStyle = 'rgba(255,245,220,1)';
+        lctx.beginPath();
+        lctx.arc(x, p.y, 1 + (p.ph % 1), 0, 7);
+        lctx.fill();
+        lctx.globalAlpha = 1;
+      }
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(lightCanvas, 0, 0, W, H);
+
+    // 纸面受光：暖色乘法层 0.02~0.06，14s 周期（阳光忽明忽暗错觉，不移动像素）
+    const ra = 0.04 + 0.02 * Math.sin(TAU * tl / 14);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = 'rgba(255,236,205,' + ra.toFixed(3) + ')';
     ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   return { init: init, resize: resize, draw: draw };

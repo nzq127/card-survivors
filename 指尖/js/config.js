@@ -36,5 +36,13 @@ SK.CONFIG = (function () {
     return LETTERS[midi % 12] + (Math.floor(midi / 12) - 1);
   }
 
-  return { KEY_MAP: KEY_MAP, resolveKey: resolveKey, BLACK_FOLD: BLACK_FOLD };
+  return {
+    KEY_MAP: KEY_MAP,
+    resolveKey: resolveKey,
+    BLACK_FOLD: BLACK_FOLD,
+    // ---- 批次二：光影层开关 ----
+    BG_LIGHT_ANIM: true,   // false = 完全不叠光影层
+    BG_LIGHT_SCALE: 1.0,   // 光影动画速度倍率：0 = 静止，2 = 加倍
+    BG_LIGHT_LOW: false    // 低配：关浮尘与光线角度变化，只保留光晕呼吸
+  };
 })();
