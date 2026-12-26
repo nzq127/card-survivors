@@ -91,6 +91,7 @@ const TEXT = {
   },
   fx: {
     level3: "{name}·满级",
+    createFailed: "特效创建失败",
     ultimate: {
       knife: "万刀齐发",
       whip: "横扫千军",

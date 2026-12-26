@@ -4,9 +4,29 @@ import { makeFloater } from "../entities/floater.js";
 import { t } from "../data/zh-CN.js";
 
 let fpsEma = 60;
+let warnedFx = false;
 
 export function fxEnabled() {
   return FX_CONFIG.enabled === true;
+}
+
+export function fxDegraded() {
+  return fxQuality() === "low";
+}
+
+export function warnFxOnce() {
+  if (warnedFx) return;
+  warnedFx = true;
+  console.warn(t("fx.createFailed"));
+}
+
+export function pushEffectBounded(list, effect, cap) {
+  try {
+    if (list.length >= cap) list.shift();
+    list.push(effect);
+  } catch {
+    warnFxOnce();
+  }
 }
 
 export function fxQuality() {

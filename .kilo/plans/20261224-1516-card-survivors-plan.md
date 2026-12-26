@@ -950,3 +950,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 死亡/通关/回主页销毁第二只；切层保留至自然消散
   - [x] node --test 325/325 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：Bug1.4 的「切层销毁」与 III.4 的「切层保留至自然消散」冲突，以 III.4 细则为准（死亡/通关/回主页仍销毁）；调试组合键需 F3 调试层语义下使用（组合键本身不依赖 F3 开关）；次数计数存于 player 实例，重开新局随 resetRun 重置。
+## 42. Boss 特效修复 + 三龙造型重做（2026-12-26 追加）
+### 第 1 阶段：特效池/裁剪/降级/暂停计时修复 + 龙形绘制与分区碰撞
+- 范围：修复 Boss 战攻击特效消失的四个方向——① 特效池：onBossEnter 重建 effects/particles 并按 FX_CONFIG.effectsCap（high 600/low 300）设容量，pushEffect 满时淘汰最旧（新特效永不丢弃），创建失败一次中文警告（fx.createFailed，console.warn 单次）；② 裁剪：renderEffects 改为「屏幕外且房间外」才剔除（房间边界随 44×28 Boss 房正确计算），房间内特效必绘；③ 降级：quality low 仅缩减粒子数（particleScale），命中特效/飘字/拖尾不受降级影响（fxEnabled 仅受主开关控制）；④ 暂停计时：Boss 入场公告期间特效/粒子/飘字计时冻结（intro 门控不再 update），恢复后继续播放，不再因时间差过期销毁。特效播放与伤害解耦：伤害数值独立结算，特效异常不跳过伤害。F3 调试层新增特效数/池余量/降级状态。三龙造型重做：DRAGON_CONFIG.visual 配置表（build/bodyLen/wingSpan/scale/extras/parts），renderBoss 绘制长条躯干+颈+头（吻部/双角/发光眼朝向玩家）+双膜翼（待机小幅扇动、前摇/前冲大幅张开）+尖长尾带尾鳍摆动+前肢爪；赤焰敦实宽翼+火星、霜雷修长翼尖冰晶+霜雾电弧、黯影最巨翼膜破损+暗影拖尾；状态机：待机悬停/前冲/前摇张翼仰头/倒地翻转/苏醒起身（wakeT 插值）/死亡；碰撞改分区（头/身/双翼/尾 5 区 bossZones+dragonHit），弹体命中按分区判定、受击特效落在实际命中点；体型大于巨型怪且按翼展-margin 钳制不穿墙；Boss 技能解算新增可见冲击波/弧光特效（pushEffect）。
+- 根因：① 入场未重建特效缓冲且无容量管理；② 裁剪范围按旧房间尺寸/屏幕硬算；③ 降级语义未隔离粒子数与特效开关；④ 公告暂停期间特效计时未冻结；⑤ renderBoss 为单圆占位、碰撞单一大圆。
+- 文件：`src/config.js`（FX_CONFIG.effectsCap、DRAGON_CONFIG.visual）、`src/systems/fx.js`（fxDegraded/warnFxOnce/pushEffectBounded）、`src/data/zh-CN.js`（fx.createFailed）、`src/dungeon/scene.js`（池重建+容量+pushEffect、intro 冻结、renderEffects 裁剪、resolveDragonAttack 特效、updateBoss 钳制+wakeT、bossZones/dragonHit、弹体分区命中、renderBoss 龙形、drawMoveDebug fx 信息）、`src/game.js`（F3 fx 调试行）、`tests/boss-fx-dragon.test.mjs`（新增 6 条）。
+- 验收清单：
+  - [x] 降级（quality low）下 Boss 命中特效与飘字仍生成
+  - [x] 公告暂停期间特效计时冻结、恢复后继续
+  - [x] 特效池满时淘汰最旧、不溢出、不丢新特效
+  - [x] 三龙部件集合互异且均含 torso/neck/head/wings/tail/legs
+  - [x] 碰撞分区 ≥3 区、头/身/尾命中判定、远点不命中
+  - [x] 体型 > 巨型怪上限、翼展钳制不穿墙
+  - [x] node --test 331/331 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：倒地表现为翻转椭圆+脉冲环（非逐帧骨骼动画）；特效裁剪容差 240px/160px 固定；wakeT 起身插值 0.8s；分区碰撞为圆近似（翼为圆而非矩形膜翼）。

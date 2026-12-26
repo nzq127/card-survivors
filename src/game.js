@@ -17,6 +17,7 @@ import { computeAttack } from "./dungeon/equipment-effects.js";
 import { triggerCharacterSkill, makeSummon, exclusiveDamage, updateCharacterTimers, summonContext } from "./systems/character.js";
 import { drawSummon, Summon } from "./entities/summon.js";
 import { updateSkillEffects, drawZones } from "./systems/skill-effects.js";
+import { fxDegraded } from "./systems/fx.js";
 import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset } from "./ui/hud.js";
@@ -422,6 +423,15 @@ export class Game {
       `pos ${mi.x.toFixed(1)},${mi.y.toFixed(1)}  vel ${mi.vx.toFixed(0)},${mi.vy.toFixed(0)}  rollback ${mi.rollback ? "Y" : "N"}  src ${mi.source}  r ${mi.radius ?? this.player.radius}`,
       16,
       620
+    );
+    const fxHost = this.dungeonMode && this.scene ? this.scene : this;
+    const effCount = fxHost.effects ? fxHost.effects.length : 0;
+    const partCount = fxHost.particles ? fxHost.particles.length : 0;
+    const cap = fxHost.fxPoolCap || 600;
+    ctx.fillText(
+      `fx: effects ${effCount}/${cap} particles ${partCount} degraded ${fxDegraded() ? "Y" : "N"}`,
+      16,
+      636
     );
   }
 

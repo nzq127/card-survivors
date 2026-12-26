@@ -21,6 +21,7 @@ export const FX_CONFIG = {
   autoDegrade: true,
   degradeFps: 30,
   particleScale: { high: 1, low: 0.5 },
+  effectsCap: { high: 600, low: 300 },
   shakeEnabled: { high: true, low: false },
   shakeTime: 0.15,
   hitStopMax: 0.07,
@@ -137,6 +138,14 @@ export const DRAGON_CONFIG = {
     nameKey: "dragon.ember.name",
     mechanic: "fireRain",
     colors: { body: "#e64a19", accent: "#ff8a65", telegraph: "#ff7043" },
+    visual: {
+      build: "sturdy",
+      bodyLen: 74,
+      wingSpan: 170,
+      scale: 1.5,
+      extras: "sparks",
+      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+    },
     stun: { duration: 4 },
     phase2: { hpMul: 1.1, dmgMul: 1.4, attackCdMul: 0.7, cdMul: 0.7, telegraphMul: 0.85 },
     skills: {
@@ -154,6 +163,14 @@ export const DRAGON_CONFIG = {
     nameKey: "dragon.frost.name",
     mechanic: "iceRingLightning",
     colors: { body: "#4fc3f7", accent: "#e1f5fe", telegraph: "#81d4fa" },
+    visual: {
+      build: "slender",
+      bodyLen: 88,
+      wingSpan: 150,
+      scale: 1.45,
+      extras: "frost",
+      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+    },
     stun: { duration: 4 },
     phase2: { hpMul: 1.1, dmgMul: 1.35, attackCdMul: 0.72, cdMul: 0.72, telegraphMul: 0.85 },
     skills: {
@@ -165,6 +182,14 @@ export const DRAGON_CONFIG = {
     nameKey: "dragon.shadow.name",
     mechanic: "shadowBurstPhantom",
     colors: { body: "#7b1fa2", accent: "#ce93d8", telegraph: "#ba68c8" },
+    visual: {
+      build: "giant",
+      bodyLen: 100,
+      wingSpan: 200,
+      scale: 1.7,
+      extras: "shadow",
+      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+    },
     stun: { duration: 4.5 },
     phase2: { hpMul: 1.1, dmgMul: 1.5, attackCdMul: 0.65, cdMul: 0.7, telegraphMul: 0.8 },
     skills: {

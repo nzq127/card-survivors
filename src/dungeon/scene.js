@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -48,6 +48,8 @@ import {
   floaterSize,
   playUltimateFloater,
   drawChainArc,
+  fxQuality,
+  pushEffectBounded,
 } from "../systems/fx.js";
 import { isWalkable, clampCamera, generateRoom } from "./room.js";
 import { isNearBranch } from "./branches.js";
@@ -303,6 +305,9 @@ export class DungeonScene {
     this.bossDragon = DRAGON_CONFIG[p.dragonId] || dragonForRound(p.round);
     this.bossAttacks = [];
     this.bossMinions = [];
+    this.effects = [];
+    this.particles = [];
+    this.fxPoolCap = (FX_CONFIG.effectsCap && FX_CONFIG.effectsCap[fxQuality()]) || 600;
     this.bossEntity = {
       x: fl.x + fl.w - 260,
       y: fl.y + fl.h / 2,
@@ -345,6 +350,7 @@ export class DungeonScene {
       b.dmg *= (DRAGON_CONFIG[b.dragonId] || this.bossDragon).phase2.dmgMul;
       b.skillCd = 1.0;
       b.altSkill = 0;
+      b.wakeT = 0.8;
       this.bossAttacks = [];
     }
     makeFloater(this.floaters, this.player.x, this.player.y - 80, t("boss.wake", { name: t(p.nameKey) }), {
@@ -621,9 +627,6 @@ export class DungeonScene {
     if (this.introActive) {
       this.updateIntro(dt);
       this.player.updateHitFeedback(dt);
-      updateFloaters(this.floaters, dt);
-      updateParticles(this.particles, dt);
-      this.updateEffects(dt);
       return;
     }
     if (this.game.skillUnequip != null) {
@@ -1593,8 +1596,7 @@ export class DungeonScene {
       if (!pr.alive) continue;
       const b = this.bossEntity;
       if (b && b.alive && !this.bossDowned() && !pr.hit.has("boss")) {
-        const rr = pr.r + b.radius;
-        if (dist2(pr, b) < rr * rr) {
+        if (this.dragonHit(b, pr.x, pr.y, pr.r)) {
           pr.hit.add("boss");
           this.applyHit(b, { dmg: pr.dmg, crit: pr.crit }, pr.fxLevel || 1, pr.skillId || null);
           pr.pierce--;
@@ -1659,6 +1661,12 @@ export class DungeonScene {
       b.windupMax = b.windup;
       b.windupKind = "boss";
     }
+    if (b.wakeT > 0) b.wakeT = Math.max(0, b.wakeT - dt);
+    const fl = this.bossArena.floor;
+    const dv = (DRAGON_CONFIG[b.dragonId] || this.bossDragon || {}).visual || { wingSpan: 170, scale: 1.5 };
+    const margin = (dv.wingSpan * dv.scale) / 2 + 24;
+    b.x = Math.min(Math.max(b.x, fl.x + margin), fl.x + fl.w - margin);
+    b.y = Math.min(Math.max(b.y, fl.y + margin), fl.y + fl.h - margin);
   }
 
   startDragonAttack(b) {
@@ -1735,6 +1743,35 @@ export class DungeonScene {
     }
   }
 
+  pushEffect(e) {
+    pushEffectBounded(this.effects, e, this.fxPoolCap || 600);
+  }
+
+  bossZones(b) {
+    const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
+    const v = (dragon && dragon.visual) || { bodyLen: 74, wingSpan: 170, scale: 1.5 };
+    const s = v.scale;
+    const BL = v.bodyLen * s;
+    const ang = Math.atan2(this.player.y - b.y, this.player.x - b.x);
+    const perp = ang + Math.PI / 2;
+    return [
+      { x: b.x + Math.cos(ang) * BL * 0.85, y: b.y + Math.sin(ang) * BL * 0.85, r: BL * 0.28 },
+      { x: b.x, y: b.y, r: BL * 0.45 },
+      { x: b.x + Math.cos(perp) * v.wingSpan * 0.35 * s, y: b.y + Math.sin(perp) * v.wingSpan * 0.35 * s, r: v.wingSpan * 0.3 * s },
+      { x: b.x - Math.cos(perp) * v.wingSpan * 0.35 * s, y: b.y - Math.sin(perp) * v.wingSpan * 0.35 * s, r: v.wingSpan * 0.3 * s },
+      { x: b.x - Math.cos(ang) * BL * 0.9, y: b.y - Math.sin(ang) * BL * 0.9, r: BL * 0.3 },
+    ];
+  }
+
+  dragonHit(b, px, py, r) {
+    for (const z of this.bossZones(b)) {
+      const dx = z.x - px;
+      const dy = z.y - py;
+      if (dx * dx + dy * dy <= (z.r + r) * (z.r + r)) return true;
+    }
+    return false;
+  }
+
   updateBossAttacks(dt) {
     if (!this.bossAttacks.length) return;
     const b = this.bossEntity;
@@ -1761,6 +1798,7 @@ export class DungeonScene {
       for (const m of a.marks) {
         if (fxEnabled()) {
           spawnBurst(this.particles, m.x, m.y, colors.telegraph, fxParticleCount(10), { speedMax: 160, life: 0.5, rMax: 3.5 });
+          this.pushEffect({ kind: "shockwave", x: m.x, y: m.y, radius: m.r, life: 0.35, maxLife: 0.35, color: colors.telegraph });
         }
         if (Math.hypot(this.player.x - m.x, this.player.y - m.y) < m.r) {
           this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
@@ -1770,6 +1808,7 @@ export class DungeonScene {
     } else if (a.kind === "iceRing") {
       if (fxEnabled()) {
         spawnBurst(this.particles, a.center.x, a.center.y, colors.telegraph, fxParticleCount(14), { speedMax: 180, life: 0.6, rMax: 3.5 });
+        this.pushEffect({ kind: "shockwave", x: a.center.x, y: a.center.y, radius: a.data.safeRadius, life: 0.45, maxLife: 0.45, color: colors.telegraph });
       }
       const d = Math.hypot(this.player.x - a.center.x, this.player.y - a.center.y);
       if (d > a.data.safeRadius) this.damagePlayer(a.data.damage * (b.dmgMul || 1), b);
@@ -3103,15 +3142,143 @@ export class DungeonScene {
       ctx.textBaseline = "top";
       return;
     }
+    const v = (dragon && dragon.visual) || { bodyLen: 74, wingSpan: 170, scale: 1.5, extras: "sparks" };
+    const s = v.scale;
+    const BL = v.bodyLen * s;
+    const ang = Math.atan2(this.player.y - b.y, this.player.x - b.x);
+    const dd = Math.hypot(this.player.x - b.x, this.player.y - b.y);
+    const charging = dd < 240 && b.windup <= 0;
+    const wakeK = b.wakeT > 0 ? 1 - b.wakeT / 0.8 : 1;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang + (1 - wakeK) * (Math.PI / 2));
+    const flap = b.windup > 0 ? 0.55 : charging ? 0.35 : 0.12 + 0.1 * Math.sin(this.time * 4);
+    ctx.save();
+    ctx.rotate(Math.sin(this.time * 3) * 0.15);
     ctx.fillStyle = colors.body;
     ctx.beginPath();
-    ctx.arc(x, y, b.radius, 0, Math.PI * 2);
+    ctx.moveTo(-BL * 0.4, 0);
+    ctx.lineTo(-BL * 1.1, -BL * 0.12);
+    ctx.lineTo(-BL * 1.25, 0);
+    ctx.lineTo(-BL * 1.1, BL * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = colors.accent;
+    ctx.beginPath();
+    ctx.moveTo(-BL * 1.1, 0);
+    ctx.lineTo(-BL * 1.35, -BL * 0.22);
+    ctx.lineTo(-BL * 1.3, BL * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.rotate(side * flap * 0.5);
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = colors.accent;
+      ctx.beginPath();
+      ctx.moveTo(-BL * 0.1, side * BL * 0.15);
+      ctx.quadraticCurveTo(-BL * 0.5, side * v.wingSpan * 0.5 * s, -BL * 0.15, side * v.wingSpan * 0.62 * s);
+      ctx.quadraticCurveTo(BL * 0.1, side * v.wingSpan * 0.35 * s, BL * 0.15, side * BL * 0.12);
+      ctx.closePath();
+      ctx.fill();
+      if (v.extras === "frost") {
+        ctx.fillStyle = "#e1f5fe";
+        ctx.beginPath();
+        ctx.moveTo(-BL * 0.15, side * v.wingSpan * 0.62 * s);
+        ctx.lineTo(-BL * 0.3, side * v.wingSpan * 0.75 * s);
+        ctx.lineTo(-BL * 0.05, side * v.wingSpan * 0.6 * s);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (v.extras === "shadow") {
+        ctx.fillStyle = "rgba(20,10,30,0.6)";
+        ctx.beginPath();
+        ctx.moveTo(-BL * 0.3, side * v.wingSpan * 0.4 * s);
+        ctx.lineTo(-BL * 0.5, side * v.wingSpan * 0.55 * s);
+        ctx.lineTo(-BL * 0.2, side * v.wingSpan * 0.45 * s);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+    ctx.fillStyle = colors.body;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, BL * 0.55, BL * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = colors.body;
+      ctx.beginPath();
+      ctx.ellipse(BL * 0.25, side * BL * 0.26, BL * 0.14, BL * 0.09, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = colors.accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(BL * 0.35, side * BL * 0.3);
+      ctx.lineTo(BL * 0.45, side * BL * 0.38);
+      ctx.stroke();
+    }
+    ctx.fillStyle = colors.body;
+    ctx.beginPath();
+    ctx.ellipse(BL * 0.55, 0, BL * 0.3, BL * 0.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const hx = BL * 0.85;
+    ctx.beginPath();
+    ctx.arc(hx, 0, BL * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(hx + BL * 0.1, -BL * 0.08);
+    ctx.lineTo(hx + BL * 0.3, 0);
+    ctx.lineTo(hx + BL * 0.1, BL * 0.08);
+    ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = colors.accent;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(x, y, b.radius + 6, 0, Math.PI * 2);
+    ctx.moveTo(hx - BL * 0.05, -BL * 0.12);
+    ctx.lineTo(hx - BL * 0.25, -BL * 0.3);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(hx - BL * 0.05, BL * 0.12);
+    ctx.lineTo(hx - BL * 0.25, BL * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(hx + BL * 0.05, -BL * 0.06, BL * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(hx + BL * 0.05, BL * 0.06, BL * 0.045, 0, Math.PI * 2);
+    ctx.fill();
+    if (v.extras === "sparks") {
+      ctx.fillStyle = "#ffab40";
+      for (let i = 0; i < 4; i++) {
+        const a2 = this.time * 2 + i * 1.7;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a2) * BL * 0.8, Math.sin(a2) * BL * 0.5, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (v.extras === "frost") {
+      ctx.strokeStyle = "rgba(225,245,254,0.7)";
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) {
+        const a2 = this.time * 1.5 + i * 2.1;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a2) * BL * 0.7, Math.sin(a2) * BL * 0.45);
+        ctx.lineTo(Math.cos(a2 + 0.5) * BL * 0.9, Math.sin(a2 + 0.5) * BL * 0.6);
+        ctx.lineTo(Math.cos(a2 + 0.9) * BL * 0.75, Math.sin(a2 + 0.9) * BL * 0.5);
+        ctx.stroke();
+      }
+    } else if (v.extras === "shadow") {
+      ctx.fillStyle = "rgba(30,15,45,0.45)";
+      ctx.beginPath();
+      ctx.ellipse(-BL * 0.9, 0, BL * 0.7, BL * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, 0, BL * 0.9, BL * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
     if (b.phase >= 2) {
       ctx.strokeStyle = colors.telegraph;
       ctx.lineWidth = 2;
@@ -3169,7 +3336,19 @@ export class DungeonScene {
   }
 
   renderEffects(ctx) {
+    const room = this.room;
     for (const e of this.effects) {
+      if (e.x !== undefined && e.y !== undefined) {
+        const sx = this.camera.sx(e.x);
+        const sy = this.camera.sy(e.y);
+        const onScreen = sx > -240 && sx < VIEW_W + 240 && sy > -240 && sy < VIEW_H + 240;
+        const inRoom =
+          e.x > room.floor.x - 160 &&
+          e.x < room.floor.x + room.floor.w + 160 &&
+          e.y > room.floor.y - 160 &&
+          e.y < room.floor.y + room.floor.h + 160;
+        if (!onScreen && !inRoom) continue;
+      }
       const a = Math.max(0, e.life / e.maxLife);
       if (e.kind === "chainArc") {
         drawChainArc(ctx, e, this.camera);
