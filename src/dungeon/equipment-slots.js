@@ -2,6 +2,10 @@ import { DROP_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { equipmentById } from "../data/equipment.js";
 
+export function roleOnlyText(item) {
+  return t("equipment.roleOnly", { role: t(`roleLabel.${item.roleOnly}`) });
+}
+
 export function describeEquipment(equipmentId) {
   const eq = equipmentById(equipmentId);
   if (!eq) return null;

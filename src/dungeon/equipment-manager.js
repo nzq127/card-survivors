@@ -1,7 +1,7 @@
 import { SERIES, EQUIP_LOG } from "../config.js";
 import { t } from "../data/zh-CN.js";
-import { equipmentById } from "../data/equipment.js";
-import { EquipmentSlots, describeEquipment } from "./equipment-slots.js";
+import { equipmentById, equipmentAllowedFor } from "../data/equipment.js";
+import { EquipmentSlots, describeEquipment, roleOnlyText } from "./equipment-slots.js";
 import { EFFECT_HANDLERS, formatEffectValue } from "./equipment-effects.js";
 import { computeBondState, collectBondEffects } from "./bonds.js";
 
@@ -49,8 +49,15 @@ export class EquipmentManager {
     for (const fn of this.listeners) fn(evt);
   }
 
+  allowedSlotIds() {
+    return this.slots.items.filter((id) => {
+      const item = equipmentById(id);
+      return item && equipmentAllowedFor(item, this.player.characterId);
+    });
+  }
+
   bondState() {
-    return computeBondState(this.slots.items);
+    return computeBondState(this.allowedSlotIds());
   }
 
   countSeries(seriesId) {
@@ -75,10 +82,16 @@ export class EquipmentManager {
 
   equip(equipmentId) {
     const item = equipmentById(equipmentId);
-    if (!item) return;
+    if (!item) return { status: "missing" };
+    if (!equipmentAllowedFor(item, this.player.characterId)) {
+      const text = roleOnlyText(item);
+      this.emit({ type: "roleRejected", equipmentId, text });
+      return { status: "roleMismatch", text };
+    }
     for (const eff of item.effects) this.activateEffect(eff, "item");
     this.refreshBonds();
     this.logChange("on", equipmentId);
+    return { status: "ok" };
   }
 
   syncFromSlots() {
@@ -87,7 +100,7 @@ export class EquipmentManager {
     }
     for (const id of this.slots.items) {
       const item = equipmentById(id);
-      if (item) {
+      if (item && equipmentAllowedFor(item, this.player.characterId)) {
         for (const eff of item.effects) this.activateEffect(eff, "item");
       }
     }
@@ -119,7 +132,13 @@ export class EquipmentManager {
     if (slotIndex < 0 || slotIndex >= this.slots.items.length) return { status: "invalid" };
     const oldId = this.slots.items[slotIndex];
     if (!oldId) return { status: "missing" };
-    if (!equipmentById(newEquipmentId)) return { status: "invalid" };
+    const newItem = equipmentById(newEquipmentId);
+    if (!newItem) return { status: "invalid" };
+    if (!equipmentAllowedFor(newItem, this.player.characterId)) {
+      const text = roleOnlyText(newItem);
+      this.emit({ type: "roleRejected", equipmentId: newEquipmentId, text });
+      return { status: "roleMismatch", text };
+    }
     this.slots.items[slotIndex] = newEquipmentId;
     this.logChange("off", oldId);
     this.syncFromSlots();
@@ -129,14 +148,20 @@ export class EquipmentManager {
   }
 
   pickupFromField(field, id) {
+    const drop = field.find(id);
+    if (!drop || drop.kind !== "equipment") return { status: "missing" };
+    const item = equipmentById(drop.equipmentId);
+    if (item && !equipmentAllowedFor(item, this.player.characterId)) {
+      const text = roleOnlyText(item);
+      this.emit({ type: "roleRejected", equipmentId: drop.equipmentId, text });
+      return { status: "roleMismatch", text };
+    }
     const bonus = this.capBonus();
     if (this.slots.isFull(bonus)) {
       const text = t("equipment.full");
       this.emit({ type: "full", text });
       return { status: "full", text };
     }
-    const drop = field.find(id);
-    if (!drop || drop.kind !== "equipment") return { status: "missing" };
     field.collect(id);
     this.slots.add(drop.equipmentId, bonus);
     this.equip(drop.equipmentId);
@@ -175,7 +200,7 @@ export class EquipmentManager {
   activeBondLines(seriesId) {
     const def = SERIES[seriesId];
     if (!def) return [];
-    const st = computeBondState(this.slots.items)[seriesId];
+    const st = this.bondState()[seriesId];
     const lines = [];
     for (const th of st.activeThresholds) {
       const effects = th.effects.map(

@@ -1,3 +1,39 @@
+const PERCENT_TYPES = new Set([
+  "critRate",
+  "damagePercent",
+  "critDamage",
+  "fireRes",
+  "spellPower",
+  "bossDamagePercent",
+  "bossDamageReduction",
+  "summonDamagePercent",
+  "summonAttackSpeed",
+  "healReceived",
+  "shadowForm",
+  "lifesteal",
+  "orbDamagePercent",
+  "chainLightningPercent",
+  "slashDamagePercent",
+  "bowDamagePercent",
+]);
+
+export function isPercentEffect(type) {
+  return PERCENT_TYPES.has(type);
+}
+
+function stat(key) {
+  return {
+    onEquip(player, v) {
+      if (!player.equipState) player.equipState = {};
+      player.equipState[key] = (player.equipState[key] || 0) + v;
+    },
+    onUnequip(player, v) {
+      if (!player.equipState) player.equipState = {};
+      player.equipState[key] = (player.equipState[key] || 0) - v;
+    },
+  };
+}
+
 export const EFFECT_HANDLERS = {
   flatDamage: {
     onEquip(player, v) {
@@ -62,10 +98,64 @@ export const EFFECT_HANDLERS = {
       player.equipState.slotBonus = (player.equipState.slotBonus || 0) - v;
     },
   },
+  fireRes: {
+    ...stat("fireRes"),
+    onHit(ctx, v) {
+      ctx.damage *= 1 - v;
+    },
+  },
+  armor: {
+    ...stat("armor"),
+    onHit(ctx, v) {
+      ctx.damage -= v;
+    },
+  },
+  burnReflect: stat("burnReflect"),
+  killFlame: stat("killFlame"),
+  bossDamagePercent: stat("bossDamagePercent"),
+  bossDamageReduction: stat("bossDamageReduction"),
+  spellPower: stat("spellPower"),
+  manaRegen: stat("manaRegen"),
+  starMark: stat("starMark"),
+  starBurst: stat("starBurst"),
+  lifesteal: stat("lifesteal"),
+  counterWave: stat("counterWave"),
+  summonDamagePercent: stat("summonDamagePercent"),
+  summonAttackSpeed: stat("summonAttackSpeed"),
+  summonCount: stat("summonCount"),
+  summonAuraShare: stat("summonAuraShare"),
+  shadowForm: stat("shadowForm"),
+  hpRegen: stat("hpRegen"),
+  healReceived: stat("healReceived"),
+  lethalImmunity: stat("lethalImmunity"),
+  orbDamagePercent: {
+    ...stat("orbDamagePercent"),
+    onAttack(ctx, v) {
+      ctx.damage *= 1 + v;
+    },
+  },
+  chainLightningPercent: {
+    ...stat("chainLightningPercent"),
+    onAttack(ctx, v) {
+      ctx.damage *= 1 + v;
+    },
+  },
+  slashDamagePercent: {
+    ...stat("slashDamagePercent"),
+    onAttack(ctx, v) {
+      ctx.damage *= 1 + v;
+    },
+  },
+  bowDamagePercent: {
+    ...stat("bowDamagePercent"),
+    onAttack(ctx, v) {
+      ctx.damage *= 1 + v;
+    },
+  },
 };
 
 export function formatEffectValue(type, v) {
-  if (type === "critRate" || type === "damagePercent" || type === "critDamage") {
+  if (isPercentEffect(type)) {
     return String(Math.round(v * 100));
   }
   return String(v);

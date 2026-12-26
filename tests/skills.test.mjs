@@ -92,7 +92,7 @@ test("full bar: a new skill is stored in the library without equipping", () => {
   assert.equal(skills.slots.filter((s) => s === "magnet").length, 0);
 });
 
-test("unlocked-but-unequipped pickup equips at the preserved level", () => {
+test("unlocked-but-unequipped pickup upgrades in the library and offers equipping", () => {
   const player = new Player();
   const skills = new SkillSystem(player);
   const field = new DropField();
@@ -102,20 +102,28 @@ test("unlocked-but-unequipped pickup equips at the preserved level", () => {
   assert.equal(skills.levelOf("knife"), 2);
   assert.equal(skills.isEquipped("knife"), false);
   const res = pickup(field, skills, "knife");
-  assert.equal(res.status, "equipped");
-  assert.equal(res.level, 2);
+  assert.equal(res.status, "upgradedUnequipped");
+  assert.equal(res.level, 3);
+  assert.equal(res.emptySlot, 0);
+  assert.equal(skills.isEquipped("knife"), false);
+  const eq = skills.tryEquip("knife", 0);
+  assert.equal(eq.status, "ok");
   assert.equal(skills.isEquipped("knife"), true);
-  assert.equal(player.weapons.find((w) => w.def.id === "knife").def.params.damage, 14);
+  assert.equal(skills.levelOf("knife"), 3);
+  assert.equal(player.weapons.find((w) => w.def.id === "knife").def.params.damage, skillById("knife").levels[2].damage);
 });
 
-test("unlocked-but-unequipped with full bar reports needSlot", () => {
+test("unlocked-but-unequipped pickup upgrades in library even with full bar", () => {
   const skills = new SkillSystem(new Player());
   for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge", "magnet"]) skills.unlock(id);
   for (const id of ["knife", "whip", "guardAura", "boots", "vigor", "edge"]) skills.equip(id);
   assert.equal(skills.equippedCount(), 6);
   const res = skills.gainSkill("magnet");
-  assert.deepEqual(res, { status: "needSlot", skillId: "magnet", level: 1 });
+  assert.equal(res.status, "upgradedUnequipped");
+  assert.equal(res.level, 2);
+  assert.equal(res.emptySlot, -1);
   assert.equal(skills.isEquipped("magnet"), false);
+  assert.equal(skills.levelOf("magnet"), 2);
 });
 
 test("stored skill can be equipped later when a slot frees", () => {

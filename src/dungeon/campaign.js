@@ -1,8 +1,9 @@
-import { FLOOR_CONFIG, BOSS_CONFIG, roundDifficulty, DROP_RARITY_BOSS, DRAGON_ORDER, dragonForRound } from "../config.js";
+import { FLOOR_CONFIG, BOSS_CONFIG, roundDifficulty, DROP_RARITY_BOSS, DRAGON_ORDER, dragonForRound, BOSS_STATE } from "../config.js";
 import { t } from "../data/zh-CN.js";
+import { equipmentById, equipmentAllowedFor } from "../data/equipment.js";
 import { FloorRun, LEVEL_EVENTS } from "./floors.js";
 import { DropField, pickEquipmentId } from "./drops.js";
-import { EquipmentSlots, collectEquipment, describeEquipment } from "./equipment-slots.js";
+import { EquipmentSlots, collectEquipment, describeEquipment, roleOnlyText } from "./equipment-slots.js";
 
 export const CAMPAIGN_EVENTS = {
   RUN_START: "campaign:start",
@@ -22,6 +23,7 @@ export class CampaignRun {
     this.roundsToWin = opts.roundsToWin ?? 3;
     this.totalFloors = opts.totalFloors ?? FLOOR_CONFIG.totalFloors;
     this.rng = opts.rng ?? Math.random;
+    this.characterId = opts.characterId ?? null;
     this.playerMaxHp = opts.playerHp ?? 100;
     this.playerHp = this.playerMaxHp;
     this.equipment = opts.equipment ?? new EquipmentSlots();
@@ -29,6 +31,7 @@ export class CampaignRun {
     this.state = "idle";
     this.round = 0;
     this.bossKills = 0;
+    this.bossStateLog = [];
     this.kills = 0;
     this.elapsed = 0;
     this.deck = [];
@@ -65,6 +68,7 @@ export class CampaignRun {
       rng: this.rng,
       equipment: this.equipment,
       difficultyMul: diff,
+      characterId: this.characterId,
     });
     this.floorRun.on(LEVEL_EVENTS.FLOOR_CLEARED, (p) => {
       if (p.floor >= this.totalFloors) this._onFinalFloorCleared();
@@ -104,6 +108,7 @@ export class CampaignRun {
       phase: 1,
       state: "active",
       stunTime: 0,
+      stunElapsed: 0,
       dragonId,
       dmgMul: 1,
       attackCdMul: 1,
@@ -113,8 +118,48 @@ export class CampaignRun {
     };
     this.bossDrops = new DropField();
     this.state = "boss";
+    this._bossTransition(null, "active");
     this.emit(CAMPAIGN_EVENTS.BOSS_ENTER, { round: this.round, hp, dragonId });
     return { ok: true };
+  }
+
+  _bossTransition(from, to) {
+    const allowed = {
+      "null>active": true,
+      "active>stunned": true,
+      "stunned>active": true,
+      "stunned>dead": true,
+      "active>dead": true,
+    };
+    const key = `${from}>${to}`;
+    if (!allowed[key]) {
+      console.warn(`[boss] invalid state transition ${key} round ${this.round}`);
+    }
+    this.bossStateLog.push({
+      from,
+      to,
+      phase: this.boss ? this.boss.phase : 0,
+      round: this.round,
+      elapsed: this.elapsed,
+      valid: !!allowed[key],
+    });
+  }
+
+  _wakeBoss(forced) {
+    const b = this.boss;
+    const dragon = dragonForRound(this.round);
+    this._bossTransition("stunned", "active");
+    b.state = "active";
+    b.hp = b.phase2Hp;
+    b.maxHp = b.phase2Hp;
+    b.dmgMul = dragon.phase2.dmgMul;
+    b.attackCdMul = dragon.phase2.attackCdMul;
+    b.cdMul = dragon.phase2.cdMul;
+    b.telegraphMul = dragon.phase2.telegraphMul;
+    if (forced) {
+      console.warn(`[boss] force wake after ${b.stunElapsed.toFixed(1)}s downed round ${this.round}`);
+    }
+    this.emit(CAMPAIGN_EVENTS.BOSS_WAKE, { nameKey: dragon.nameKey, dragonId: b.dragonId, forced });
   }
 
   hitBoss(damage) {
@@ -127,10 +172,13 @@ export class CampaignRun {
         const dragon = dragonForRound(this.round);
         this.boss.phase = 2;
         this.boss.state = "stunned";
-        this.boss.stunTime = dragon.stun.duration;
+        this.boss.stunTime = BOSS_STATE.stunDuration;
+        this.boss.stunElapsed = 0;
+        this._bossTransition("active", "stunned");
         this.emit(CAMPAIGN_EVENTS.BOSS_STUN, { nameKey: dragon.nameKey, dragonId: this.boss.dragonId });
       } else {
         this.boss.alive = false;
+        this._bossTransition("active", "dead");
         this._onBossDefeated();
       }
     }
@@ -141,16 +189,10 @@ export class CampaignRun {
     const b = this.boss;
     if (!b || b.state !== "stunned") return false;
     b.stunTime -= dt;
-    if (b.stunTime > 0) return false;
-    const dragon = dragonForRound(this.round);
-    b.state = "active";
-    b.hp = b.phase2Hp;
-    b.maxHp = b.phase2Hp;
-    b.dmgMul = dragon.phase2.dmgMul;
-    b.attackCdMul = dragon.phase2.attackCdMul;
-    b.cdMul = dragon.phase2.cdMul;
-    b.telegraphMul = dragon.phase2.telegraphMul;
-    this.emit(CAMPAIGN_EVENTS.BOSS_WAKE, { nameKey: dragon.nameKey, dragonId: b.dragonId });
+    b.stunElapsed += dt;
+    const overdue = b.stunElapsed > BOSS_STATE.stunDuration * BOSS_STATE.forceWakeMul;
+    if (b.stunTime > 0 && !overdue) return false;
+    this._wakeBoss(overdue && b.stunTime > 0);
     return true;
   }
 
@@ -159,7 +201,7 @@ export class CampaignRun {
     this.kills += 1;
     const drops = [];
     for (let i = 0; i < BOSS_CONFIG.dropCount; i++) {
-      const equipmentId = pickEquipmentId(this.rng, DROP_RARITY_BOSS);
+      const equipmentId = pickEquipmentId(this.rng, DROP_RARITY_BOSS, this.characterId);
       const drop = this.bossDrops.add({ kind: "equipment", equipmentId, x: 0, y: 0 });
       const pickup = this.takeBossEquipment(drop.id);
       drops.push({
@@ -240,6 +282,14 @@ export class CampaignRun {
 
   takeBossEquipment(id) {
     if (!this.bossDrops) return { status: "missing" };
+    const drop = this.bossDrops.find(id);
+    if (drop && drop.kind === "equipment") {
+      const item = equipmentById(drop.equipmentId);
+      if (item && !equipmentAllowedFor(item, this.characterId)) {
+        this.bossDrops.collect(id);
+        return { status: "roleMismatch", text: roleOnlyText(item) };
+      }
+    }
     return collectEquipment(this.bossDrops, this.equipment, id);
   }
 
@@ -291,6 +341,7 @@ export class CampaignRun {
     this.state = "idle";
     this.round = 0;
     this.bossKills = 0;
+    this.bossStateLog = [];
     this.kills = 0;
     this.elapsed = 0;
     this.deck = [];

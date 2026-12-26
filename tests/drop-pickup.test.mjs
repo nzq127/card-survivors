@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DROP_CONFIG, EQUIP_QUALITY, PLAYER } from "../src/config.js";
 import { EQUIPMENT } from "../src/data/equipment.js";
 import { pickEquipmentId, DropField, resolveDropPoint } from "../src/dungeon/drops.js";
+import { computeBondState } from "../src/dungeon/bonds.js";
 import { EquipmentSlots } from "../src/dungeon/equipment-slots.js";
 import { EquipmentManager } from "../src/dungeon/equipment-manager.js";
 import { FloorRun } from "../src/dungeon/floors.js";
@@ -76,7 +77,8 @@ test("every equipment drop is pickupable, applies effects, and refreshes tooltip
     const tip = buildTooltipData(manager, member.id);
     assert.ok(tip);
     assert.equal(tip.name, t(`equipment.${member.id}.name`));
-    assert.ok(player.equipState.flatDamage + player.equipState.critRate + player.equipState.damageReduction > 0);
+    const total = Object.values(player.equipState).reduce((s, v) => s + (typeof v === "number" ? v : 0), 0);
+    assert.ok(total > 0, member.id);
   }
 });
 
@@ -95,7 +97,7 @@ test("full slots reject every pickup with an explicit reason and keep the drop",
   }
 });
 
-test("same-name equipment stacks are not misjudged as unpickable", () => {
+test("same-name equipment stacks: stats add up but the bond counts one piece", () => {
   const player = new Player();
   const slots = new EquipmentSlots();
   const manager = new EquipmentManager(player, { slots });
@@ -105,8 +107,9 @@ test("same-name equipment stacks are not misjudged as unpickable", () => {
   assert.equal(manager.pickupFromField(field, d1.id).status, "ok");
   assert.equal(manager.pickupFromField(field, d2.id).status, "ok");
   assert.equal(slots.items.filter((i) => i === "ironSword").length, 2);
-  assert.equal(player.equipState.flatDamage, 5);
-  assert.equal(manager.activeBondLines("alchemy").length, 1);
+  assert.equal(player.equipState.flatDamage, 4);
+  assert.equal(computeBondState(slots.items).alchemy.count, 1);
+  assert.equal(manager.activeBondLines("alchemy").length, 0);
 });
 
 test("pickup recalculates bonds immediately and tooltip shows the active bond", () => {

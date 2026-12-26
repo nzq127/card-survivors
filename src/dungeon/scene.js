@@ -3,10 +3,11 @@ import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
 import { compact } from "../core/pool.js";
-import { equipmentById } from "../data/equipment.js";
+import { equipmentById, equipmentAllowedFor } from "../data/equipment.js";
 import { sfx } from "../systems/audio.js";
 import { computeAttack, computeIncoming } from "./equipment-effects.js";
 import { EquipmentManager } from "./equipment-manager.js";
+import { roleOnlyText } from "./equipment-slots.js";
 import {
   equipBarRects,
   drawEquipmentBar,
@@ -63,8 +64,10 @@ import {
   pushOutCircleRect,
   slowFactorAt,
   obstacleAt,
+  drawObstacleShape,
 } from "./obstacles.js";
-import { skillGainFloaterSpec } from "../ui/skill-ui.js";
+import { skillGainFloaterSpec, drawSkillEquipPrompt, routeSkillEquipPrompt } from "../ui/skill-ui.js";
+import { drawDragon } from "../entities/dragon.js";
 import { shakeOffset } from "../ui/hud.js";
 import { CampaignRun, CAMPAIGN_EVENTS } from "./campaign.js";
 
@@ -99,12 +102,13 @@ export class DungeonScene {
   constructor(game, opts = {}) {
     this.game = game;
     this.player = game.player;
-    this.campaign = opts.campaign ?? new CampaignRun({ rng: opts.rng });
+    this.campaign = opts.campaign ?? new CampaignRun({ rng: opts.rng, characterId: this.player.characterId });
     this.camera = new Camera();
     this.floaters = [];
     this.particles = [];
     this.projectiles = [];
     this.effects = [];
+    this.bondAnnounce = null;
     this.bondFx = { flash: 0, flashAlpha: 0, edge: 0, edgeMax: 1, edgeAlpha: 0, edgeColor: "#ffd54f", full: 0, burst: null };
     this.enemyShots = [];
     this.enemyPools = [];
@@ -144,6 +148,7 @@ export class DungeonScene {
     this.replacePanel = null;
     this.replaceConfirm = null;
     this.pickupConfirm = null;
+    this.skillEquipPrompt = null;
     this.chest = null;
     this.chestOptions = null;
     this.chestField = new DropField();
@@ -347,20 +352,31 @@ export class DungeonScene {
     const b = this.bossEntity;
     if (b) {
       b.phase = 2;
+      const cb = this.campaign.boss;
+      if (cb) {
+        b.hp = cb.hp;
+        b.maxHp = cb.maxHp;
+      }
       b.dmg *= (DRAGON_CONFIG[b.dragonId] || this.bossDragon).phase2.dmgMul;
       b.skillCd = 1.0;
       b.altSkill = 0;
       b.wakeT = 0.8;
       this.bossAttacks = [];
     }
-    makeFloater(this.floaters, this.player.x, this.player.y - 80, t("boss.wake", { name: t(p.nameKey) }), {
-      color: "#ffd54f",
+    const text = p.forced
+      ? t("boss.forceWake", { name: t(p.nameKey) })
+      : t("boss.wake", { name: t(p.nameKey) });
+    makeFloater(this.floaters, this.player.x, this.player.y - 80, text, {
+      color: p.forced ? "#ff7043" : "#ffd54f",
       size: 26,
       life: 2.4,
       vy: -8,
     });
     if (fxEnabled()) {
       spawnBurst(this.particles, this.player.x, this.player.y - 40, "#ffd54f", 18, { speedMax: 180, life: 0.6, rMax: 3 });
+      if (this.bossEntity) {
+        spawnBurst(this.particles, this.bossEntity.x, this.bossEntity.y, "#ffd54f", 26, { speedMax: 220, life: 0.8, rMax: 4 });
+      }
     }
   }
 
@@ -453,6 +469,13 @@ export class DungeonScene {
     const text = res
       ? t("bond.announce", { set: setName, res })
       : t("bond.announcePlain", { set: setName, held: evt.held, need: evt.threshold });
+    this.bondAnnounce = {
+      text,
+      life: BOND_FX.announceLife,
+      maxLife: BOND_FX.announceLife,
+      size: tier.announceSize + 10,
+      color: tier.color,
+    };
     makeFloater(this.floaters, this.player.x, this.player.y - 78, text, {
       color: "#ffd54f",
       size: tier.announceSize,
@@ -466,6 +489,11 @@ export class DungeonScene {
       rMax: 3.5,
     });
     this.effects.push({ kind: "bondRing", x: this.player.x, y: this.player.y, radius: tier.auraRadius, life: tier.ringLife, maxLife: tier.ringLife, color: tier.color });
+    const def = SERIES[evt.seriesId];
+    const isTop = def && def.thresholds.length > 0 && evt.threshold === def.thresholds[def.thresholds.length - 1].count;
+    if (isTop && def.topFx) {
+      this.effects.push({ kind: "bondDragon", life: 1.8, maxLife: 1.8, color: tier.color });
+    }
     this.bondFx.burst = { tierKey: SERIES[evt.seriesId] ? SERIES[evt.seriesId].tier : "common", color: tier.color, radius: tier.auraRadius, timer: tier.ringLife, maxTimer: tier.ringLife };
     applyShake(this.game, tier);
     this.bondFx.flash = BOND_FX.flashTime;
@@ -492,6 +520,10 @@ export class DungeonScene {
     b.flash = Math.max(0, b.flash - dt);
     b.edge = Math.max(0, b.edge - dt);
     b.full = Math.max(0, b.full - dt);
+    if (this.bondAnnounce) {
+      this.bondAnnounce.life -= dt;
+      if (this.bondAnnounce.life <= 0) this.bondAnnounce = null;
+    }
     if (b.burst) {
       b.burst.timer -= dt;
       if (b.burst.timer <= 0) b.burst = null;
@@ -531,6 +563,24 @@ export class DungeonScene {
       ctx.fill();
       ctx.globalAlpha = 1;
     }
+  }
+
+  drawBondAnnounce(ctx) {
+    const a = this.bondAnnounce;
+    if (!a) return;
+    const k = a.life / a.maxLife;
+    const alpha = k > 0.85 ? (1 - k) / 0.15 : k < 0.3 ? k / 0.3 : 1;
+    ctx.globalAlpha = 0.9 * alpha;
+    ctx.fillStyle = "rgba(8,10,16,0.6)";
+    ctx.fillRect(0, 196, VIEW_W, 96);
+    ctx.fillStyle = a.color;
+    ctx.font = `bold ${a.size}px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(a.text, VIEW_W / 2, 244);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.globalAlpha = 1;
   }
 
   drawBondScreenFx(ctx) {
@@ -624,6 +674,10 @@ export class DungeonScene {
 
   update(dt) {
     if (this.result) return;
+    const cbBoss = this.campaign.boss;
+    if (cbBoss && cbBoss.state === "stunned") {
+      this.campaign.tickStun(dt);
+    }
     if (this.introActive) {
       this.updateIntro(dt);
       this.player.updateHitFeedback(dt);
@@ -666,6 +720,14 @@ export class DungeonScene {
     }
     if (this.pickupConfirm) {
       this.updatePickupConfirm();
+      this.player.updateHitFeedback(dt);
+      updateFloaters(this.floaters, dt);
+      updateParticles(this.particles, dt);
+      this.updateEffects(dt);
+      return;
+    }
+    if (this.skillEquipPrompt) {
+      this.updateSkillEquipPrompt();
       this.player.updateHitFeedback(dt);
       updateFloaters(this.floaters, dt);
       updateParticles(this.particles, dt);
@@ -1545,7 +1607,7 @@ export class DungeonScene {
     const field = fr ? fr.drops : this.campaign.bossDrops;
     if (!field) return;
     const floor = fr ? fr.floor : 1;
-    const spec = rollEnemyDrop(this.combatRng, fr ? fr.dropChanceBonus : 0, rarityWeightsForFloor(floor));
+    const spec = rollEnemyDrop(this.combatRng, fr ? fr.dropChanceBonus : 0, rarityWeightsForFloor(floor), 1, this.player.characterId);
     if (!spec) return;
     const pt = resolveDropPoint(this.room, o.x, o.y, this.combatRng);
     if (spec.kind === "gem") {
@@ -1612,8 +1674,6 @@ export class DungeonScene {
     if (!b || !b.alive) return;
     const cb = this.campaign.boss;
     if (cb && cb.state === "stunned") {
-      this.campaign.tickStun(dt);
-      this.updateBossAttacks(dt);
       return;
     }
     if (cb) {
@@ -1621,6 +1681,8 @@ export class DungeonScene {
       b.attackCdMul = cb.attackCdMul || 1;
       b.cdMul = cb.cdMul || 1;
       b.telegraphMul = cb.telegraphMul || 1;
+      b.hp = cb.hp;
+      b.maxHp = cb.maxHp;
     }
     this.updateBossAttacks(dt);
     for (const m of this.bossMinions) {
@@ -1852,6 +1914,9 @@ export class DungeonScene {
               life: 1.5,
             });
           }
+          if (r.status === "upgradedUnequipped" && r.emptySlot >= 0 && !this.skillEquipPrompt) {
+            this.skillEquipPrompt = { skillId: r.skillId, level: r.level, slotIndex: r.emptySlot };
+          }
         }
       } else {
         d.cd = (d.cd ?? 0) - dt;
@@ -1926,6 +1991,13 @@ export class DungeonScene {
           t("equipment.got", { name: t(`equipment.${r.equipmentId}.name`) }),
           { color: "#c5e1a5", size: 16, life: 1.6 }
         );
+      } else if (r.status === "roleMismatch") {
+        makeFloater(this.floaters, this.player.x, this.player.y - 46, r.text, {
+          color: "#ef9a9a",
+          size: 16,
+          life: 1.6,
+        });
+        if (drop) drop.cd = 2;
       } else if (r.status === "full" && drop) {
         this.tryFullPickup(pc.field, drop);
       } else if (drop) {
@@ -1936,6 +2008,42 @@ export class DungeonScene {
         });
         drop.cd = 2;
       }
+    }
+  }
+
+  updateSkillEquipPrompt() {
+    const action = routeSkillEquipPrompt(Input);
+    if (!action) return;
+    const p = this.skillEquipPrompt;
+    this.skillEquipPrompt = null;
+    if (!p) return;
+    const name = t(`skill.${p.skillId}.name`);
+    if (action === "confirm") {
+      const r = this.skills.tryEquip(p.skillId, p.slotIndex);
+      if (r.status === "ok") {
+        makeFloater(this.floaters, this.player.x, this.player.y - 46, t("skill.equipPromptEquipped", { name }), {
+          color: "#c5e1a5",
+          size: 16,
+          life: 1.6,
+        });
+      } else {
+        const key =
+          r.reason === "pool" ? "skill.poolMismatch"
+          : r.reason === "duplicate" ? "skill.alreadyEquipped"
+          : r.reason === "full" ? "skill.slotFull"
+          : "skill.needSlot";
+        makeFloater(this.floaters, this.player.x, this.player.y - 46, t(key), {
+          color: "#ffb300",
+          size: 16,
+          life: 1.6,
+        });
+      }
+    } else {
+      makeFloater(this.floaters, this.player.x, this.player.y - 46, t("skill.equipPromptKept", { name }), {
+        color: "#b0bec5",
+        size: 16,
+        life: 1.6,
+      });
     }
   }
 
@@ -2048,6 +2156,15 @@ export class DungeonScene {
     if (action.type === "replace") {
       const oldId = this.manager.slots.items[action.slotIndex];
       if (!oldId) return;
+      const blocked = this.roleBlockFor(oldId) || this.roleBlockFor(this.replacePanel.equipmentId);
+      if (blocked) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 50, blocked, {
+          color: "#ef9a9a",
+          size: 16,
+          life: 1.6,
+        });
+        return;
+      }
       this.replaceConfirm = { slotIndex: action.slotIndex, oldId, newId: this.replacePanel.equipmentId };
     } else if (action.type === "abandon") {
       this.abandonReplace();
@@ -2060,22 +2177,15 @@ export class DungeonScene {
     const panel = this.replacePanel;
     if (!panel) return;
     const field = panel.field;
-    const drop = field.find(panel.dropId);
-    const oldId = this.manager.slots.items[slotIndex];
-    const newId = panel.equipmentId;
     field.collect(panel.dropId);
-    this.manager.swapEquipment(slotIndex, newId);
-    const ox = drop ? drop.x : this.player.x;
-    const oy = drop ? drop.y : this.player.y;
-    const ground = this.campaign.floorRun && this.campaign.floorRun.drops ? this.campaign.floorRun.drops : field;
-    ground.add({ kind: "equipment", equipmentId: oldId, x: ox, y: oy, cd: 5 });
+    this.manager.swapEquipment(slotIndex, panel.equipmentId);
     this.replacePanel = null;
     this.replaceConfirm = null;
     makeFloater(
       this.floaters,
       this.player.x,
       this.player.y - 50,
-      t("equipment.replaced", { name: t(`equipment.${newId}.name`) }),
+      t("equipment.replaced", { name: t(`equipment.${panel.equipmentId}.name`) }),
       { color: "#c5e1a5", size: 16, life: 1.6 }
     );
   }
@@ -2090,6 +2200,12 @@ export class DungeonScene {
       size: 16,
       life: 1.4,
     });
+  }
+
+  roleBlockFor(equipmentId) {
+    const item = equipmentById(equipmentId);
+    if (item && !equipmentAllowedFor(item, this.player.characterId)) return roleOnlyText(item);
+    return null;
   }
 
   syncChest() {
@@ -2161,7 +2277,7 @@ export class DungeonScene {
     this.chestOpenedFloor = fr.floor;
     const floor = fr.floor;
     const minRank = floor === CHEST_CONFIG.bossFloor ? CHEST_CONFIG.bossMinRank : CHEST_CONFIG.minRank;
-    const ids = rollChestEquipment(this.combatRng, floor, CHEST_CONFIG.optionCount, minRank);
+    const ids = rollChestEquipment(this.combatRng, floor, CHEST_CONFIG.optionCount, minRank, this.player.characterId);
     const cx = this.chestCenter.x;
     const cy = this.chestCenter.y;
     this.chest = null;
@@ -2268,6 +2384,12 @@ export class DungeonScene {
       if (fxEnabled()) {
         spawnBurst(this.particles, this.player.x, this.player.y, "#c5e1a5", fxParticleCount(10), { speedMax: 140, life: 0.5, rMax: 3 });
       }
+    } else if (r.status === "roleMismatch") {
+      makeFloater(this.floaters, this.player.x, this.player.y - 46, r.text, {
+        color: "#ef9a9a",
+        size: 16,
+        life: 1.6,
+      });
     } else if (r.status === "full") {
       this.replacePanel = { dropId: drop.id, equipmentId: drop.equipmentId, field: this.chestField };
       this.replaceConfirm = null;
@@ -2300,7 +2422,7 @@ export class DungeonScene {
     if (tipId && !this.confirmTarget && !this.replacePanel) {
       const data = buildTooltipData(this.manager, tipId);
       if (data) {
-        const size = tooltipSize();
+        const size = tooltipSize(data);
         const pos = clampTooltipPos(tipX, tipY, size.w, size.h);
         drawTooltip(ctx, data, pos.x, pos.y);
       }
@@ -2313,6 +2435,9 @@ export class DungeonScene {
     }
     if (this.pickupConfirm) {
       drawPickupConfirm(ctx, this.pickupConfirm.equipmentId);
+    }
+    if (this.skillEquipPrompt) {
+      drawSkillEquipPrompt(ctx, this.skillEquipPrompt.skillId, this.skillEquipPrompt.level);
     }
     if (this.replacePanel) {
       drawReplacePanel(ctx, this.manager, this.replacePanel, { confirm: this.replaceConfirm });
@@ -2427,6 +2552,7 @@ export class DungeonScene {
     this.renderLabels(ctx);
     this.renderChest(ctx);
     this.renderEquipmentUi(ctx);
+    this.drawBondAnnounce(ctx);
     this.drawBondScreenFx(ctx);
     this.camera.x -= sh.x;
     this.camera.y -= sh.y;
@@ -2556,152 +2682,7 @@ export class DungeonScene {
   }
 
   drawObstacle(ctx, o) {
-    const def = o.def;
-    const x = this.camera.sx(o.x);
-    const y = this.camera.sy(o.y);
-    const w = o.w;
-    const h = o.h;
-    ctx.fillStyle = "rgba(0,0,0,0.28)";
-    ctx.beginPath();
-    ctx.ellipse(x, y + h / 2 - 2, w / 2 + 4, h / 4 + 3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const damaged = o.kind === "destructible" && o.maxHp > 0 && o.hp < o.maxHp;
-    if (o.type === "rock") {
-      ctx.fillStyle = def.color;
-      ctx.beginPath();
-      ctx.ellipse(x, y - 4, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.ellipse(x - w / 6, y - h / 3, w / 5, h / 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (o.type === "deadTree") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - 5, y - def.height + 10, 10, def.height - 6);
-      ctx.strokeStyle = def.color;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(x, y - def.height + 16);
-      ctx.lineTo(x - 12, y - def.height + 4);
-      ctx.moveTo(x, y - def.height + 20);
-      ctx.lineTo(x + 12, y - def.height + 8);
-      ctx.stroke();
-      ctx.fillStyle = def.hi;
-      ctx.fillRect(x - 5, y - def.height + 10, 3, def.height - 6);
-    } else if (o.type === "stonePillar") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2 + 4, y - def.height + 8, w - 8, def.height - 4);
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.ellipse(x, y - def.height + 8, w / 2 - 4, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2, y - 6, w, 8);
-    } else if (o.type === "pond") {
-      ctx.fillStyle = def.color;
-      ctx.beginPath();
-      ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#0288d1";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.ellipse(x - w / 5, y - h / 5, w / 5, h / 8, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (o.type === "bonePile") {
-      ctx.fillStyle = def.color;
-      for (let i = 0; i < 5; i++) {
-        const ang = (i / 5) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.arc(x + Math.cos(ang) * (w / 3), y + Math.sin(ang) * (h / 3), 6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.arc(x, y - 3, 5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (o.type === "brokenPillar") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2 + 3, y - def.height + 6, w - 6, def.height);
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.moveTo(x - w / 2 + 3, y - def.height + 6);
-      ctx.lineTo(x, y - def.height - 2);
-      ctx.lineTo(x + w / 2 - 3, y - def.height + 8);
-      ctx.closePath();
-      ctx.fill();
-    } else if (o.type === "glassJar") {
-      ctx.globalAlpha = 0.8;
-      ctx.fillStyle = def.color;
-      ctx.beginPath();
-      ctx.ellipse(x, y - 4, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = def.hi;
-      ctx.fillRect(x - w / 6, y - h / 2 + 2, 3, h - 8);
-    } else if (o.type === "experimentTable") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2, y - def.height + 10, w, 10);
-      ctx.fillRect(x - w / 2 + 4, y - def.height + 20, 6, def.height - 12);
-      ctx.fillRect(x + w / 2 - 10, y - def.height + 20, 6, def.height - 12);
-      ctx.fillStyle = def.hi;
-      ctx.fillRect(x - w / 2, y - def.height + 10, w, 3);
-    } else if (o.type === "sarcophagus") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2, y - h / 2, w, h);
-      ctx.fillStyle = def.hi;
-      ctx.fillRect(x - w / 2 + 4, y - h / 2 + 4, w - 8, h - 8);
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - 3, y - h / 2 + 8, 6, h - 16);
-    } else if (o.type === "goldPile") {
-      ctx.fillStyle = def.color;
-      ctx.beginPath();
-      ctx.ellipse(x, y, w / 2, h / 2.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = def.hi;
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.arc(x - w / 4 + (i * w) / 6, y - 4 - (i % 2) * 5, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (o.type === "shrub") {
-      ctx.fillStyle = def.color;
-      ctx.beginPath();
-      ctx.arc(x - w / 4, y, w / 3.4, 0, Math.PI * 2);
-      ctx.arc(x + w / 4, y, w / 3.4, 0, Math.PI * 2);
-      ctx.arc(x, y - 5, w / 3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = def.hi;
-      ctx.beginPath();
-      ctx.arc(x - w / 6, y - 8, w / 7, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (o.type === "crate") {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2, y - h / 2, w, h);
-      ctx.strokeStyle = def.hi;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x - w / 2, y - h / 2);
-      ctx.lineTo(x + w / 2, y + h / 2);
-      ctx.moveTo(x + w / 2, y - h / 2);
-      ctx.lineTo(x - w / 2, y + h / 2);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = def.color;
-      ctx.fillRect(x - w / 2, y - h / 2, w, h);
-    }
-    if (damaged) {
-      ctx.strokeStyle = "rgba(0,0,0,0.5)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(x - w / 4, y - h / 4);
-      ctx.lineTo(x, y);
-      ctx.lineTo(x - w / 6, y + h / 4);
-      ctx.stroke();
-    }
+    drawObstacleShape(ctx, o, this.camera.sx(o.x), this.camera.sy(o.y), this.time);
   }
 
   drawMonster(ctx, e, cx, cy, r) {
@@ -3113,21 +3094,23 @@ export class DungeonScene {
     const b = this.bossEntity;
     if (!b || !b.alive) return;
     const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
-    const colors = dragon ? dragon.colors : { body: "#ab47bc", accent: "#e1bee7" };
+    const colors = dragon ? dragon.colors : { body: "#ab47bc", accent: "#e1bee7", telegraph: "#ba68c8" };
     const x = this.camera.sx(b.x);
     const y = this.camera.sy(b.y);
+    const facing = Math.atan2(this.player.y - b.y, this.player.x - b.x);
     if (this.bossDowned()) {
-      ctx.fillStyle = "rgba(0,0,0,0.3)";
-      ctx.beginPath();
-      ctx.ellipse(x, y + b.radius * 0.6, b.radius * 1.2, b.radius * 0.45, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = colors.body;
-      ctx.beginPath();
-      ctx.ellipse(x, y + b.radius * 0.4, b.radius * 1.1, b.radius * 0.5, 0, 0, Math.PI * 2);
-      ctx.fill();
+      drawDragon(ctx, {
+        dragonId: b.dragonId,
+        x,
+        y,
+        facing,
+        time: this.time,
+        pose: "downed",
+        wakeK: 1,
+      });
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
       ctx.strokeStyle = "#90a4ae";
       ctx.lineWidth = 2;
-      const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
       ctx.globalAlpha = 0.4 + 0.4 * pulse;
       ctx.beginPath();
       ctx.arc(x, y, b.radius + 10 + pulse * 6, 0, Math.PI * 2);
@@ -3142,143 +3125,19 @@ export class DungeonScene {
       ctx.textBaseline = "top";
       return;
     }
-    const v = (dragon && dragon.visual) || { bodyLen: 74, wingSpan: 170, scale: 1.5, extras: "sparks" };
-    const s = v.scale;
-    const BL = v.bodyLen * s;
-    const ang = Math.atan2(this.player.y - b.y, this.player.x - b.x);
     const dd = Math.hypot(this.player.x - b.x, this.player.y - b.y);
-    const charging = dd < 240 && b.windup <= 0;
+    const charging = dd < 240 && (b.windup || 0) <= 0;
     const wakeK = b.wakeT > 0 ? 1 - b.wakeT / 0.8 : 1;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(ang + (1 - wakeK) * (Math.PI / 2));
-    const flap = b.windup > 0 ? 0.55 : charging ? 0.35 : 0.12 + 0.1 * Math.sin(this.time * 4);
-    ctx.save();
-    ctx.rotate(Math.sin(this.time * 3) * 0.15);
-    ctx.fillStyle = colors.body;
-    ctx.beginPath();
-    ctx.moveTo(-BL * 0.4, 0);
-    ctx.lineTo(-BL * 1.1, -BL * 0.12);
-    ctx.lineTo(-BL * 1.25, 0);
-    ctx.lineTo(-BL * 1.1, BL * 0.12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = colors.accent;
-    ctx.beginPath();
-    ctx.moveTo(-BL * 1.1, 0);
-    ctx.lineTo(-BL * 1.35, -BL * 0.22);
-    ctx.lineTo(-BL * 1.3, BL * 0.1);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    for (const side of [-1, 1]) {
-      ctx.save();
-      ctx.rotate(side * flap * 0.5);
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle = colors.accent;
-      ctx.beginPath();
-      ctx.moveTo(-BL * 0.1, side * BL * 0.15);
-      ctx.quadraticCurveTo(-BL * 0.5, side * v.wingSpan * 0.5 * s, -BL * 0.15, side * v.wingSpan * 0.62 * s);
-      ctx.quadraticCurveTo(BL * 0.1, side * v.wingSpan * 0.35 * s, BL * 0.15, side * BL * 0.12);
-      ctx.closePath();
-      ctx.fill();
-      if (v.extras === "frost") {
-        ctx.fillStyle = "#e1f5fe";
-        ctx.beginPath();
-        ctx.moveTo(-BL * 0.15, side * v.wingSpan * 0.62 * s);
-        ctx.lineTo(-BL * 0.3, side * v.wingSpan * 0.75 * s);
-        ctx.lineTo(-BL * 0.05, side * v.wingSpan * 0.6 * s);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (v.extras === "shadow") {
-        ctx.fillStyle = "rgba(20,10,30,0.6)";
-        ctx.beginPath();
-        ctx.moveTo(-BL * 0.3, side * v.wingSpan * 0.4 * s);
-        ctx.lineTo(-BL * 0.5, side * v.wingSpan * 0.55 * s);
-        ctx.lineTo(-BL * 0.2, side * v.wingSpan * 0.45 * s);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.restore();
-    }
-    ctx.fillStyle = colors.body;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, BL * 0.55, BL * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    for (const side of [-1, 1]) {
-      ctx.fillStyle = colors.body;
-      ctx.beginPath();
-      ctx.ellipse(BL * 0.25, side * BL * 0.26, BL * 0.14, BL * 0.09, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = colors.accent;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(BL * 0.35, side * BL * 0.3);
-      ctx.lineTo(BL * 0.45, side * BL * 0.38);
-      ctx.stroke();
-    }
-    ctx.fillStyle = colors.body;
-    ctx.beginPath();
-    ctx.ellipse(BL * 0.55, 0, BL * 0.3, BL * 0.15, 0, 0, Math.PI * 2);
-    ctx.fill();
-    const hx = BL * 0.85;
-    ctx.beginPath();
-    ctx.arc(hx, 0, BL * 0.18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(hx + BL * 0.1, -BL * 0.08);
-    ctx.lineTo(hx + BL * 0.3, 0);
-    ctx.lineTo(hx + BL * 0.1, BL * 0.08);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = colors.accent;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(hx - BL * 0.05, -BL * 0.12);
-    ctx.lineTo(hx - BL * 0.25, -BL * 0.3);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(hx - BL * 0.05, BL * 0.12);
-    ctx.lineTo(hx - BL * 0.25, BL * 0.3);
-    ctx.stroke();
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(hx + BL * 0.05, -BL * 0.06, BL * 0.045, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(hx + BL * 0.05, BL * 0.06, BL * 0.045, 0, Math.PI * 2);
-    ctx.fill();
-    if (v.extras === "sparks") {
-      ctx.fillStyle = "#ffab40";
-      for (let i = 0; i < 4; i++) {
-        const a2 = this.time * 2 + i * 1.7;
-        ctx.beginPath();
-        ctx.arc(Math.cos(a2) * BL * 0.8, Math.sin(a2) * BL * 0.5, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (v.extras === "frost") {
-      ctx.strokeStyle = "rgba(225,245,254,0.7)";
-      ctx.lineWidth = 1.5;
-      for (let i = 0; i < 3; i++) {
-        const a2 = this.time * 1.5 + i * 2.1;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a2) * BL * 0.7, Math.sin(a2) * BL * 0.45);
-        ctx.lineTo(Math.cos(a2 + 0.5) * BL * 0.9, Math.sin(a2 + 0.5) * BL * 0.6);
-        ctx.lineTo(Math.cos(a2 + 0.9) * BL * 0.75, Math.sin(a2 + 0.9) * BL * 0.5);
-        ctx.stroke();
-      }
-    } else if (v.extras === "shadow") {
-      ctx.fillStyle = "rgba(30,15,45,0.45)";
-      ctx.beginPath();
-      ctx.ellipse(-BL * 0.9, 0, BL * 0.7, BL * 0.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(0, 0, BL * 0.9, BL * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+    const pose = (b.windup || 0) > 0 ? "windup" : charging ? "charge" : b.wakeT > 0 ? "wake" : "hover";
+    drawDragon(ctx, {
+      dragonId: b.dragonId,
+      x,
+      y,
+      facing,
+      time: this.time,
+      pose,
+      wakeK,
+    });
     if (b.phase >= 2) {
       ctx.strokeStyle = colors.telegraph;
       ctx.lineWidth = 2;
@@ -3428,6 +3287,32 @@ export class DungeonScene {
         ctx.beginPath();
         ctx.arc(this.camera.sx(e.x), this.camera.sy(e.y), e.radius * (1 - prog * 0.7), 0, Math.PI * 2);
         ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (e.kind === "bondDragon") {
+        const prog = 1 - e.life / e.maxLife;
+        const alpha = prog < 0.12 ? prog / 0.12 : prog > 0.72 ? (1 - prog) / 0.28 : 1;
+        const x = -160 + prog * (VIEW_W + 320);
+        const y = 176 + Math.sin(prog * Math.PI * 2.1) * 44;
+        ctx.globalAlpha = 0.8 * alpha;
+        ctx.strokeStyle = e.color;
+        ctx.lineCap = "round";
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        ctx.moveTo(x - 96, y + 30);
+        ctx.quadraticCurveTo(x - 34, y - 28, x + 28, y + 2);
+        ctx.quadraticCurveTo(x + 72, y + 24, x + 116, y - 10);
+        ctx.stroke();
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(x - 6, y - 12);
+        ctx.quadraticCurveTo(x + 20, y - 54, x + 58, y - 42);
+        ctx.moveTo(x - 6, y - 12);
+        ctx.quadraticCurveTo(x, y - 58, x + 30, y - 64);
+        ctx.stroke();
+        ctx.fillStyle = e.color;
+        ctx.beginPath();
+        ctx.arc(x + 120, y - 12, 9, 0, Math.PI * 2);
+        ctx.fill();
         ctx.globalAlpha = 1;
       }
     }

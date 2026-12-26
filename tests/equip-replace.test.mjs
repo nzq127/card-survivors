@@ -87,7 +87,7 @@ test("full slots + contact opens the replace panel without direct pickup", () =>
   assert.ok(scene.floaters.some((f) => f.text === t("equipment.fullReplaceHint")));
 });
 
-test("replace flow: old equipment drops, new enters slot, bonds recalc", () => {
+test("replace flow: old equipment vanishes, new enters slot, bonds recalc", () => {
   resetInput();
   const scene = makeScene();
   fillSlots(scene);
@@ -112,7 +112,7 @@ test("replace flow: old equipment drops, new enters slot, bonds recalc", () => {
   assert.equal(scene.campaign.equipment.items[2], "oathBlade");
   assert.ok(!scene.campaign.equipment.items.includes("dragonEyeRing"));
   assert.equal(scene.campaign.equipment.items.length, 6);
-  assert.ok(field.drops.some((d) => d.kind === "equipment" && d.equipmentId === "dragonEyeRing"));
+  assert.ok(!field.drops.some((d) => d.kind === "equipment" && d.equipmentId === "dragonEyeRing"));
   assert.equal(scene.manager.activeBondLines("dragon").length, 0);
 });
 

@@ -133,7 +133,7 @@ test("scene: full three-round campaign to victory", () => {
     assert.equal(scene.introActive, false);
     scene.campaign.hitBoss(1000000);
     assert.equal(scene.campaign.boss.state, "stunned");
-    for (let i = 0; i < 320; i++) {
+    for (let i = 0; i < 400; i++) {
       scene.game.hitStop = 0;
       scene.update(1 / 60);
     }

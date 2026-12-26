@@ -52,11 +52,15 @@ test("series config: member quality matches series tier", () => {
   }
 });
 
-test("series coverage: every equipment and every weapon belongs to at least one series", () => {
-  assert.deepEqual(itemsWithoutSeries(EQUIPMENT), []);
-  for (const eq of EQUIPMENT) {
+test("series coverage: every non-exclusive equipment belongs to at least one series", () => {
+  const shared = EQUIPMENT.filter((e) => !e.roleOnly);
+  assert.deepEqual(itemsWithoutSeries(shared), []);
+  for (const eq of shared) {
     assert.ok(bondSeriesFor(eq.id).length >= 1, eq.id);
     if (eq.slot === "weapon") assert.ok(bondSeriesFor(eq.id).length >= 1, eq.id);
+  }
+  for (const eq of EQUIPMENT.filter((e) => e.roleOnly)) {
+    assert.deepEqual(bondSeriesFor(eq.id), [], eq.id);
   }
 });
 

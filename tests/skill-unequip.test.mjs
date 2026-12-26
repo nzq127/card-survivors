@@ -27,7 +27,7 @@ function makePlayingGame() {
 }
 
 function equipToMax(game, skillId) {
-  game.skills.unlock(skillId);
+  game.skills.gainSkill(skillId);
   while (game.skills.levelOf(skillId) < 3) game.skills.gainSkill(skillId);
   return game.skills.slotIndexOf(skillId);
 }

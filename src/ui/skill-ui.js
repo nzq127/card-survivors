@@ -135,6 +135,66 @@ export function routeSkillUnequipConfirm(input, entered = false) {
   return null;
 }
 
+export function skillEquipPromptRect() {
+  const w = 480;
+  const h = 190;
+  return { x: (VIEW_W - w) / 2, y: (VIEW_H - h) / 2 - 40, w, h };
+}
+
+export function skillEquipPromptBtns() {
+  const d = skillEquipPromptRect();
+  const bw = 160;
+  const bh = 50;
+  const y = d.y + d.h - bh - 24;
+  return {
+    yes: { x: d.x + d.w / 2 - bw - 18, y, w: bw, h: bh },
+    no: { x: d.x + d.w / 2 + 18, y, w: bw, h: bh },
+  };
+}
+
+export function drawSkillEquipPrompt(ctx, skillId, level) {
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  const d = skillEquipPromptRect();
+  ctx.fillStyle = "#1c2330";
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+  const sk = skillById(skillId);
+  ctx.strokeStyle = sk ? sk.icon : "#546e7a";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(d.x, d.y, d.w, d.h);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 20px ${FONT}`;
+  ctx.fillText(t("skill.equipPromptTitle", { name: t(`skill.${skillId}.name`) }), VIEW_W / 2, d.y + 26);
+  ctx.fillStyle = sk ? sk.icon : "#ffd54f";
+  ctx.font = `bold 17px ${FONT}`;
+  ctx.fillText(
+    `${t(`skill.${skillId}.name`)}  ${t("skill.levelLabel", { level, max: SKILL_CONFIG.maxLevel })}`,
+    VIEW_W / 2,
+    d.y + 64
+  );
+  ctx.fillStyle = "#90a4ae";
+  ctx.font = `14px ${FONT}`;
+  ctx.fillText(t("skill.equipPromptHint"), VIEW_W / 2, d.y + 98);
+  const btns = skillEquipPromptBtns();
+  drawConfirmButton(ctx, btns.yes, t("ui.yes"), "#66bb6a");
+  drawConfirmButton(ctx, btns.no, t("ui.no"), "#ef5350");
+}
+
+export function routeSkillEquipPrompt(input) {
+  if (input.consumeCancel()) return "cancel";
+  if (input.consumeConfirm && input.consumeConfirm()) return "confirm";
+  const d = skillEquipPromptRect();
+  if (input.consumeClick()) {
+    const btns = skillEquipPromptBtns();
+    if (inRect(btns.yes, input.pointer)) return "confirm";
+    if (inRect(btns.no, input.pointer)) return "cancel";
+    if (!inRect(d, input.pointer)) return "cancel";
+  }
+  return null;
+}
+
 export function skillGainFloaterSpec(res) {
   if (!res || !res.skillId) return null;
   const name = t(`skill.${res.skillId}.name`);
@@ -144,6 +204,9 @@ export function skillGainFloaterSpec(res) {
   if (res.status === "stored") return { text: t("skill.storedFull"), color: "#ffb300" };
   if (res.status === "upgraded") {
     return { text: t("skill.upgraded", { name, level: res.level }), color: "#90caf9" };
+  }
+  if (res.status === "upgradedUnequipped") {
+    return { text: t("skill.upgradedUnequipped", { name, level: res.level }), color: "#90caf9" };
   }
   if (res.status === "needSlot") return { text: t("skill.needSlot"), color: "#ffb300" };
   if (res.status === "maxed") return { text: t("skill.maxed"), color: "#ffb300" };

@@ -108,10 +108,10 @@ test("every equipment item registers its effects on pickup", () => {
     const manager = new EquipmentManager(player);
     const field = new DropField();
     assert.equal(pickup(manager, field, eq.id).status, "ok", eq.id);
-    const expect = { flatDamage: 0, critRate: 0, damageReduction: 0, damagePercent: 0, critDamage: 0, slotBonus: 0 };
-    for (const eff of eq.effects) expect[eff.type] += eff.value;
+    const expect = {};
+    for (const eff of eq.effects) expect[eff.type] = (expect[eff.type] || 0) + eff.value;
     for (const k of Object.keys(expect)) {
-      assert.ok(Math.abs(player.equipState[k] - expect[k]) < 1e-9, `${eq.id}:${k}`);
+      assert.ok(Math.abs((player.equipState[k] || 0) - expect[k]) < 1e-9, `${eq.id}:${k}`);
     }
     assert.ok(manager.activeEffects.some((e) => e.source === "item"), eq.id);
   }

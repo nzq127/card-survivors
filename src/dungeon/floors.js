@@ -45,6 +45,7 @@ export class FloorRun {
     this.skillRng = opts.skillRng ?? Math.random;
     this.dropChanceBonus = 0;
     this.dropRerollChance = 0;
+    this.characterId = opts.characterId ?? null;
     this.templateIds = opts.templateIds ?? null;
     this.difficultyMul = opts.difficultyMul ?? { hpMul: 1, dmgMul: 1, speedMul: 1, countMul: 1 };
     this.equipment = opts.equipment ?? new EquipmentSlots();
@@ -271,9 +272,9 @@ export class FloorRun {
     }
     const giantBonus = e.giant ? GIANT_CONFIG.dropBonus : 0;
     const giantEqMul = e.giant ? GIANT_CONFIG.equipmentWeightMul : 1;
-    let spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul), this.branchEffects, this.rng);
+    let spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul, this.characterId), this.branchEffects, this.rng);
     if (this.dropRerollChance > 0 && this.rng() < this.dropRerollChance) {
-      spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul), this.branchEffects, this.rng);
+      spec = applyDropBias(rollEnemyDrop(this.rng, this.dropChanceBonus + giantBonus, weights, giantEqMul, this.characterId), this.branchEffects, this.rng);
     }
     if (spec && spec.kind === "gem") {
       const pt = resolveDropPoint(this.room, e.x, e.y, this.rng);

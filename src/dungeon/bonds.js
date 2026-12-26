@@ -14,23 +14,27 @@ export function countSeriesMembers(equippedIds, seriesId, series = SERIES) {
   const def = series[seriesId];
   if (!def) return 0;
   const members = new Set(def.members);
-  let n = 0;
-  for (const id of equippedIds) if (members.has(id)) n++;
-  return n;
+  const held = new Set();
+  for (const id of equippedIds) if (members.has(id)) held.add(id);
+  return held.size;
 }
 
 export function computeBondState(equippedIds, series = SERIES) {
   const state = {};
   for (const [id, def] of Object.entries(series)) {
     const members = new Set(def.members);
-    const held = equippedIds.filter((eid) => members.has(eid));
+    const heldAll = equippedIds.filter((eid) => members.has(eid));
+    const held = [...new Set(heldAll)];
     const count = held.length;
+    const missing = def.members.filter((m) => !held.includes(m));
     const activeThresholds = def.thresholds.filter((th) => count >= th.count);
     const nextThreshold = def.thresholds.find((th) => count < th.count) ?? null;
     state[id] = {
       tier: def.tier,
       count,
       held,
+      missing,
+      duplicates: heldAll.length - held.length,
       activeThresholds,
       nextThreshold,
       nextNeed: nextThreshold ? nextThreshold.count - count : 0,

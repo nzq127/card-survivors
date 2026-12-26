@@ -219,8 +219,9 @@ export class SkillSystem {
     const sk = skillById(skillId);
     if (!sk) return { status: "unknown", skillId };
     if (sk.exclusive || skillId === this.talentId) return { status: "locked", skillId };
-    if (this.levelOf(skillId) >= SKILL_CONFIG.maxLevel) {
-      return { status: "maxed", skillId, level: this.levelOf(skillId) };
+    const cur = this.levelOf(skillId);
+    if (cur >= SKILL_CONFIG.maxLevel) {
+      return { status: "maxed", skillId, level: cur };
     }
     if (!this.isUnlocked(skillId)) {
       this.unlock(skillId);
@@ -232,23 +233,40 @@ export class SkillSystem {
       return { status: "acquired", skillId, level: 1, slotIndex: slot };
     }
     const equippedAt = this.slots.indexOf(skillId);
-    if (equippedAt !== -1) {
-      this.levels[skillId] += 1;
-      this.applyAll();
-      this.persist();
-      return { status: "upgraded", skillId, level: this.levels[skillId], slotIndex: equippedAt };
-    }
-    const slot = this.resolveSlot(preferSlotIndex);
-    if (slot === -1) return { status: "needSlot", skillId, level: this.levels[skillId] };
-    this.slots[slot] = skillId;
+    this.levels[skillId] = cur + 1;
     this.applyAll();
     this.persist();
-    return { status: "equipped", skillId, level: this.levels[skillId], slotIndex: slot };
+    if (equippedAt !== -1) {
+      return { status: "upgraded", skillId, level: this.levels[skillId], slotIndex: equippedAt };
+    }
+    const emptySlot = this.resolveSlot(preferSlotIndex);
+    return {
+      status: "upgradedUnequipped",
+      skillId,
+      level: this.levels[skillId],
+      slotIndex: -1,
+      emptySlot: emptySlot === -1 ? -1 : emptySlot,
+    };
   }
 
   equip(skillId, slotIndex = -1) {
     if (!this.isUnlocked(skillId)) return { status: "locked", skillId };
-    return this.gainSkill(skillId, slotIndex);
+    if (this.slots.includes(skillId)) {
+      const idx = this.slots.indexOf(skillId);
+      const cur = this.levelOf(skillId);
+      if (cur >= SKILL_CONFIG.maxLevel) return { status: "maxed", skillId, level: cur };
+      this.levels[skillId] = cur + 1;
+      this.applyAll();
+      this.persist();
+      return { status: "upgraded", skillId, level: this.levels[skillId], slotIndex: idx };
+    }
+    const slot = this.resolveSlot(slotIndex);
+    if (slot === -1) return { status: "needSlot", skillId, level: this.levelOf(skillId) };
+    this.slots[slot] = skillId;
+    this.levels[skillId] = this.levels[skillId] ?? 1;
+    this.applyAll();
+    this.persist();
+    return { status: "equipped", skillId, level: this.levels[skillId], slotIndex: slot };
   }
 
   debugUpgrade(slotIndex) {

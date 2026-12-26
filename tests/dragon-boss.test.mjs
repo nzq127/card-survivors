@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DRAGON_ORDER, DRAGON_CONFIG, dragonForRound, BOSS_CONFIG } from "../src/config.js";
+import { DRAGON_ORDER, DRAGON_CONFIG, dragonForRound, BOSS_CONFIG, BOSS_STATE } from "../src/config.js";
 import { CampaignRun, CAMPAIGN_EVENTS } from "../src/dungeon/campaign.js";
 import { DungeonScene } from "../src/dungeon/scene.js";
 import { Player } from "../src/entities/player.js";
@@ -104,7 +104,7 @@ test("wake restores attackability with boosted stats; second life zero defeats",
   campaign.enterBossFloor();
   const dragon = DRAGON_CONFIG.ember;
   campaign.hitBoss(campaign.boss.hp);
-  campaign.tickStun(dragon.stun.duration + 0.1);
+  campaign.tickStun(BOSS_STATE.stunDuration + 0.1);
   assert.equal(campaign.boss.state, "active");
   assert.equal(campaign.boss.phase, 2);
   assert.ok(Math.abs(campaign.boss.hp - campaign.boss.phase2Hp) < 1e-9);

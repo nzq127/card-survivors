@@ -1,5 +1,5 @@
 import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
-import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, loadSkillMirror } from "./core/storage.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, cleanLegacyEquipmentData, loadSkillMirror } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -44,9 +44,11 @@ export class Game {
     this.pauseHomeConfirm = false;
     this.legacySummonCleaned = cleanLegacySummonData();
     this.skillMigrationNotice = cleanLegacySkillData();
+    this.equipmentCleanNotice = false;
     this.characterId = loadCharacter();
     this.resetRun();
     if (this.characterId) {
+      this.equipmentCleanNotice = cleanLegacyEquipmentData(this.characterId) > 0;
       this.skills.setCharacter(this.characterId);
       const mirror = loadSkillMirror();
       if (mirror && mirror.charId === this.characterId) this.skills.restoreSlots(mirror);
@@ -129,6 +131,14 @@ export class Game {
       });
       this.skills.dedupedCount = 0;
     }
+    if (this.equipmentCleanNotice) {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 60, t("equipment.roleCleaned"), {
+        color: "#ffb300",
+        size: 16,
+        life: 2.0,
+      });
+      this.equipmentCleanNotice = false;
+    }
   }
 
   gameOver() {
@@ -197,6 +207,7 @@ export class Game {
     this.characterId = id;
     this.resetRun();
     this.skills.setCharacter(id);
+    if (cleanLegacyEquipmentData(id) > 0) this.equipmentCleanNotice = true;
     this.state = "menu";
     sfx("click");
   }
@@ -775,9 +786,13 @@ export class Game {
   chooseSkill(i) {
     const skillId = this.skills.options[i];
     if (!skillId) return;
-    const res = this.skills.gainSkill(skillId);
+    let res = this.skills.gainSkill(skillId);
     if (res.status === "unknown") return;
     sfx("card");
+    if (res.status === "upgradedUnequipped" && res.emptySlot >= 0) {
+      this.skills.tryEquip(skillId, res.emptySlot);
+      res = { status: "upgraded", skillId, level: res.level };
+    }
     if (res.status === "acquired" || res.status === "stored") {
       if (this.dungeonMode && this.scene) this.scene.campaign.recordCard(skillId);
     }

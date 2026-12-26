@@ -83,6 +83,7 @@ test("unequipping drops the mirror entry the same frame; re-equipping restores i
   scene.updateSummons(1 / 60);
   assert.ok(!s.mirror.slots.some((m) => m.skillId === "knife"));
   skills.gainSkill("knife");
+  skills.equip("knife");
   scene.updateSummons(1 / 60);
   assert.ok(s.mirror.slots.some((m) => m.skillId === "knife"));
 });

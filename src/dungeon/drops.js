@@ -1,5 +1,5 @@
 import { DROP_CONFIG, EQUIP_QUALITY, PLAYER, DROP_RARITY_BY_FLOOR } from "../config.js";
-import { EQUIPMENT } from "../data/equipment.js";
+import { EQUIPMENT, equipmentAllowedFor } from "../data/equipment.js";
 import { SKILLS } from "../data/skills.js";
 import { addXp } from "../systems/xp.js";
 import { isWalkable } from "./room.js";
@@ -40,7 +40,8 @@ export function rollDropType(rng = Math.random, dropChanceBonus = 0, equipmentWe
   return r < gem ? "gem" : "equipment";
 }
 
-export function pickEquipmentId(rng = Math.random, rarityWeights = null) {
+export function pickEquipmentId(rng = Math.random, rarityWeights = null, characterId = null) {
+  const allowed = EQUIPMENT.filter((e) => equipmentAllowedFor(e, characterId));
   const weights = rarityWeights ?? baseRarityWeights();
   const qualities = Object.keys(weights);
   let total = 0;
@@ -54,15 +55,15 @@ export function pickEquipmentId(rng = Math.random, rarityWeights = null) {
       break;
     }
   }
-  const pool = EQUIPMENT.filter((e) => e.quality === quality);
-  const list = pool.length > 0 ? pool : EQUIPMENT;
+  const pool = allowed.filter((e) => e.quality === quality);
+  const list = pool.length > 0 ? pool : allowed;
   return list[Math.floor(rng() * list.length)].id;
 }
 
-export function rollEnemyDrop(rng = Math.random, dropChanceBonus = 0, rarityWeights = null, equipmentWeightMul = 1) {
+export function rollEnemyDrop(rng = Math.random, dropChanceBonus = 0, rarityWeights = null, equipmentWeightMul = 1, characterId = null) {
   const type = rollDropType(rng, dropChanceBonus, equipmentWeightMul);
   if (type === "gem") return { kind: "gem" };
-  if (type === "equipment") return { kind: "equipment", equipmentId: pickEquipmentId(rng, rarityWeights) };
+  if (type === "equipment") return { kind: "equipment", equipmentId: pickEquipmentId(rng, rarityWeights, characterId) };
   return null;
 }
 

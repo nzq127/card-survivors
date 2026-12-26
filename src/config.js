@@ -144,9 +144,18 @@ export const DRAGON_CONFIG = {
       wingSpan: 170,
       scale: 1.5,
       extras: "sparks",
-      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+      wingShape: "wide",
+      bodyWidth: 0.46,
+      neckLen: 0.85,
+      tailLen: 1.5,
+      wingFingers: 3,
+      hornLen: 0.55,
+      snoutLen: 0.55,
+      spikeCount: 7,
+      clawLen: 0.18,
+      parts: ["torso", "neck", "head", "wings", "tail", "legs", "claws", "spikes"],
     },
-    stun: { duration: 4 },
+    stun: { duration: 6 },
     phase2: { hpMul: 1.1, dmgMul: 1.4, attackCdMul: 0.7, cdMul: 0.7, telegraphMul: 0.85 },
     skills: {
       fireRain: {
@@ -169,9 +178,18 @@ export const DRAGON_CONFIG = {
       wingSpan: 150,
       scale: 1.45,
       extras: "frost",
-      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+      wingShape: "slender",
+      bodyWidth: 0.36,
+      neckLen: 1.1,
+      tailLen: 1.8,
+      wingFingers: 4,
+      hornLen: 0.4,
+      snoutLen: 0.62,
+      spikeCount: 6,
+      clawLen: 0.15,
+      parts: ["torso", "neck", "head", "wings", "tail", "legs", "claws", "spikes"],
     },
-    stun: { duration: 4 },
+    stun: { duration: 6 },
     phase2: { hpMul: 1.1, dmgMul: 1.35, attackCdMul: 0.72, cdMul: 0.72, telegraphMul: 0.85 },
     skills: {
       iceRing: { cooldown: 8, telegraph: 2.2, startRadius: 700, safeRadius: 150, damage: 18 },
@@ -188,9 +206,18 @@ export const DRAGON_CONFIG = {
       wingSpan: 200,
       scale: 1.7,
       extras: "shadow",
-      parts: ["torso", "neck", "head", "wings", "tail", "legs"],
+      wingShape: "torn",
+      bodyWidth: 0.5,
+      neckLen: 0.9,
+      tailLen: 1.7,
+      wingFingers: 4,
+      hornLen: 0.68,
+      snoutLen: 0.5,
+      spikeCount: 9,
+      clawLen: 0.22,
+      parts: ["torso", "neck", "head", "wings", "tail", "legs", "claws", "spikes"],
     },
-    stun: { duration: 4.5 },
+    stun: { duration: 6 },
     phase2: { hpMul: 1.1, dmgMul: 1.5, attackCdMul: 0.65, cdMul: 0.7, telegraphMul: 0.8 },
     skills: {
       shadowBurst: { cooldown: 7.5, telegraph: 1.6, radius: 190, damageMul: 1.4 },
@@ -202,6 +229,11 @@ export const DRAGON_CONFIG = {
 export function dragonForRound(round) {
   return DRAGON_CONFIG[DRAGON_ORDER[(Math.max(1, Math.round(round)) - 1) % DRAGON_ORDER.length]];
 }
+
+export const BOSS_STATE = {
+  stunDuration: 6,
+  forceWakeMul: 1.5,
+};
 
 export const BOSS_INTRO_CONFIG = {
   perLine: 1.8,
@@ -431,9 +463,9 @@ export const OBSTACLE_CONFIG = {
   genAttempts: 6,
   semiSlow: 0.55,
   themes: {
-    grassland: { count: [6, 9], weights: { rock: 3, deadTree: 2, pond: 2, shrub: 3, crate: 2 } },
-    skeletonCorridor: { count: [6, 9], weights: { bonePile: 3, brokenPillar: 3, deadTree: 1, crate: 1 } },
-    alchemyChamber: { count: [6, 9], weights: { glassJar: 3, experimentTable: 2, shrub: 1, crate: 1 } },
+    grassland: { count: [6, 9], weights: { deadTree: 3, rock: 3, shrub: 2, pond: 1 } },
+    skeletonCorridor: { count: [6, 9], weights: { bonePile: 3, brokenPillar: 3, cage: 2 } },
+    alchemyChamber: { count: [6, 9], weights: { barrel: 3, experimentTable: 3, stonePillar: 2 } },
     treasureVault: { count: [6, 9], weights: { sarcophagus: 3, goldPile: 2, rock: 1, shrub: 1 } },
     boss: { count: [2, 4], weights: { stonePillar: 2 } },
   },
@@ -450,6 +482,8 @@ export const OBSTACLE_CONFIG = {
     goldPile: { kind: "destructible", hp: 2, w: 46, h: 32, height: 14, color: "#ffb300", hi: "#ffe082" },
     shrub: { kind: "semi", w: 42, h: 30, height: 12, color: "#66bb6a", hi: "#a5d6a7" },
     crate: { kind: "destructible", hp: 2, w: 34, h: 34, height: 24, color: "#a1887f", hi: "#bcaaa4" },
+    cage: { kind: "blocking", w: 44, h: 40, height: 36, color: "#6d4c41", hi: "#8d6e63" },
+    barrel: { kind: "destructible", hp: 3, w: 36, h: 36, height: 40, color: "#795548", hi: "#a1887f" },
   },
 };
 
@@ -540,6 +574,62 @@ export const SERIES = {
           { type: "flatDamage", value: 12 },
         ],
       },
+    ],
+  },
+  dragonkin: {
+    tier: "rare",
+    nameKey: "series.dragonkin.name",
+    topFx: "dragon",
+    members: ["dragonHeart", "dragonScaleArmor", "dragonToothBlade", "dragonWingCloak"],
+    thresholds: [
+      { count: 2, effects: [{ type: "fireRes", value: 0.15 }, { type: "burnReflect", value: 8 }] },
+      { count: 3, effects: [{ type: "killFlame", value: 18 }] },
+      { count: 4, effects: [{ type: "bossDamagePercent", value: 0.2 }, { type: "bossDamageReduction", value: 0.15 }] },
+    ],
+  },
+  starmoon: {
+    tier: "rare",
+    nameKey: "series.starmoon.name",
+    members: ["starmoonCrown", "starmoonRobe", "moonShadowRing"],
+    thresholds: [
+      { count: 2, effects: [{ type: "spellPower", value: 0.12 }, { type: "manaRegen", value: 2 }] },
+      { count: 3, effects: [{ type: "starMark", value: 5 }, { type: "starBurst", value: 30 }] },
+    ],
+  },
+  warsoul: {
+    tier: "common",
+    nameKey: "series.warsoul.name",
+    members: ["warsoulHelm", "riftHeavyArmor", "boneCrushGauntlets"],
+    thresholds: [
+      { count: 2, effects: [{ type: "armor", value: 4 }, { type: "lifesteal", value: 0.06 }] },
+      { count: 3, effects: [{ type: "counterWave", value: 12 }] },
+    ],
+  },
+  forestsong: {
+    tier: "rare",
+    nameKey: "series.forestsong.name",
+    members: ["forestsongCloak", "vineBracers", "beastBoneNecklace"],
+    thresholds: [
+      { count: 2, effects: [{ type: "summonDamagePercent", value: 0.15 }, { type: "summonAttackSpeed", value: 0.12 }] },
+      { count: 3, effects: [{ type: "summonCount", value: 1 }, { type: "summonAuraShare", value: 1 }] },
+    ],
+  },
+  abyss: {
+    tier: "rare",
+    nameKey: "series.abyss.name",
+    members: ["abyssMask", "eclipseRobe", "voidRing"],
+    thresholds: [
+      { count: 2, effects: [{ type: "critRate", value: 0.06 }, { type: "critDamage", value: 0.3 }] },
+      { count: 3, effects: [{ type: "shadowForm", value: 0.25 }] },
+    ],
+  },
+  holylight: {
+    tier: "common",
+    nameKey: "series.holylight.name",
+    members: ["holylightCrown", "sacredCloak", "redemptionRing"],
+    thresholds: [
+      { count: 2, effects: [{ type: "hpRegen", value: 2 }, { type: "healReceived", value: 0.15 }] },
+      { count: 3, effects: [{ type: "lethalImmunity", value: 1 }] },
     ],
   },
 };

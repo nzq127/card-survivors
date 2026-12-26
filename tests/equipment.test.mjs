@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EQUIP_QUALITY, VIEW_W, VIEW_H } from "../src/config.js";
-import { EQUIPMENT, equipmentById } from "../src/data/equipment.js";
+import { EQUIP_QUALITY, VIEW_W, VIEW_H, CHARACTERS } from "../src/config.js";
+import { EQUIPMENT, equipmentById, equipmentAllowedFor, equipmentPoolFor } from "../src/data/equipment.js";
 import {
   EFFECT_HANDLERS,
   formatEffectValue,
@@ -55,8 +55,8 @@ test("config: EQUIP_QUALITY defines four tiers with weights summing to 100", () 
   assert.equal(EQUIP_QUALITY.legendary.color, "#ffb300");
 });
 
-test("equipment table: 12 items, stable order, unique ids, valid effect refs", () => {
-  assert.equal(EQUIPMENT.length, 12);
+test("equipment table: 36 items, stable order, unique ids, valid effect refs", () => {
+  assert.equal(EQUIPMENT.length, 36);
   assert.equal(EQUIPMENT[0].id, "woodenShield");
   assert.equal(EQUIPMENT[4].id, "dragonShortSword");
   const ids = new Set(EQUIPMENT.map((e) => e.id));
@@ -72,6 +72,24 @@ test("equipment table: 12 items, stable order, unique ids, valid effect refs", (
     assert.notEqual(t(`equipment.${eq.id}.desc`), `equipment.${eq.id}.desc`);
   }
   assert.equal(equipmentById("notARealId"), null);
+});
+
+test("equipment table: roleOnly exclusives, at least two per character", () => {
+  const exclusives = EQUIPMENT.filter((e) => e.roleOnly);
+  assert.ok(exclusives.length >= 6);
+  for (const cid of Object.keys(CHARACTERS)) {
+    const n = exclusives.filter((e) => e.roleOnly === cid).length;
+    assert.ok(n >= 2, cid);
+  }
+  for (const eq of exclusives) {
+    assert.ok(CHARACTERS[eq.roleOnly], eq.id);
+    assert.notEqual(t(`roleLabel.${eq.roleOnly}`), `roleLabel.${eq.roleOnly}`);
+  }
+  assert.equal(equipmentAllowedFor(equipmentById("arcaneSource"), "mage"), true);
+  assert.equal(equipmentAllowedFor(equipmentById("arcaneSource"), "warrior"), false);
+  assert.equal(equipmentAllowedFor(equipmentById("ironSword"), "warrior"), true);
+  assert.equal(equipmentAllowedFor(equipmentById("ironSword"), null), true);
+  assert.ok(equipmentPoolFor("elf").every((e) => !e.roleOnly || e.roleOnly === "elf"));
 });
 
 test("formatEffectValue: critRate renders as percent number, others as-is", () => {
@@ -242,7 +260,7 @@ test("pickEquipmentId: stubbed rolls resolve quality tier then item within tier"
   assert.equal(pickEquipmentId(seqRng([0.1, 0.0])), "woodenShield");
   assert.equal(pickEquipmentId(seqRng([0.6, 0.0])), "swiftBoots");
   assert.equal(pickEquipmentId(seqRng([0.9, 0.0])), "dragonChestguard");
-  assert.equal(pickEquipmentId(seqRng([0.9, 0.999999])), "dragonShortSword");
+  assert.equal(pickEquipmentId(seqRng([0.9, 0.999999])), "dewCharm");
   assert.equal(pickEquipmentId(seqRng([0.99, 0.0])), "shadowFang");
 });
 

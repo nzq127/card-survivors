@@ -977,3 +977,31 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 存档镜像与逻辑数组同步；启动恢复校验角色与池
   - [x] node --test 336/336 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：镜像仅存 slots/levels/charId（不存解锁库）；restoreSlots 仅在同角色且池相符时生效；tryEquip 不校验解锁状态（库点击路径已过滤 unlocked）；F3 调试行仅显示最近一次装配尝试。
+
+## 44. 装备系列扩充 + 同名只计一件 + 角色专属装备（2026-12-26 追加）
+### 第 1 阶段：系列判定核心规则 / 6 新系列 / roleOnly 专属装备 / 掉落表过滤 / 面板与公告
+- 范围：①系列羁绊件数按「同一种装备个体只计 1 件」统计（computeBondState/countSeriesMembers 去重），数值词条照常叠加、羁绊档位不叠加，凑档必须用同系列不同个体；悬停显示所属系列、已拥有/未拥有个体列表、当前件数与下一档效果，并标注「同名只计 1 件」。②新增 6 系列共 18 件（龙裔 4：龙之心/龙鳞甲/龙牙刃/龙翼披风，2 火抗+灼烧反伤、3 击杀龙焰、4 Boss 战增伤减伤+全屏龙形特效；星月 3：法强+法力回复、星痕爆发；战魂 3：护甲+生命偷取、受击反击冲击波；林歌 3：召唤物伤害攻速、召唤物+1 共享光环；深渊 3：暴击率暴伤、低血暗影形态；圣光 3：生命回复受治疗、致命免疫一次），档位效果全部走 SERIES 配置表，新增系列/个体只改配置与数据。③roleOnly 专属装备：法师奥术之源+秘法刻印、战士断钢战刃+血战护腕、精灵风语长弓+林间露饰（各 2 件）；未选该角色时专属装备不进入任何掉落表（普通怪/巨型怪/Boss/宝箱/障碍破坏全过滤）、拾取与装配拒绝并中文提示「仅法师/战士/精灵可装备」、面板灰显标注；旧存档残留启动清理并提示「已清理不可装备的装备」。④专属效果走配置并与角色机制联动（法球/连锁闪电、手刀、弓箭经 computeAttack 钩子生效）。⑤羁绊激活/升级全屏中文公告横幅+档位特效递增，装备栏下方常驻系列名与件数；专属装备角色印记角标+角色色描边；满栏替换时被替换装备直接消失不再落地。
+- 根因：旧 computeBondState 按持有数计件，同名重复可堆羁绊；装备池无角色过滤，专属装备会流入异角色掉落；替换流程把旧装备重新落地；公告仅玩家头顶飘字且无系列常驻显示。
+- 文件：`src/config.js`（SERIES 新增 6 系列+topFx）、`src/data/equipment.js`（24 新装备+equipmentAllowedFor/equipmentPoolFor）、`src/data/zh-CN.js`（24 名称描述/24 效果文案/6 系列名与共鸣/roleLabel/roleOnly/sameNameNote/roleCleaned/bond.missing）、`src/dungeon/equipment-effects.js`（24 新效果处理器+百分比集合格式化）、`src/dungeon/bonds.js`（去重计件+held/missing/duplicates）、`src/dungeon/equipment-slots.js`（roleOnlyText）、`src/dungeon/equipment-manager.js`（allowedSlotIds、equip/pickup/swap/sync 角色门控、bondState/activeBondLines 过滤）、`src/dungeon/drops.js`+`src/dungeon/chest.js`（pickEquipmentId/rollEnemyDrop/rollChestEquipment 按 characterId 过滤池）、`src/dungeon/floors.js`+`src/dungeon/campaign.js`（characterId 透传、Boss 掉落过滤+takeBossEquipment 防御）、`src/dungeon/scene.js`（campaign 默认 characterId、宝箱/障碍掉落过滤、替换不落地、角色拒绝提示、bondAnnounce 横幅、bondDragon 特效）、`src/ui/equipment-ui.js`（专属角标/角色色描边、灰显、tooltip 系列/未拥有/同名注记/角色注记、常驻系列行、动态 tooltip 高度）、`src/core/storage.js`（cleanLegacyEquipmentData）、`src/game.js`（启动/选角清理+提示飘字）、`tests/equipment-series.test.mjs`（新增 15 条）、`tests/equipment.test.mjs`/`tests/bonds.test.mjs`/`tests/drop-pickup.test.mjs`/`tests/equip-replace.test.mjs`/`tests/equip-cap.test.mjs`（适配新数据与新规）。
+- 验收清单：
+  - [x] 龙之心×3 羁绊 1 件、数值三倍；龙之心+龙鳞甲 2 件；4 件触发顶档并播放公告与龙形特效；不同系列互不干扰
+  - [x] 法师 200 次掉落+整层清理+宝箱+Boss 均不含战士/精灵专属；异角色专属拾取/装配/交换拒绝并中文提示；专属效果按角色生效
+  - [x] 旧存档残留异角色专属启动清理（含损坏 JSON、全移除删键、无角色不清理），其余装备不受影响
+  - [x] 悬停显示系列/已拥有/未拥有/件数/下一档+「同名只计 1 件」；激活全屏中文公告；装备栏常驻系列名与件数；专属角标与「仅 XX 可装备」
+  - [x] 替换后旧装备直接消失不落地；丢弃/放弃拾取不产生掉落
+  - [x] node --test 351/351 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：星痕叠层、暗影形态无敌、致命免疫、反击冲击波、灼烧反伤、击杀龙焰、Boss 战增伤、召唤物数量+1/共享光环、生命偷取/回复等深层机制已入配置表并累积到 player.equipState，但运行时接线需改动技能/召唤/战斗系统（本条范围禁止），后续版本再接；龙之心同属星界与龙裔两系列（双系列计数各自独立）；characterId 为 null 时不做角色过滤（仅测试/遗留路径，实机开局必选角色）；商店与事件系统不存在，专属过滤已覆盖现有全部产出途径。
+
+## 45. 三 Bug 修复 + 障碍物与飞龙重做（2026-12-26 追加）
+### 第 1 阶段：技能库升级 / Boss 状态机 / 羁绊去重回归 / 障碍物与飞龙绘制
+- 范围：①Bug1 拾取已解锁未装配的同名技能卡不再升级：gainSkill 改为按「已解锁且同名」统一查找（天赋栏+1~6 槽+技能库），命中即升不要求已装配；已装配按槽位顺序先升，未装配直接提升库中等级并提示「XX 升至 Lv.N（未装配）」，有空位时弹「是否将 XX 装配到空槽？」确认装入第一个空槽、拒绝仅留库中；equip() 改为显式装配（保留等级），三选一选卡升级后自动装入空槽。②Bug2 Boss 状态机显式化：入场→第一命→倒地（不可选中+眩晕表现，固定 6 秒可配置 BOSS_STATE.stunDuration）→苏醒（清 invulnerable、血量重置第二命满值、血条同步重建、恢复攻击、起身特效+中文公告）→第二命→死亡；倒地计时移到 scene.update 顶部独立通道，不再被公告/面板/hitStop 冻结；超过 1.5 倍时长未苏醒强制迁移并中文警告；每次迁移写入 bossStateLog 并校验非法迁移。③Bug3 羁绊去重回归断言（同名两件不触发二档、不同个体两件触发、四件同名仍 1 件）。④障碍物按主题重绘为可辨认实物（草地：带树冠树根的大树+带草皮岩石堆；骷髅墓道：断裂石碑+枯骨堆+锈蚀铁笼；炼金：药桶+实验台+石柱），全部带轮廓描边、顶部高光与地面椭圆投影，半阻挡物虚线轮廓+不同色调，可破坏物破损裂纹+血条提示。⑤飞龙新建 src/entities/dragon.js 按西方龙重做：鳄形修长躯干、长颈、蛇形长尾、带指骨膜翼、带角吻狼形头、四足带爪、背脊棘刺、鼻息与口中蓄光；三龙以翼形/配色/特效区分（赤焰宽翼红橙+火星、霜雷细长翼蓝白+冰晶霜雾电弧、黯影巨型破翼紫黑+暗影拖尾）；六种姿态（悬停扇翼/前冲/技能前摇张翼仰头/倒地翻转/苏醒起身/死亡）轮廓互不相同；碰撞沿用头/身/翼/尾分区。
+- 根因：Bug1 gainSkill 仅在 slots.indexOf 命中时升级，库中未装配技能按原等级装配或 needSlot 拒绝，等级永不提升；Bug2 血条绘制取 bossEntity.hp/maxHp 而 onBossHit 只在 BOSS_HIT 事件同步、tickStun 苏醒不发该事件导致血条长期为空，且倒地计时只在 updateBoss 内被公告/面板/hitStop 提前 return 阻断（冻结时间源）；Bug3 去重计件上一轮已实现，用户所见为旧 Pages 构建行为，本轮补回归断言并推送发布。
+- 文件：`src/systems/skills.js`（gainSkill 统一升级+equip 显式化）、`src/ui/skill-ui.js`（upgradedUnequipped 飘字+装配提示对话框与路由）、`src/game.js`（选卡升级自动入空槽）、`src/dungeon/campaign.js`（BOSS_STATE 状态机+bossStateLog+强制苏醒+BOSS_WAKE forced）、`src/dungeon/scene.js`（update 顶部独立倒地计时、updateBoss 血条同步与倒地停攻、onBossWake 同步+强制警告、renderBoss 改用 drawDragon、技能装配提示、drawObstacle 包装）、`src/entities/dragon.js`（新增西方龙渲染）、`src/dungeon/obstacles.js`（drawObstacleShape 主题实物绘制）、`src/config.js`（BOSS_STATE、DRAGON_CONFIG 解剖参数与 parts、障碍新类型 cage/barrel 与主题权重）、`src/data/zh-CN.js`（技能提示/forceWake/障碍新名称）、`tests/bugfix-45.test.mjs`（新增 14 条）、`tests/skills.test.mjs`/`tests/skill-unequip.test.mjs`/`tests/dungeon-scene.test.mjs`/`tests/dragon-boss.test.mjs`/`tests/summon-design.test.mjs`（适配新规）。
+- 验收清单：
+  - [x] 库中未装配技能同名拾取等级 +1 并提示「未装配」；有空位弹装配提示，确认入第一个空槽、拒绝留库
+  - [x] Boss 倒地 6 秒必苏醒：invulnerable 清除、血量第二命满值、血条非空、恢复攻击、起身特效+公告；倒地计时不被公告/面板冻结；超 1.5 倍强制苏醒+中文警告；迁移日志完整合法
+  - [x] 同名两件不触发二档、不同个体两件触发、四件同名仍 1 件
+  - [x] 障碍物按主题生成且均有描边与投影；半阻挡虚线；可破坏物裂纹+血条
+  - [x] 三龙绘制含翼/头/尾/爪部件且互不相同；六姿态轮廓互不相同；碰撞分区、体型大于巨型怪、不穿出 Boss 房
+  - [x] node --test 365/365 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：death 姿态渲染器已支持并测试，但击败流程当前立即移除 Boss（死亡动画未接入场景，仅倒地/苏醒接入）；天赋栏不在拾取搜索范围（天赋为专属技能不出现在掉落，升级走升级卡路径）；强制苏醒兜底仅在计时异常场景可达（正常路径 stunTime 与 stunElapsed 同步推进）；障碍主题权重已调整（crate 不再由任何主题生成，玻璃罐/灌木/木箱移出炼金主题），房间按层生成不受旧存档影响；死亡姿态的「翻转倒地」为风格化表现而非物理模拟。

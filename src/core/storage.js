@@ -1,4 +1,5 @@
 import { STORAGE_KEY, STORAGE_CHARACTER_KEY, CHARACTERS } from "../config.js";
+import { equipmentById } from "../data/equipment.js";
 
 const memory = new Map();
 let degraded = false;
@@ -96,6 +97,42 @@ export function cleanLegacySummonData() {
     }
   } catch {
     return false;
+  }
+  return cleaned;
+}
+
+const LEGACY_EQUIPMENT_KEYS = ["cs.equipment", "cs.equipmentItems"];
+
+export function cleanLegacyEquipmentData(characterId) {
+  if (!characterId) return 0;
+  let cleaned = 0;
+  try {
+    for (const k of LEGACY_EQUIPMENT_KEYS) {
+      const v = localStorage.getItem(k);
+      if (v === null) continue;
+      let items = null;
+      try {
+        items = JSON.parse(v);
+      } catch {
+        localStorage.removeItem(k);
+        continue;
+      }
+      if (!Array.isArray(items)) {
+        localStorage.removeItem(k);
+        continue;
+      }
+      const kept = items.filter((id) => {
+        const eq = equipmentById(id);
+        return !eq || !eq.roleOnly || eq.roleOnly === characterId;
+      });
+      cleaned += items.length - kept.length;
+      if (kept.length !== items.length) {
+        if (kept.length > 0) localStorage.setItem(k, JSON.stringify(kept));
+        else localStorage.removeItem(k);
+      }
+    }
+  } catch {
+    return cleaned;
   }
   return cleaned;
 }

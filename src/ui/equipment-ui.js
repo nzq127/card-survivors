@@ -1,7 +1,8 @@
-import { VIEW_W, VIEW_H, FONT, DROP_CONFIG, EQUIP_QUALITY, SERIES, BOND_FX, CHEST_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, DROP_CONFIG, EQUIP_QUALITY, SERIES, BOND_FX, CHEST_CONFIG, CHARACTERS } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
-import { equipmentById } from "../data/equipment.js";
+import { equipmentById, equipmentAllowedFor } from "../data/equipment.js";
+import { roleOnlyText } from "../dungeon/equipment-slots.js";
 import { formatEffectValue } from "../dungeon/equipment-effects.js";
 import { bondSeriesFor, computeBondState } from "../dungeon/bonds.js";
 import { fxEnabled } from "../systems/fx.js";
@@ -38,11 +39,23 @@ export function drawEquipIcon(ctx, equipmentId, cx, cy) {
   ctx.beginPath();
   ctx.arc(cx, cy, 16, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "#ffffff";
+  const roleColor = eq && eq.roleOnly && CHARACTERS[eq.roleOnly] ? CHARACTERS[eq.roleOnly].color : null;
+  ctx.strokeStyle = roleColor || "#ffffff";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.arc(cx, cy, 19, 0, Math.PI * 2);
   ctx.stroke();
+  if (roleColor) {
+    ctx.fillStyle = roleColor;
+    ctx.beginPath();
+    ctx.arc(cx + 13, cy - 13, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#0c1016";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx + 13, cy - 13, 7, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
 
 function bondHighlightColors(manager) {
@@ -59,6 +72,7 @@ export function drawEquipmentBar(ctx, manager, ui) {
   const rects = equipBarRects(manager.capBonus());
   const items = manager.slots.items;
   const bondColors = bondHighlightColors(manager);
+  const charId = manager.player.characterId;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.font = `13px ${FONT}`;
@@ -70,15 +84,25 @@ export function drawEquipmentBar(ctx, manager, ui) {
     ctx.fillRect(r.x, r.y, r.w, r.h);
     const id = items[i];
     if (id) {
-      drawEquipIcon(ctx, id, r.x + r.w / 2, r.y + r.h / 2);
-      for (const sid of bondSeriesFor(id)) {
-        if (bondColors[sid]) {
-          ctx.globalAlpha = 0.9;
-          ctx.strokeStyle = bondColors[sid];
-          ctx.lineWidth = 3;
-          ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
-          ctx.globalAlpha = 1;
-          break;
+      const eq = equipmentById(id);
+      const mismatch = eq && !equipmentAllowedFor(eq, charId);
+      if (mismatch) {
+        ctx.globalAlpha = 0.35;
+        drawEquipIcon(ctx, id, r.x + r.w / 2, r.y + r.h / 2);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "rgba(120,130,140,0.4)";
+        ctx.fillRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+      } else {
+        drawEquipIcon(ctx, id, r.x + r.w / 2, r.y + r.h / 2);
+        for (const sid of bondSeriesFor(id)) {
+          if (bondColors[sid]) {
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = bondColors[sid];
+            ctx.lineWidth = 3;
+            ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+            ctx.globalAlpha = 1;
+            break;
+          }
         }
       }
     }
@@ -87,10 +111,35 @@ export function drawEquipmentBar(ctx, manager, ui) {
     ctx.lineWidth = active ? 2 : 1;
     ctx.strokeRect(r.x, r.y, r.w, r.h);
   }
+  ctx.font = `13px ${FONT}`;
+  let bx = rects[0].x;
+  const by = rects[0].y + rects[0].h + 6;
+  for (const [sid, s] of Object.entries(manager.bondState())) {
+    if (!s.activeThresholds.length) continue;
+    const label = t("equipment.seriesLine", { set: t(SERIES[sid].nameKey), n: s.count });
+    const tierFx = BOND_FX.tiers[s.tier];
+    ctx.fillStyle = tierFx ? tierFx.color : "#ffd54f";
+    ctx.fillText(label, bx, by);
+    bx += ctx.measureText(label).width + 16;
+  }
 }
 
-export function tooltipSize() {
-  return { w: 360, h: 300 };
+export function tooltipSize(data = null) {
+  const w = 360;
+  if (!data) return { w, h: 300 };
+  let h = 12 + 26 + 22;
+  if (data.roleNote) h += 20;
+  h += data.effectLines.length * 20;
+  for (const block of data.bondBlocks) {
+    h += 20;
+    if (block.held) h += 18;
+    if (block.missing) h += 18;
+    if (block.sameNameNote) h += 18;
+    h += block.activeLines.length * 18;
+    if (block.nextText) h += 18;
+  }
+  h += 4 + 18 * 3;
+  return { w, h };
 }
 
 export function clampTooltipPos(x, y, w, h) {
@@ -106,7 +155,7 @@ export function buildTooltipData(manager, equipmentId) {
   const effectLines = def.effects.map((eff) =>
     t(`equipment.effect.${eff.type}`, { v: formatEffectValue(eff.type, eff.value) })
   );
-  const equippedIds = manager.slots.items;
+  const equippedIds = manager.allowedSlotIds();
   const bondBlocks = [];
   for (const seriesId of bondSeriesFor(equipmentId)) {
     const st = computeBondState(equippedIds)[seriesId];
@@ -116,6 +165,10 @@ export function buildTooltipData(manager, equipmentId) {
       held: t("bond.held", {
         list: st.held.map((id) => t(`equipment.${id}.name`)).join(" · "),
       }),
+      missing: st.missing.length
+        ? t("bond.missing", { list: st.missing.map((id) => t(`equipment.${id}.name`)).join(" · ") })
+        : "",
+      sameNameNote: t("equipment.sameNameNote"),
       activeLines: manager.activeBondLines(seriesId),
       nextText: st.nextThreshold ? t("bond.nextNeed", { n: st.nextNeed }) : "",
     });
@@ -127,11 +180,12 @@ export function buildTooltipData(manager, equipmentId) {
     effectLines,
     bondBlocks,
     desc: t(`equipment.${def.id}.desc`),
+    roleNote: def.roleOnly ? roleOnlyText(def) : "",
   };
 }
 
 export function drawTooltip(ctx, data, x, y) {
-  const size = tooltipSize();
+  const size = tooltipSize(data);
   ctx.fillStyle = "rgba(12,16,22,0.94)";
   ctx.fillRect(x, y, size.w, size.h);
   ctx.strokeStyle = data.color;
@@ -148,6 +202,11 @@ export function drawTooltip(ctx, data, x, y) {
   ctx.fillStyle = "#b0bec5";
   ctx.fillText(`${t("equipment.tooltip.rarity")}${data.quality}`, x + 14, ty);
   ty += 22;
+  if (data.roleNote) {
+    ctx.fillStyle = "#ffcc80";
+    ctx.fillText(data.roleNote, x + 14, ty);
+    ty += 20;
+  }
   ctx.fillStyle = "#ffffff";
   for (const line of data.effectLines) {
     ctx.fillText(line, x + 14, ty);
@@ -159,6 +218,13 @@ export function drawTooltip(ctx, data, x, y) {
     ty += 20;
     ctx.fillStyle = "#78909c";
     ctx.fillText(block.held, x + 14, ty);
+    ty += 18;
+    if (block.missing) {
+      ctx.fillText(block.missing, x + 14, ty);
+      ty += 18;
+    }
+    ctx.fillStyle = "#8d6e63";
+    ctx.fillText(block.sameNameNote, x + 14, ty);
     ty += 18;
     ctx.fillStyle = "#ce93d8";
     for (const line of block.activeLines) {
@@ -322,6 +388,11 @@ function drawEquipmentDetails(ctx, data, x, y, maxW) {
   ctx.fillStyle = "#b0bec5";
   ctx.fillText(`${t("equipment.tooltip.rarity")}${data.quality}`, x, ty);
   ty += 22;
+  if (data.roleNote) {
+    ctx.fillStyle = "#ffcc80";
+    ctx.fillText(data.roleNote, x, ty);
+    ty += 20;
+  }
   ctx.fillStyle = "#ffffff";
   for (const line of data.effectLines) {
     ctx.fillText(line, x, ty);
@@ -336,6 +407,15 @@ function drawEquipmentDetails(ctx, data, x, y, maxW) {
       ctx.fillText(ln, x, ty);
       ty += 18;
     }
+    if (block.missing) {
+      for (const ln of wrapText(ctx, block.missing, maxW)) {
+        ctx.fillText(ln, x, ty);
+        ty += 18;
+      }
+    }
+    ctx.fillStyle = "#8d6e63";
+    ctx.fillText(block.sameNameNote, x, ty);
+    ty += 18;
     ctx.fillStyle = "#ce93d8";
     for (const line of block.activeLines) {
       ctx.fillText(line, x, ty);
@@ -429,16 +509,28 @@ export function drawReplacePanel(ctx, manager, panel, ui) {
         ctx.strokeStyle = hovered ? "#ffd54f" : "#37474f";
         ctx.lineWidth = hovered ? 2 : 1;
         ctx.strokeRect(r.x, r.y, r.w, r.h);
-        drawEquipIcon(ctx, id, r.x + 28, r.y + r.h / 2);
+        const eq = equipmentById(id);
+        const mismatch = eq && !equipmentAllowedFor(eq, manager.player.characterId);
+        if (mismatch) {
+          ctx.globalAlpha = 0.35;
+          drawEquipIcon(ctx, id, r.x + 28, r.y + r.h / 2);
+          ctx.globalAlpha = 1;
+        } else {
+          drawEquipIcon(ctx, id, r.x + 28, r.y + r.h / 2);
+        }
         ctx.fillStyle = "#ffffff";
         ctx.font = `14px ${FONT}`;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         ctx.fillText(t(`equipment.${id}.name`), r.x + 52, r.y + 12);
-        const eq = equipmentById(id);
-        ctx.fillStyle = eq ? EQUIP_QUALITY[eq.quality].color : "#bdbdbd";
         ctx.font = `12px ${FONT}`;
-        ctx.fillText(t(`equipment.quality.${eq ? eq.quality : "common"}`), r.x + 52, r.y + 34);
+        if (mismatch) {
+          ctx.fillStyle = "#ef9a9a";
+          ctx.fillText(roleOnlyText(eq), r.x + 52, r.y + 34);
+        } else {
+          ctx.fillStyle = eq ? EQUIP_QUALITY[eq.quality].color : "#bdbdbd";
+          ctx.fillText(t(`equipment.quality.${eq ? eq.quality : "common"}`), r.x + 52, r.y + 34);
+        }
         if (hovered) hoverItem = id;
       } else {
         ctx.strokeStyle = "#2c3a47";
@@ -456,7 +548,7 @@ export function drawReplacePanel(ctx, manager, panel, ui) {
     if (hoverItem && !ui.confirm) {
       const data = buildTooltipData(manager, hoverItem);
       if (data) {
-        const size = tooltipSize();
+        const size = tooltipSize(data);
         const pos = clampTooltipPos(Input.pointer.x + 18, Input.pointer.y + 18, size.w, size.h);
         drawTooltip(ctx, data, pos.x, pos.y);
       }
