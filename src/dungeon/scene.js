@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -109,6 +109,10 @@ export class DungeonScene {
     this.projectiles = [];
     this.effects = [];
     this.bondAnnounce = null;
+    this.combatLastHit = -1e9;
+    this.combatLastAttack = -1e9;
+    this.combatActive = false;
+    this.combatPickupHintCd = 0;
     this.bondFx = { flash: 0, flashAlpha: 0, edge: 0, edgeMax: 1, edgeAlpha: 0, edgeColor: "#ffd54f", full: 0, burst: null };
     this.enemyShots = [];
     this.enemyPools = [];
@@ -735,6 +739,7 @@ export class DungeonScene {
       return;
     }
     this.time += dt;
+    this.updateCombatState(dt);
     this.campaign.addElapsed(dt);
     const st = this.campaign.state;
     this.updatePlayer(dt);
@@ -1186,6 +1191,7 @@ export class DungeonScene {
       spawnMirror: (life) => this.spawnMirror(life),
       jumpPlayer: (dx, dy) => this.movePlayer(dx, dy, 0.1, "skill"),
       mouseWorld: () => this.screenToWorld(Input.pointer.x, Input.pointer.y),
+      isInCombat: () => this.combatActive,
     };
   }
 
@@ -1287,8 +1293,64 @@ export class DungeonScene {
     }
   }
 
+  markCombatAttack() {
+    this.combatLastAttack = this.time;
+  }
+
+  markCombatHit() {
+    this.combatLastHit = this.time;
+  }
+
+  combatRemaining() {
+    const w = COMBAT_CONFIG.combatWindow;
+    return Math.max(0, Math.max(this.combatLastHit, this.combatLastAttack) + w - this.time);
+  }
+
+  combatInfo() {
+    return { active: this.combatActive, remaining: this.combatRemaining() };
+  }
+
+  updateCombatState(dt) {
+    const w = COMBAT_CONFIG.combatWindow;
+    const active = this.time - this.combatLastHit <= w || this.time - this.combatLastAttack <= w;
+    this.combatPickupHintCd = Math.max(0, this.combatPickupHintCd - dt);
+    if (active !== this.combatActive) {
+      this.combatActive = active;
+      if (!active) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 60, t("combat.outOfCombat"), {
+          color: "#a5d6a7",
+          size: 16,
+          life: 1.6,
+        });
+      }
+    }
+  }
+
+  drawCombatAura(ctx) {
+    if (!this.combatActive) return;
+    const x = this.camera.sx(this.player.x);
+    const y = this.camera.sy(this.player.y);
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 5);
+    ctx.strokeStyle = "#ff7043";
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.3 + 0.3 * pulse;
+    ctx.beginPath();
+    ctx.ellipse(
+      x,
+      y + this.player.radius * 0.75,
+      this.player.radius + 9 + pulse * 4,
+      (this.player.radius + 9) * 0.42,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   damagePlayer(dmg, attacker) {
     if (this.player.invuln > 0) return;
+    this.markCombatHit();
     this.player.invuln = PLAYER.invulnTime;
     let final = computeIncoming(this.manager.activeEffects, dmg);
     if (attacker && attacker.weakenUntil !== undefined && this.time < attacker.weakenUntil) {
@@ -1328,6 +1390,7 @@ export class DungeonScene {
 
   damageEnemyRecord(e, dmg, crit, fxLevel = 1, skillId = null) {
     if (!e.alive) return;
+    this.markCombatAttack();
     const reduce = e.affix && ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].damageReduce || 0 : 0;
     let final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
     if (e.shield > 0) final = Math.max(1, final * 0.2);
@@ -1588,6 +1651,7 @@ export class DungeonScene {
 
   damageObstacle(o) {
     if (!o.alive) return;
+    this.markCombatAttack();
     o.hp -= 1;
     if (fxEnabled()) {
       spawnBurst(this.particles, o.x, o.y, o.def.color, fxParticleCount(4), { speedMax: 90, life: 0.3, rMax: 2.5 });
@@ -1923,6 +1987,17 @@ export class DungeonScene {
         const dx = this.player.x - d.x;
         const dy = this.player.y - d.y;
         if (dx * dx + dy * dy <= PICKUP_RADIUS * PICKUP_RADIUS) {
+          if (this.combatActive) {
+            if (this.combatPickupHintCd <= 0) {
+              makeFloater(this.floaters, this.player.x, this.player.y - 46, t("combat.pickupBlocked"), {
+                color: "#ffb300",
+                size: 16,
+                life: 1.4,
+              });
+              this.combatPickupHintCd = COMBAT_CONFIG.hintCd;
+            }
+            continue;
+          }
           if (this.replacePanel || this.pickupConfirm) continue;
           if (d.cd > 0) continue;
           const bonus = this.manager.capBonus();
@@ -2177,15 +2252,22 @@ export class DungeonScene {
     const panel = this.replacePanel;
     if (!panel) return;
     const field = panel.field;
+    const drop = field.find(panel.dropId);
+    const oldId = this.manager.slots.items[slotIndex];
+    const newId = panel.equipmentId;
     field.collect(panel.dropId);
-    this.manager.swapEquipment(slotIndex, panel.equipmentId);
+    this.manager.swapEquipment(slotIndex, newId);
+    const ox = drop ? drop.x : this.player.x;
+    const oy = drop ? drop.y : this.player.y;
+    const ground = this.campaign.floorRun && this.campaign.floorRun.drops ? this.campaign.floorRun.drops : field;
+    ground.add({ kind: "equipment", equipmentId: oldId, x: ox, y: oy, cd: 5 });
     this.replacePanel = null;
     this.replaceConfirm = null;
     makeFloater(
       this.floaters,
       this.player.x,
       this.player.y - 50,
-      t("equipment.replaced", { name: t(`equipment.${panel.equipmentId}.name`) }),
+      t("equipment.replaced", { name: t(`equipment.${newId}.name`) }),
       { color: "#c5e1a5", size: 16, life: 1.6 }
     );
   }
@@ -2543,6 +2625,7 @@ export class DungeonScene {
     this.renderBoss(ctx);
     this.renderProjectiles(ctx);
     this.renderEnemyShots(ctx);
+    this.drawCombatAura(ctx);
     this.player.draw(ctx, this.camera);
     this.drawBondAura(ctx);
     this.renderObstacles(ctx, "tall");

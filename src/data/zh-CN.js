@@ -568,6 +568,13 @@ const TEXT = {
     gathering: "积蓄力量…",
     introHint: "点击或按任意键加速公告",
   },
+  combat: {
+    inCombat: "战斗中",
+    outOfCombat: "已脱离战斗",
+    displacementBlocked: "仅战斗中可使用",
+    pickupBlocked: "战斗中无法拾取装备",
+    cooldown: "技能冷却中",
+  },
   giant: {
     prefix: "巨型",
     names: {

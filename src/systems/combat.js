@@ -47,6 +47,7 @@ export function calcDamage(player, base) {
 
 export function damageEnemy(game, enemy, dmg, crit, fxLevel = 1, skillId = null) {
   if (!enemy.alive) return;
+  if (game.markCombatAttack) game.markCombatAttack();
   enemy.hp -= dmg;
   const enhanced = enemy.type === "boss" || !!enemy.affix;
   const tier = fxTier(fxLevel, enhanced);
@@ -300,6 +301,7 @@ export function updateEnemies(game, dt) {
 function hurtPlayer(game, dmg, attacker) {
   const p = game.player;
   if (p.invuln > 0) return;
+  if (game.markCombatHit) game.markCombatHit();
   p.invuln = PLAYER.invulnTime;
   let final = dmg;
   if (attacker && attacker.weakenUntil !== undefined && game.elapsed < attacker.weakenUntil) {

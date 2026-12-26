@@ -235,6 +235,11 @@ export const BOSS_STATE = {
   forceWakeMul: 1.5,
 };
 
+export const COMBAT_CONFIG = {
+  combatWindow: 4,
+  hintCd: 1.6,
+};
+
 export const BOSS_INTRO_CONFIG = {
   perLine: 1.8,
   dimAlpha: 0.55,

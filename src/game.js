@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT } from "./config.js";
+import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT, COMBAT_CONFIG } from "./config.js";
 import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, cleanLegacyEquipmentData, loadSkillMirror } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
@@ -90,6 +90,40 @@ export class Game {
     this.hitStop = 0;
     this.fxHitStopCd = 0;
     this.fxUltCd = {};
+    this.combatLastHit = -1e9;
+    this.combatLastAttack = -1e9;
+    this.combatActive = false;
+  }
+
+  markCombatAttack() {
+    this.combatLastAttack = this.elapsed;
+  }
+
+  markCombatHit() {
+    this.combatLastHit = this.elapsed;
+  }
+
+  combatInfo() {
+    const w = COMBAT_CONFIG.combatWindow;
+    return {
+      active: this.combatActive,
+      remaining: Math.max(0, Math.max(this.combatLastHit, this.combatLastAttack) + w - this.elapsed),
+    };
+  }
+
+  updateCombatState(dt) {
+    const w = COMBAT_CONFIG.combatWindow;
+    const active = this.elapsed - this.combatLastHit <= w || this.elapsed - this.combatLastAttack <= w;
+    if (active !== this.combatActive) {
+      this.combatActive = active;
+      if (!active) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 60, t("combat.outOfCombat"), {
+          color: "#a5d6a7",
+          size: 16,
+          life: 1.6,
+        });
+      }
+    }
   }
 
   spawnCharacterSummon() {
@@ -333,6 +367,7 @@ export class Game {
       return;
     }
     this.elapsed += dt;
+    this.updateCombatState(dt);
     this.shake = Math.max(0, this.shake - dt);
     this.hitGlow = Math.max(0, this.hitGlow - dt);
     this.player.update(dt, Input.move);
@@ -392,6 +427,7 @@ export class Game {
       damageEnemy: (e, dmg, crit, lvl, id) => damageEnemy(this, e, dmg, crit, lvl, id),
       spawnMirror: (life) => this.spawnMirror(life),
       jumpPlayer: (dx, dy) => this.player.applyJump(dx, dy),
+      isInCombat: () => this.combatActive,
       mouseWorld: () => ({
         x: Input.pointer.x + this.camera.x - VIEW_W / 2,
         y: Input.pointer.y + this.camera.y - VIEW_H / 2,
@@ -446,11 +482,13 @@ export class Game {
       16,
       636
     );
+    const ci = this.dungeonMode && this.scene ? this.scene.combatInfo() : this.combatInfo();
+    ctx.fillText(`combat ${ci.active ? "Y" : "N"} window ${ci.remaining.toFixed(1)}s`, 16, 652);
     if (this.lastEquipAttempt) {
       ctx.fillText(
         `equip try slot ${this.lastEquipAttempt.slot} reason ${this.lastEquipAttempt.reason ?? "-"}`,
         16,
-        652
+        668
       );
     }
   }

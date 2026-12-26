@@ -7,6 +7,10 @@ function floater(host, x, y, key, color, params) {
   makeFloater(host.floaters, x, y, t(key, params || {}), { color, size: 15, life: 1.2 });
 }
 
+function displacementAllowed(host) {
+  return host.isInCombat ? host.isInCombat() : true;
+}
+
 export function updateSkillEffects(host, dt) {
   const fx = host.skills.activeEffects;
   const p = host.player;
@@ -141,23 +145,31 @@ export function updateSkillEffects(host, dt) {
     const s = fx.leapStrike;
     T.leap = (T.leap ?? 0) - dt;
     if (T.leap <= 0) {
-      T.leap = s.tick;
-      const m = host.mouseWorld();
-      const dx = m.x - p.x;
-      const dy = m.y - p.y;
-      const d = Math.hypot(dx, dy) || 1;
-      const jump = Math.min(d, 260);
-      host.jumpPlayer((dx / d) * jump, (dy / d) * jump);
-      for (const e of host.enemies) {
-        if (!e.alive) continue;
-        if (Math.hypot(e.x - p.x, e.y - p.y) <= s.radius) {
-          host.damageEnemy(e, s.damage, false, 1, "leapStrike");
-          e.stunUntil = host.time + s.stun;
+      if (!displacementAllowed(host)) {
+        T.leapHint = (T.leapHint ?? 0) - dt;
+        if (T.leapHint <= 0) {
+          T.leapHint = 2;
+          floater(host, p.x, p.y - 40, "combat.displacementBlocked", "#ffb300");
         }
-      }
-      if (fxEnabled()) {
-        host.effects.push({ kind: "shockwave", x: p.x, y: p.y, radius: s.radius, life: 0.4, maxLife: 0.4, color: "#ef5350" });
-        floater(host, p.x, p.y - 40, "skill.trigger.leap", "#ef5350");
+      } else {
+        T.leap = s.tick;
+        const m = host.mouseWorld();
+        const dx = m.x - p.x;
+        const dy = m.y - p.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const jump = Math.min(d, 260);
+        host.jumpPlayer((dx / d) * jump, (dy / d) * jump);
+        for (const e of host.enemies) {
+          if (!e.alive) continue;
+          if (Math.hypot(e.x - p.x, e.y - p.y) <= s.radius) {
+            host.damageEnemy(e, s.damage, false, 1, "leapStrike");
+            e.stunUntil = host.time + s.stun;
+          }
+        }
+        if (fxEnabled()) {
+          host.effects.push({ kind: "shockwave", x: p.x, y: p.y, radius: s.radius, life: 0.4, maxLife: 0.4, color: "#ef5350" });
+          floater(host, p.x, p.y - 40, "skill.trigger.leap", "#ef5350");
+        }
       }
     }
   }

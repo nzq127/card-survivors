@@ -1005,3 +1005,16 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 三龙绘制含翼/头/尾/爪部件且互不相同；六姿态轮廓互不相同；碰撞分区、体型大于巨型怪、不穿出 Boss 房
   - [x] node --test 365/365 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：death 姿态渲染器已支持并测试，但击败流程当前立即移除 Boss（死亡动画未接入场景，仅倒地/苏醒接入）；天赋栏不在拾取搜索范围（天赋为专属技能不出现在掉落，升级走升级卡路径）；强制苏醒兜底仅在计时异常场景可达（正常路径 stunTime 与 stunElapsed 同步推进）；障碍主题权重已调整（crate 不再由任何主题生成，玻璃罐/灌木/木箱移出炼金主题），房间按层生成不受旧存档影响；死亡姿态的「翻转倒地」为风格化表现而非物理模拟。
+
+## 46. 位移技能限战斗 + 战斗中禁拾装备（2026-12-26 追加）
+### 第 1 阶段：单一战斗状态源 / 位移门控 / 拾取拦截 / 替换规则回归
+- 范围：①战斗状态单一权威源：scene（地牢）与 game（幸存模式）各自维护 lastHit/lastAttack，受击（damagePlayer/hurtPlayer）或主动攻击（damageEnemyRecord/damageObstacle/damageEnemy）刷新，COMBAT_CONFIG.combatWindow 默认 4 秒可配置，窗口结束自动脱战并飘字「已脱离战斗」；两套规则（位移门控与拾取拦截）读同一 combatActive。②位移门控：skill-effects 新增 displacementAllowed(host)，跃击（leapStrike，当前唯一位移技能）非战斗时不跳跃/不伤害/不眩晕/不播特效、tick 计时不重置（不进入冷却），每 2 秒节流飘字「仅战斗中可使用」；战斗时正常释放+进冷却；skillHost 暴露 isInCombat（scene 读 combatActive，game 读 combatActive）。③拾取拦截：战斗中接触装备不拾取、不弹详情、不进替换流程，装备留原地并节流飘字「战斗中无法拾取装备」；脱战下一帧自动恢复（站在装备上即弹拾取/替换面板，无需离开再回来）；经验/金币/宝石与宝箱三选一不受影响；巨型怪与 Boss 掉落不因禁拾销毁。④满栏替换规则回归：被替换装备掉落在原地（撤销 §45 的「替换即消失」过度延伸），丢弃/放弃拾取仍直接消失。⑤UI：战斗中角色脚下橙色脉冲战斗光环；F3 调试层新增 combat Y/N + 剩余窗口秒数（地牢与幸存模式均显示）。
+- 根因：此前无战斗状态概念，跃击无条件自动跳跃、装备拾取无条件触发；§45 将「丢弃/放弃消失」错误延伸到「替换」，被替换装备不再落地。
+- 文件：`src/config.js`（COMBAT_CONFIG）、`src/systems/skill-effects.js`（displacementAllowed + 跃击门控与节流提示）、`src/dungeon/scene.js`（combat 状态字段/方法/updateCombatState/damageEnemyRecord·damageObstacle·damagePlayer 标记/skillHost.isInCombat/拾取拦截/executeReplace 恢复落地/drawCombatAura）、`src/game.js`（幸存模式 combat 状态与 markCombatHit·Attack/combatInfo/updateCombatState/skillHost.isInCombat/drawMoveDebug 战斗行）、`src/systems/combat.js`（hurtPlayer·damageEnemy 标记）、`src/data/zh-CN.js`（combat 文案组）、`tests/combat-rules.test.mjs`（新增 9 条）、`tests/equip-replace.test.mjs`（替换落地断言回归）。
+- 验收清单：
+  - [x] 非战斗跃击：无位移、无冷却消耗、提示「仅战斗中可使用」；战斗跃击：正常位移+冲击波+进冷却；受击刷新窗口；窗口结束脱战提示且位移再被拒
+  - [x] 战斗中接触装备不拾取、装备留原地不销毁、提示「战斗中无法拾取装备」；脱战后同位置自动弹拾取机会；宝石/宝箱不受影响
+  - [x] 满栏替换：脱战显示详情可选替换、被替换装备掉落在原地；战斗中不进替换流程
+  - [x] 两套规则共用同一 combatActive；F3 显示战斗状态与剩余窗口
+  - [x] node --test 374/374 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：跃击为自动触发的光环技能（无按键绑定），「按位移键/冷却中重复按提示」适用于未来按键式位移技能（combat.cooldown 文案已备）；当前仅跃击一个位移技能，位移词条与位移类装备效果尚不存在（displacementAllowed 钩子已备好）；幸存模式与地牢模式各自维护战斗状态（同语义双实现，模式间不互通）；战斗光环为脚下脉冲环，无独立状态图标。
