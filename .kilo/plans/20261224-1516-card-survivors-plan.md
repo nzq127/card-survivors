@@ -897,3 +897,16 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 旧存档残留字段清理+中文提示；读档不恢复旧局召唤物技能
   - [x] node --test 306/306 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：羁绊镜像仅复制 type/value（召唤物侧仅 critRate/damagePercent 生效）；触发钩子在幸存者模式 slowEnemy 为空操作；镜像每帧重建（O(槽数) 开销可忽略）；分离碰撞为半径推挤简化模型。
+## 38. 角色自动闪现 Bug 修复（2026-12-26 追加）
+### 第 1 阶段：统一位移写入管线审计 / 入场禁强制位移 / 击退命中门控 / 房间重置带来源
+- 范围：审计全部玩家坐标写入点并收敛到统一管线：地牢 movePlayer（输入→速度→分段分轴碰撞→回退→pos+hitbox 同写→来源标记）；房间切换/入场经 resetPlayerPos 唯一入口（source: roomReset）；幸存者 player.update 为自身管线且 game 层打来源标记（move/idle）；震屏确认仅渲染层（scene.render 与 game.drawWorld 均加回还原相机偏移，不累加、不写玩家）。巨型怪入场冲击波/生成不再写玩家坐标（本就无写入，确认无 push-out 硬改玩家）；chargeSmash 击退改为命中门控（玩家进入 e.radius+player.radius+strikeGrace 才施加）且位移受 knockbackCap 配置上限；楼层变更重置移到分支确认处理之后（修复重置把确认位置 teleport 回中心导致确认失败的次生 Bug）；静止帧保留上一位移来源标记便于 F3 归因；F3 调试层增加 hitbox 半径显示。
+- 根因：① chargeSmash 解算时无条件击退玩家（未判定命中）→ 巨型怪入场后玩家被强制位移表现为"自动闪现"；② 楼层重置若置于确认处理之前会覆盖确认位置（次生 Bug，已修）；③ 震屏若累加相机不回还原会污染渲染基线（已确认两模式均还原）。
+- 文件：`src/dungeon/scene.js`（resetPlayerPos 唯一入口+来源标记；onRoundStart/onBossEnter 改走入口；楼层变更重置后置到 updateBranchConfirm 之后；chargeSmash 命中门控+cap；静止帧 moveInfo 保留来源）、`src/game.js`（幸存者 moveInfo 来源标记；drawMoveDebug 增加半径）、`src/config.js`（chargeSmash.knockbackCap）、`tests/flash-fix.test.mjs`（新增 4 条：静止入场零位移、高速斜向不穿模不突跳、击退门控+上限、房间重置来源与无残留）。
+- 验收清单：
+  - [x] 站定不动→巨型怪入场前后 pos/hitbox 误差 0
+  - [x] 贴墙/障碍斜向高速移动无突跳不穿模、单帧位移不超过步长
+  - [x] 击退仅命中后施加且 ≤ knockbackCap；未命中零位移
+  - [x] 房间切换坐标重置为出生点、来源 roomReset、无上一帧残留
+  - [x] 全 src 仅 resetPlayerPos 与 player.update 两处坐标写入（均带来源/管线）
+  - [x] node --test 310/310 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：幸存者模式无碰撞几何，player.update 即其管线（无回退标记需求）；击退为单帧管线写入（分段碰撞仍生效）；F3 调试层仅显示当前帧 moveInfo；震屏还原依赖 render 末尾减法（单 render 路径无提前 return）。

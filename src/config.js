@@ -252,7 +252,7 @@ export const GIANT_CONFIG = {
     { from: 11, to: 15, hpMul: 3, dmgMul: 2.6, speedMul: 1.2 },
   ],
   skills: {
-    chargeSmash: { windup: 0.6, cooldown: 4, knockback: 240, color: "#ff8a65" },
+    chargeSmash: { windup: 0.6, cooldown: 4, knockback: 240, knockbackCap: 240, color: "#ff8a65" },
     slamJump: { windup: 0.8, cooldown: 5, radius: 130, color: "#ffb300" },
     summonMinions: { windup: 0.7, cooldown: 6, count: 2, color: "#81c784" },
     shieldBody: { windup: 0.5, cooldown: 8, duration: 3, color: "#90caf9" },

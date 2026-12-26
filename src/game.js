@@ -307,6 +307,17 @@ export class Game {
     this.shake = Math.max(0, this.shake - dt);
     this.hitGlow = Math.max(0, this.hitGlow - dt);
     this.player.update(dt, Input.move);
+    const mv = Input.move;
+    const spd = this.player.stats.speed;
+    this.moveInfo = {
+      x: this.player.x,
+      y: this.player.y,
+      vx: mv.x * spd,
+      vy: mv.y * spd,
+      rollback: false,
+      radius: this.player.radius,
+      source: mv.x || mv.y ? "move" : "idle",
+    };
     this.camera.follow(this.player);
     this.spawner.update(dt, this);
     updateWeapons(this, dt);
@@ -346,7 +357,7 @@ export class Game {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText(
-      `pos ${mi.x.toFixed(1)},${mi.y.toFixed(1)}  vel ${mi.vx.toFixed(0)},${mi.vy.toFixed(0)}  rollback ${mi.rollback ? "Y" : "N"}  src ${mi.source}`,
+      `pos ${mi.x.toFixed(1)},${mi.y.toFixed(1)}  vel ${mi.vx.toFixed(0)},${mi.vy.toFixed(0)}  rollback ${mi.rollback ? "Y" : "N"}  src ${mi.source}  r ${mi.radius ?? this.player.radius}`,
       16,
       620
     );

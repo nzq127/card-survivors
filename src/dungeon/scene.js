@@ -173,10 +173,16 @@ export class DungeonScene {
     return v;
   }
 
+  resetPlayerPos(x, y) {
+    this.player.x = x;
+    this.player.y = y;
+    this.moveInfo = { x, y, vx: 0, vy: 0, rollback: false, radius: this.player.radius, source: "roomReset" };
+  }
+
   onRoundStart(p) {
     const room = this.campaign.floorRun.room;
-    this.player.x = room.floor.x + room.floor.w / 2;
-    this.player.y = room.floor.y + room.floor.h / 2;
+    this.resetPlayerPos(room.floor.x + room.floor.w / 2, room.floor.y + room.floor.h / 2);
+    this.lastFloor = this.campaign.floorRun.floor;
     this.player.invuln = 0;
     this.projectiles = [];
     this.enemyShots = [];
@@ -194,7 +200,6 @@ export class DungeonScene {
         life: 1.6,
       });
     }
-    this.moveInfo = { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "room-transition" };
     this.bossEntity = null;
     makeFloater(this.floaters, this.player.x, this.player.y - 70, p.label, { color: "#90caf9", size: 24, life: 1.8 });
     this.syncSkillEffects();
@@ -278,10 +283,7 @@ export class DungeonScene {
   onBossEnter(p) {
     const room = this.bossArena;
     const fl = room.floor;
-    this.player.x = fl.x + 240;
-    this.player.y = fl.y + fl.h / 2;
-    this.player.invuln = 0;
-    this.moveInfo = { x: this.player.x, y: this.player.y, vx: 0, vy: 0, rollback: false, source: "room-transition" };
+    this.resetPlayerPos(fl.x + 240, fl.y + fl.h / 2);
     const introDragonId = p.dragonId || DRAGON_ORDER[(p.round - 1) % DRAGON_ORDER.length];
     this.bossIntro = {
       dragon: DRAGON_CONFIG[introDragonId] || DRAGON_CONFIG.ember,
@@ -679,6 +681,11 @@ export class DungeonScene {
       this.updateDrops(dt);
       this.updateChest();
       this.updateBranchConfirm();
+      if (this.campaign.floorRun && this.lastFloor !== this.campaign.floorRun.floor) {
+        this.lastFloor = this.campaign.floorRun.floor;
+        const fl = this.campaign.floorRun.room.floor;
+        this.resetPlayerPos(fl.x + fl.w / 2, fl.y + fl.h / 2);
+      }
     } else if (st === "bossDoor") {
       this.updatePools(dt);
       this.updateDrops(dt);
@@ -739,7 +746,19 @@ export class DungeonScene {
     const doorOpen = fr ? fr.door.isOpen() : false;
     const obsRoom = this.obstacleRoom();
     const speed = this.player.stats.speed * slowFactorAt(obsRoom, this.player.x, this.player.y, this.player.radius);
-    this.movePlayer(move.x * speed * dt, move.y * speed * dt, dt, "input");
+    if (move.x || move.y) {
+      this.movePlayer(move.x * speed * dt, move.y * speed * dt, dt, "input");
+    } else {
+      this.moveInfo = {
+        x: this.player.x,
+        y: this.player.y,
+        vx: 0,
+        vy: 0,
+        rollback: false,
+        radius: this.player.radius,
+        source: this.moveInfo ? this.moveInfo.source : "idle",
+      };
+    }
     if (move.x || move.y) {
       this.player.facing = Math.atan2(move.y, move.x);
       this.player.moving = true;
@@ -1099,7 +1118,11 @@ export class DungeonScene {
       const dx = p.x - e.x;
       const dy = p.y - e.y;
       const d = Math.hypot(dx, dy) || 1;
-      this.movePlayer((dx / d) * sk.knockback, (dy / d) * sk.knockback, 0.1, "knockback");
+      const hitRange = e.radius + p.radius + ENEMY_FX.windup.strikeGrace;
+      if (d <= hitRange) {
+        const cap = sk.knockbackCap || sk.knockback;
+        this.movePlayer((dx / d) * Math.min(sk.knockback, cap), (dy / d) * Math.min(sk.knockback, cap), 0.1, "knockback");
+      }
       applyShake(this.game, fxTier(2, false));
     } else if (e.giantSkill === "slamJump") {
       this.effects.push({ kind: "shockwave", x: e.x, y: e.y, radius: sk.radius, life: 0.5, maxLife: 0.5, color: sk.color });
