@@ -298,7 +298,7 @@ test("drawOptions prefers unowned skills, three distinct", () => {
   assert.ok(!opts.includes("knife"));
 });
 
-test("skill panel routing: click library to equip, right-click slot to unequip", () => {
+test("skill panel routing: library click is read-only select, right-click slot unequips", () => {
   const skills = new SkillSystem(new Player());
   skills.unlock("knife");
   skills.equip("knife");
@@ -311,7 +311,7 @@ test("skill panel routing: click library to equip, right-click slot to unequip",
     consumeCancel: () => false,
     consumeClick: () => true,
   };
-  assert.deepEqual(routeSkillPanelAction(fake, skills), { type: "equip", skillId: "knife" });
+  assert.deepEqual(routeSkillPanelAction(fake, skills), { type: "selectLib", slotIndex: 0 });
   const slot = layout.slots[0];
   const fake2 = {
     pointer: { x: slot.x + 10, y: slot.y + 10, rightClicked: true },

@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTER_SKILL_CONFIG, POOL_SYNERGY } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, CHARACTER_SKILL_CONFIG, POOL_SYNERGY, CHARACTERS } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { SKILLS, skillById } from "../data/skills.js";
@@ -264,6 +264,10 @@ function drawActiveChip(ctx, skills, r, hovered) {
   ctx.fillStyle = cd > 0 ? "#ffb300" : "#90a4ae";
   ctx.font = `12px ${FONT}`;
   ctx.fillText(cd > 0 ? t("hud.activeCd", { s: cd.toFixed(1) }) : t("skill.activeReady"), r.x + r.w / 2, r.y + 72);
+  if (skills.charId && CHARACTERS[skills.charId] && CHARACTERS[skills.charId].activeSkill === "twinSummon") {
+    ctx.fillStyle = "#a5d6a7";
+    ctx.fillText(t("skill.summonUses", { n: skills.player.summonUsesLeft ?? 2 }), r.x + r.w / 2, r.y + 88);
+  }
   ctx.textAlign = "left";
 }
 
@@ -468,11 +472,12 @@ export function drawSkillPanel(ctx, skills, ui) {
     ctx.font = `14px ${FONT}`;
     ctx.fillText(t("skill.libraryEmpty"), VIEW_W / 2, layout.activeRect.y + layout.activeRect.h + 50);
   }
-  for (const chip of layout.library) {
+  for (let ci = 0; ci < layout.library.length; ci++) {
+    const chip = layout.library[ci];
     ctx.fillStyle = "rgba(16,21,28,0.9)";
     ctx.fillRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
-    ctx.strokeStyle = "#37474f";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = ui.selectedLib === ci ? "#ffd54f" : "#37474f";
+    ctx.lineWidth = ui.selectedLib === ci ? 2 : 1;
     ctx.strokeRect(chip.rect.x, chip.rect.y, chip.rect.w, chip.rect.h);
     const level = skills.levelOf(chip.skillId);
     const sk = skillById(chip.skillId);
@@ -540,8 +545,8 @@ export function routeSkillPanelAction(input, skills) {
     for (let i = 0; i < layout.slots.length; i++) {
       if (inRect(layout.slots[i], input.pointer)) return { type: "slotClick", slotIndex: i };
     }
-    for (const chip of layout.library) {
-      if (inRect(chip.rect, input.pointer)) return { type: "equip", skillId: chip.skillId };
+    for (let i = 0; i < layout.library.length; i++) {
+      if (inRect(layout.library[i].rect, input.pointer)) return { type: "selectLib", slotIndex: i };
     }
   }
   return null;

@@ -223,7 +223,7 @@ test("twin summon refreshes without lifetime and recovers after loss", () => {
     rollAttack: (base) => ({ dmg: base, crit: false }),
     damage: () => {},
   };
-  for (let cast = 0; cast < 5; cast++) {
+  for (let cast = 0; cast < 2; cast++) {
     player.charSkillCd = 0;
     const res = triggerCharacterSkill(ctx);
     assert.equal(res.status, "ok");
@@ -231,6 +231,9 @@ test("twin summon refreshes without lifetime and recovers after loss", () => {
     for (const s of scene.summons) assert.equal(s.weak, null);
     assert.ok(player.charSkillCd > 0);
   }
+  player.charSkillCd = 0;
+  assert.equal(triggerCharacterSkill(ctx).status, "noUses");
+  player.summonUsesLeft = 2;
   scene.summons.length = 0;
   player.charSkillCd = 0;
   assert.equal(triggerCharacterSkill(ctx).status, "ok");

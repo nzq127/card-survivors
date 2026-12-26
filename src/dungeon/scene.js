@@ -185,6 +185,7 @@ export class DungeonScene {
     const room = this.campaign.floorRun.room;
     this.resetPlayerPos(room.floor.x + room.floor.w / 2, room.floor.y + room.floor.h / 2);
     this.lastFloor = this.campaign.floorRun.floor;
+    this.player.summonUsesLeft = 2;
     this.player.invuln = 0;
     this.projectiles = [];
     this.enemyShots = [];
@@ -686,6 +687,7 @@ export class DungeonScene {
       this.updateBranchConfirm();
       if (this.campaign.floorRun && this.lastFloor !== this.campaign.floorRun.floor) {
         this.lastFloor = this.campaign.floorRun.floor;
+        this.player.summonUsesLeft = 2;
         const fl = this.campaign.floorRun.room.floor;
         this.resetPlayerPos(fl.x + fl.w / 2, fl.y + fl.h / 2);
       }

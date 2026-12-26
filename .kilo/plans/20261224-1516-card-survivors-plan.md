@@ -936,3 +936,17 @@ Input.attachTouch(canvas, camera)   // 第二期新增，不改任何调用方
   - [x] 触发类技能有特效+飘字；区域/晕眩/减速/燃烧/虚弱字段双模式生效
   - [x] node --test 320/320 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
 - 已知限制：联动仅统计已装配槽（不含天赋）；镜像分身不受伤害且到期移除（life 有限）；区域系统为简化椭圆渲染+周期结算；Boss 三选一每场 Boss 仅一次；幸存者模式无障碍故跃击不做碰撞约束（player.applyJump 直写属玩家自身管线）。
+## 41. 第二召唤物消散 / 面板只读 / 双生召唤每层限两次（2026-12-26 追加）
+### 第 1 阶段：临时召唤物寿命 / 面板升级误绑移除 / 每层次数限制
+- 范围：双生召唤生成的第二只召唤物拥有独立持续时间（summon.duration=20s），倒计时结束自动消散（中文「召唤物已消散」+消散粒子）；第一只常驻召唤物 life=Infinity 永久存在（血量归零仍走休整回血）；锁血+增伤 buff 与召唤物存在时长分开计时（buff 结束进入虚弱，召唤物继续存活至消散）；死亡/通关/返回主页面随结算清理销毁第二只，切层保留至自然消散（III.4 细则覆盖 Bug1.4 的切层条款）。技能面板单击/双击/悬停/Enter/空格一律不触发升级：移除 routeSkillPanelAction 的 equip 动作（改 selectLib 只读高亮），升级仅来自三选一与技能卡拾取；调试升级改为 F3 调试层下 Ctrl+Shift+U 组合键（中文标注「调试用」）。双生召唤每层限 2 次：进入层重置为 2，主动位显示「本层剩余 N 次」，耗尽右键无效提示「本层召唤次数已用尽」，次数不跨层累积、不随升级增加。
+- 根因：① 第二只召唤物无寿命字段（§37 移除 duration 时一并移除）→ 不消散；② routeSkillPanelAction 库chip点击绑定 equip→gainSkill→原地升级 = 面板单击即升级 Bug；③ 无每层次数计数。
+- 文件：`src/config.js`（summon.duration 20）、`src/data/zh-CN.js`（summon.despawned、skill.summonNoUses/summonUses/debugUp）、`src/entities/summon.js`（消散飘字+粒子）、`src/entities/player.js`（summonUsesLeft=2）、`src/systems/character.js`（makeSummon life 参数；twinSummon 次数扣减与第二只寿命）、`src/systems/skills.js`（debugUpgrade）、`src/core/input.js`（Ctrl+Shift+U 调试组合键 + consumeDebugUpgrade）、`src/game.js`（ctx.makeSummon 带 life；noUses 飘字；面板 equip→selectLib；调试组合键升级；skillLibSelected）、`src/ui/skill-ui.js`（routeSkillPanelAction 只读化；主动位剩余次数行；库chip高亮）、`src/dungeon/scene.js`（换层/回合重置 summonUsesLeft）、`tests/summon-limits.test.mjs`（新增 5 条）、`tests/skills.test`/`summon-design` 适配。
+- 验收清单：
+  - [x] 第二只 20s 自动消散+中文提示+特效；第一只永久存在
+  - [x] buff 与存在时长分别计时；buff 结束虚弱但召唤物存活
+  - [x] 面板单击/右键/悬停/Escape 均不改变等级；右键仅 1~6 槽卸下确认
+  - [x] 调试升级仅 Ctrl+Shift+U（F3 调试层语义）生效
+  - [x] 每层 2 次、耗尽 noUses+提示、换层重置、不跨层累积
+  - [x] 死亡/通关/回主页销毁第二只；切层保留至自然消散
+  - [x] node --test 325/325 全绿；SCAN CLEAN；SMOKE OK；build:web OK；verify:web OK
+- 已知限制：Bug1.4 的「切层销毁」与 III.4 的「切层保留至自然消散」冲突，以 III.4 细则为准（死亡/通关/回主页仍销毁）；调试组合键需 F3 调试层语义下使用（组合键本身不依赖 F3 开关）；次数计数存于 player 实例，重开新局随 resetRun 重置。

@@ -247,6 +247,16 @@ export class SkillSystem {
     return this.gainSkill(skillId, slotIndex);
   }
 
+  debugUpgrade(slotIndex) {
+    const id = this.slots[slotIndex];
+    if (!id) return null;
+    const cur = this.levels[id] ?? 1;
+    if (cur >= SKILL_CONFIG.maxLevel) return null;
+    this.levels[id] = cur + 1;
+    this.applyAll();
+    return { skillId: id, level: this.levels[id] };
+  }
+
   unequip(slotIndex) {
     const id = this.slots[slotIndex];
     if (!id) return { status: "missing", slotIndex };

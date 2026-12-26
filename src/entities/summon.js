@@ -2,6 +2,7 @@ import { t } from "../data/zh-CN.js";
 import { FONT } from "../config.js";
 import { circleRectHit, obstacleRect } from "../dungeon/obstacles.js";
 import { makeFloater } from "./floater.js";
+import { spawnBurst } from "./particles.js";
 
 function hitsObstacles(obs, x, y, r) {
   for (const o of obs) {
@@ -60,6 +61,12 @@ export class Summon {
       this.life -= dt;
       if (this.life <= 0) {
         this.expired = true;
+        makeFloater(ctx.floaters, this.x, this.y - 26, t("summon.despawned"), {
+          color: "#b0bec5",
+          size: 15,
+          life: 1.6,
+        });
+        spawnBurst(ctx.particles, this.x, this.y, "#b0bec5", 10, { speedMax: 120, life: 0.4, rMax: 3 });
         return;
       }
     }

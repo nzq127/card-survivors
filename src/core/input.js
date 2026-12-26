@@ -7,6 +7,7 @@ let digitFlag = 0;
 let equipSelectFlag = 0;
 let skillRemoveFlag = false;
 let skillPanelFlag = false;
+let debugUpgradeFlag = false;
 
 export const Input = {
   move: { x: 0, y: 0 },
@@ -27,6 +28,14 @@ export const Input = {
     keys.add(code);
     if (code === "F3") {
       this.debugMove = !this.debugMove;
+      return true;
+    }
+    if (
+      code === "KeyU" &&
+      (keys.has("ControlLeft") || keys.has("ControlRight") || keys.has("MetaLeft")) &&
+      keys.has("ShiftLeft")
+    ) {
+      debugUpgradeFlag = true;
       return true;
     }
     if (code === "Space" || code === "Enter" || code === "KeyE") {
@@ -236,6 +245,12 @@ export const Input = {
   consumeSkillPanel() {
     const v = skillPanelFlag;
     skillPanelFlag = false;
+    return v;
+  },
+
+  consumeDebugUpgrade() {
+    const v = debugUpgradeFlag;
+    debugUpgradeFlag = false;
     return v;
   },
   flushFrame() {

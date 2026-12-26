@@ -77,6 +77,7 @@ export class Game {
     this.skillUnequip = null;
     this.skillUnequipEntered = false;
     this.skillEquipSlot = -1;
+    this.skillLibSelected = -1;
     this.stateBeforePanel = null;
     this.shake = 0;
     this.shakeMag = HIT_FEEDBACK.shakeMag;
@@ -241,8 +242,8 @@ export class Game {
       floaters: this.floaterList(),
       effects: dungeon ? this.scene.effects : this.effects,
       summons: dungeon ? this.scene.summons : this.summons,
-      makeSummon: () =>
-        makeSummon(this.player, this.skills, dungeon ? this.scene.manager.activeEffects : []),
+      makeSummon: (life) =>
+        makeSummon(this.player, this.skills, dungeon ? this.scene.manager.activeEffects : [], life),
       fxLevel: this.skills.exclusiveLevel() || 1,
       orbDamage: exclusiveDamage(this.player, this.skills),
       chainExtra: (this.skills.activeEffects.chainAmplify || {}).extra || 0,
@@ -267,6 +268,12 @@ export class Game {
     } else if (res.status === "noTarget") {
       makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("char.noTarget"), {
         color: "#b0bec5",
+        size: 15,
+        life: 1.2,
+      });
+    } else if (res.status === "noUses") {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("skill.summonNoUses"), {
+        color: "#ffb300",
         size: 15,
         life: 1.2,
       });
@@ -507,6 +514,7 @@ export class Game {
   skillPanelUi() {
     return {
       selectedSlot: this.skillEquipSlot,
+      selectedLib: this.skillLibSelected,
       confirmSkill:
         this.skillUnequip !== null && this.skills.slots[this.skillUnequip]
           ? this.skills.slots[this.skillUnequip]
@@ -553,6 +561,17 @@ export class Game {
       this.skillUnequip = this.skillEquipSlot;
       return;
     }
+    if (Input.consumeDebugUpgrade() && this.skillEquipSlot >= 0) {
+      const res = this.skills.debugUpgrade(this.skillEquipSlot);
+      if (res) {
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.debugUp", { name: t(`skill.${res.skillId}.name`), level: res.level }), {
+          color: "#80deea",
+          size: 16,
+          life: 1.4,
+        });
+      }
+      return;
+    }
     const action = routeSkillPanelAction(Input, this.skills);
     if (!action) return;
     if (action.type === "close") {
@@ -572,42 +591,9 @@ export class Game {
       this.skillEquipSlot = this.skillEquipSlot === action.slotIndex ? -1 : action.slotIndex;
       return;
     }
-    if (action.type === "equip") {
-      const res = this.skills.equip(action.skillId, this.skillEquipSlot);
-      const name = t(`skill.${action.skillId}.name`);
-      const list = this.floaterList();
-      if (res.status === "equipped") {
-        makeFloater(list, this.player.x, this.player.y - 40, t("skill.got", { name, level: res.level }), {
-          color: "#c5e1a5",
-          size: 18,
-          life: 1.4,
-        });
-        this.skillEquipSlot = -1;
-      } else if (res.status === "upgraded") {
-        makeFloater(list, this.player.x, this.player.y - 40, t("skill.upgraded", { name, level: res.level }), {
-          color: "#90caf9",
-          size: 18,
-          life: 1.4,
-        });
-      } else if (res.status === "maxed") {
-        makeFloater(list, this.player.x, this.player.y - 40, t("skill.maxed"), {
-          color: "#ffb300",
-          size: 16,
-          life: 1.4,
-        });
-      } else if (res.status === "needSlot") {
-        makeFloater(list, this.player.x, this.player.y - 40, t("skill.needSlot"), {
-          color: "#ffb300",
-          size: 16,
-          life: 1.4,
-        });
-      } else if (res.status === "locked") {
-        makeFloater(list, this.player.x, this.player.y - 40, t("skill.locked", { name }), {
-          color: "#ef9a9a",
-          size: 16,
-          life: 1.4,
-        });
-      }
+    if (action.type === "selectLib") {
+      this.skillLibSelected = action.slotIndex;
+      return;
     }
   }
 

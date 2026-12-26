@@ -20,6 +20,7 @@ export class Player {
     this.charSkillCd = 0;
     this.bloodBattle = null;
     this.summonLock = null;
+    this.summonUsesLeft = 2;
     this.animTime = 0;
     this.weapons = [];
     this.stacks = {};

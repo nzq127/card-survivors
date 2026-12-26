@@ -430,6 +430,9 @@ const TEXT = {
       wind: "风行者连击 {n} 层",
     },
     bossCardHint: "Boss 限定三选一",
+    summonNoUses: "本层召唤次数已用尽",
+    summonUses: "本层剩余 {n} 次",
+    debugUp: "调试升级：{name} Lv.{level}（调试用）",
     talentLine: "天赋：{name} Lv.{level}/{max}",
     activeTitle: "主动",
     activeReady: "就绪",
@@ -460,6 +463,7 @@ const TEXT = {
   summon: {
     label: "召唤物",
     ready: "召唤物就绪",
+    despawned: "召唤物已消散",
     legacyCleaned: "已清理召唤物历史数据",
     down: "召唤物休整中",
     back: "召唤物已重返战斗",

@@ -5,9 +5,10 @@ import { makeFloater } from "../entities/floater.js";
 import { Summon } from "../entities/summon.js";
 import { fxTier, fxEnabled, spawnHitSparks, spawnCritFlash, spawnBurstFx } from "./fx.js";
 
-export function makeSummon(player, skills, bonds = []) {
+export function makeSummon(player, skills, bonds = [], life = undefined) {
   const cfg = CHARACTER_SKILL_CONFIG.summon;
   return new Summon({
+    life: life ?? Infinity,
     x: player.x + 40,
     y: player.y + 20,
     maxHp: player.stats.maxHp,
@@ -111,7 +112,12 @@ export function triggerCharacterSkill(ctx) {
   }
   if (ch.activeSkill === "twinSummon") {
     const cfg = CHARACTER_SKILL_CONFIG.twinSummon;
-    while (ctx.summons.length < 2) ctx.summons.push(ctx.makeSummon());
+    if ((p.summonUsesLeft ?? 2) <= 0) return { status: "noUses" };
+    p.summonUsesLeft -= 1;
+    while (ctx.summons.length < 2) {
+      const idx = ctx.summons.length;
+      ctx.summons.push(ctx.makeSummon(idx >= 1 ? CHARACTER_SKILL_CONFIG.summon.duration : undefined));
+    }
     for (const s of ctx.summons) {
       s.weak = null;
     }
