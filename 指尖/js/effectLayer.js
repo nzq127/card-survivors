@@ -53,8 +53,8 @@ SK.FX = (function () {
     resize();
   }
 
-  function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  function resize(dprOverride) {
+    const dpr = dprOverride || Math.min(window.devicePixelRatio || 1, 2);
     const W = window.innerWidth, H = window.innerHeight;
     for (const L of LAYERS) {
       const cv = document.getElementById('fx-' + L.id);

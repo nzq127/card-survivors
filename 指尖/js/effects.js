@@ -38,6 +38,8 @@ SK.Effects = (function () {
   let particleMul = 1;
   let postEnabled = true;
   let capOverride = null;
+  let bloomCv = null, bloomCtx = null;   // bloom 四分之一分辨率离屏
+  let beamGrad = null, beamKey = '';     // 星芒光束渐变缓存
 
   function tier() { return SK.Device.tier(); }
   function safe() { return SK.Device.flashSafe(); }
@@ -545,23 +547,29 @@ SK.Effects = (function () {
     const rOut = Math.hypot(sz.W, sz.H) * 0.75;
     const rot = performance.now() / 12000 * TAU;
     const a = 0.15 * enter();
+    if (beamKey !== rIn + '|' + rOut) {
+      beamGrad = c.createLinearGradient(rIn, 0, rOut, 0);
+      beamGrad.addColorStop(0, 'rgba(245,215,110,1)');
+      beamGrad.addColorStop(1, 'rgba(245,215,110,0)');
+      beamKey = rIn + '|' + rOut;
+    }
     c.save();
     c.translate(cx, cy);
     c.rotate(rot);
+    const wHalf = 0.10; // 光束张角
     for (let i = 0; i < 4; i++) {
-      const ang = i * TAU / 4 + Math.PI / 4;
-      const g = c.createLinearGradient(Math.cos(ang) * rIn, Math.sin(ang) * rIn, Math.cos(ang) * rOut, Math.sin(ang) * rOut);
-      g.addColorStop(0, 'rgba(245,215,110,' + a.toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(245,215,110,0)');
-      c.fillStyle = g;
+      c.save();
+      c.rotate(i * TAU / 4 + Math.PI / 4);
+      c.globalAlpha = a;
+      c.fillStyle = beamGrad; // 局部坐标沿 +x，旋转复用
       c.beginPath();
-      const wHalf = 0.10; // 光束张角
-      c.moveTo(Math.cos(ang - wHalf) * rIn, Math.sin(ang - wHalf) * rIn);
-      c.lineTo(Math.cos(ang - wHalf * 2.2) * rOut, Math.sin(ang - wHalf * 2.2) * rOut);
-      c.lineTo(Math.cos(ang + wHalf * 2.2) * rOut, Math.sin(ang + wHalf * 2.2) * rOut);
-      c.lineTo(Math.cos(ang + wHalf) * rIn, Math.sin(ang + wHalf) * rIn);
+      c.moveTo(Math.cos(-wHalf) * rIn, Math.sin(-wHalf) * rIn);
+      c.lineTo(Math.cos(-wHalf * 2.2) * rOut, Math.sin(-wHalf * 2.2) * rOut);
+      c.lineTo(Math.cos(wHalf * 2.2) * rOut, Math.sin(wHalf * 2.2) * rOut);
+      c.lineTo(Math.cos(wHalf) * rIn, Math.sin(wHalf) * rIn);
       c.closePath();
       c.fill();
+      c.restore();
     }
     c.restore();
   }
@@ -627,8 +635,7 @@ SK.Effects = (function () {
       c.globalAlpha = 0.45 * (1 - u);
       c.strokeStyle = 'hsl(' + ((a.hue + performance.now() / 3000 * 360) % 360) + ',85%,65%)';
       c.lineWidth = 2.5;
-      SK.NOTES.blockPath(c, a.x, a.y - u * 30, a.w, a.h, a.seed);
-      c.stroke();
+      SK.NOTES.blockPath(c, a.x, a.y - u * 30, a.w, a.h, a.seed); // 内部 translate+stroke 缓存路径
       c.restore();
     });
   }
@@ -676,13 +683,21 @@ SK.Effects = (function () {
     const sz = SK.Renderer.size();
     const fxc = FX.canvasOf('fx');
     const bloom = bloomSpike; // 1.2 基础 / 命中瞬时 1.8
-    // bloom：模糊副本叠加
-    c.save();
-    c.filter = 'blur(6px)';
-    c.globalCompositeOperation = 'lighter';
-    c.globalAlpha = Math.min(0.5, (bloom - 1.2) * 0.25 + 0.12);
-    if (fxc) c.drawImage(fxc, 0, 0, sz.W, sz.H);
-    c.filter = 'none';
+    // bloom：四分之一分辨率模糊副本叠加（填充率 1/16，弱机友好）
+    if (!bloomCv) { bloomCv = document.createElement('canvas'); bloomCtx = bloomCv.getContext('2d'); }
+    const bw = Math.max(1, sz.W >> 2), bh = Math.max(1, sz.H >> 2);
+    if (fxc) {
+      if (bloomCv.width !== bw || bloomCv.height !== bh) { bloomCv.width = bw; bloomCv.height = bh; }
+      bloomCtx.clearRect(0, 0, bw, bh);
+      bloomCtx.filter = 'blur(2px)';
+      bloomCtx.drawImage(fxc, 0, 0, bw, bh);
+      bloomCtx.filter = 'none';
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = Math.min(0.5, (bloom - 1.2) * 0.25 + 0.12);
+      c.drawImage(bloomCv, 0, 0, sz.W, sz.H);
+      c.restore();
+    }
     // RGB 色差（ultra）：命中瞬时 2~3px，爆发态常驻 1px
     const dx = bloomSpike > 1.3 ? 2.5 : (burstOn ? 1 : 0);
     if (t === 'ultra' && dx > 0) {

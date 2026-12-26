@@ -1,4 +1,4 @@
-/* style.css â€”â€” æ‰‹ç»˜é£ UIï¼šä¸è§„åˆ™åœ†è§’è¾¹æ¡†æ¨¡æ‹Ÿé“…ç¬”æ¡†çº¿ï¼Œçº¸ç™½é¢æ¿ */
+/* ---------- pause veil: blurred backdrop + dim cover ---------- */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 html, body {
@@ -10,18 +10,18 @@ html, body {
 
 canvas { display: block; touch-action: none; }
 
-/* ---------- è¦†ç›–å±‚ï¼ˆèœå• / ç»“ç®—ï¼‰ ---------- */
+/* ---------- base canvas positioning + FX settings panel / toast ---------- */
 .overlay {
   position: fixed; inset: 0;
   display: flex; align-items: center; justify-content: center;
   z-index: 10;
 }
-.hidden { display: none; }
+.hidden { display: none !important; }
 
 .panel {
   background: rgba(247, 245, 239, 0.95);
   border: 3px solid #1B3A6B;
-  /* ä¸è§„åˆ™åœ†è§’ = æ‰‹ç»˜æ¡†çº¿æ„Ÿ */
+/* ---------- track rows (batch 7) ---------- */
   border-radius: 255px 18px 225px 18px / 18px 225px 18px 255px;
   padding: 30px 42px;
   box-shadow: 6px 8px 0 rgba(20, 26, 38, 0.35);
@@ -49,7 +49,7 @@ canvas { display: block; touch-action: none; }
 
 .hint { font-size: 12px; color: #5a6f8f; margin-top: 14px; line-height: 1.8; }
 
-/* ---------- ç»“ç®— ---------- */
+/* ---------- section ---------- */
 #result .rating {
   font-size: 82px; font-weight: bold;
   color: #F5D76E;
@@ -60,7 +60,7 @@ table.stats { width: 100%; border-collapse: collapse; font-size: 15px; margin: 8
 table.stats td { padding: 4px 10px; border-bottom: 1px dashed rgba(27, 58, 107, 0.35); text-align: left; }
 table.stats td:last-child { text-align: right; font-weight: bold; }
 
-/* ---------- ç¼–è¾‘å™¨ ---------- */
+/* ---------- section ---------- */
 .editor-bar {
   position: fixed; top: 10px; left: 50%;
   transform: translateX(-50%);
@@ -113,7 +113,7 @@ table.stats td:last-child { text-align: right; font-weight: bold; }
   font-size: 12px; color: rgba(247, 245, 239, 0.85);
   z-index: 20; max-width: 300px; line-height: 1.6;
 }
-/* ---------- ÔİÍ£ÕÚÕÖ£¨µÚÒ»Åú£ºÄ£ºıµ×£»µÚ¶şÅúÉı¼¶ÎªÖ½ÖÊÃæ°å£© ---------- */
+/* ---------- section ---------- */
 #pauseVeil {
   position: fixed; inset: 0; z-index: 20;
   background: rgba(60, 35, 10, 0.55);
@@ -134,7 +134,7 @@ table.stats td:last-child { text-align: right; font-weight: bold; }
   margin-top: 8px; opacity: 0.75;
 }
 
-/* ---------- Åú´ÎÒ»/¶ş£ºbase canvas ¶¨Î» + FX ÉèÖÃÃæ°å/ÌáÊ¾ ---------- */
+/* ---------- section ---------- */
 canvas#game { position: fixed; inset: 0; z-index: 1; }
 .fx-gear {
   position: fixed; top: 10px; right: 10px; z-index: 60;
@@ -160,7 +160,7 @@ canvas#game { position: fixed; inset: 0; z-index: 1; }
   font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,0.4);
 }
 
-/* ---------- Åú´ÎÆß£ºÑ¡ÇúÇúÄ¿ĞĞ ---------- */
+/* ---------- section ---------- */
 .track-row {
   display: flex; align-items: center; gap: 10px;
   margin: 8px 0; padding: 8px 10px;

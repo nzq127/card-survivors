@@ -23,12 +23,16 @@ SK.BG = (function () {
   let shadowSprites = [];
   let dust = [];
   let lastT = 0;
+  let bandGrads = [];   // 窗格漏光带渐变缓存（resize 失效）
+  let haloGrad = null;  // 主光晕渐变缓存（原点坐标系）
 
   function init(c) { ctx = c; }
 
-  function resize(w, h, c) {
+  function resize(w, h, c, dprOverride) {
     W = w; H = h; ctx = c;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = dprOverride || Math.min(window.devicePixelRatio || 1, 2);
+    bandGrads = [];
+    haloGrad = null;
     buildStatic();
     // 光影层：半分辨率渲染再放大（省一半填充率）
     lightCanvas = document.createElement('canvas');
@@ -327,11 +331,15 @@ SK.BG = (function () {
         const px = -dy, py = dx;
         const OX = W * 0.95 + i * 26, OY = -H * 0.06;
         const wb = 60 + i * 25, L = H * 1.5;
-        const bg = lctx.createLinearGradient(OX + px * wb / 2, OY + py * wb / 2, OX - px * wb / 2, OY - py * wb / 2);
-        bg.addColorStop(0, 'rgba(255,240,200,0)');
-        bg.addColorStop(0.5, 'rgba(255,240,200,' + a.toFixed(3) + ')');
-        bg.addColorStop(1, 'rgba(255,240,200,0)');
-        lctx.fillStyle = bg;
+        if (!bandGrads[i]) {
+          const bg = lctx.createLinearGradient(OX + px * wb / 2, OY + py * wb / 2, OX - px * wb / 2, OY - py * wb / 2);
+          bg.addColorStop(0, 'rgba(255,240,200,0)');
+          bg.addColorStop(0.5, 'rgba(255,240,200,1)');
+          bg.addColorStop(1, 'rgba(255,240,200,0)');
+          bandGrads[i] = bg;
+        }
+        lctx.fillStyle = bandGrads[i];
+        lctx.globalAlpha = a; // 透明度走 globalAlpha，渐变只建一次
         lctx.beginPath();
         lctx.moveTo(OX + px * wb / 2, OY + py * wb / 2);
         lctx.lineTo(OX - px * wb / 2, OY - py * wb / 2);
@@ -339,6 +347,7 @@ SK.BG = (function () {
         lctx.lineTo(OX + px * wb / 2 + dx * L, OY + py * wb / 2 + dy * L);
         lctx.closePath();
         lctx.fill();
+        lctx.globalAlpha = 1;
       }
       lctx.restore();
     }
@@ -348,16 +357,21 @@ SK.BG = (function () {
     const ha = 0.6 + 0.15 * Math.sin(TAU * tl / 9) + 0.11 * boost;
     const hx = W * 0.82 + 12 * Math.sin(TAU * tl / 21);
     const hy = H * 0.18 + 7 * Math.cos(TAU * tl / 21);
-    const hg = lctx.createRadialGradient(hx, hy, 10, hx, hy, 200);
-    hg.addColorStop(0, 'rgba(255,255,255,0.9)');
-    hg.addColorStop(0.4, 'rgba(255,225,150,0.45)');
-    hg.addColorStop(1, 'rgba(255,225,150,0)');
+    const hg = haloGrad || (haloGrad = (function () {
+      const g = lctx.createRadialGradient(0, 0, 10, 0, 0, 200);
+      g.addColorStop(0, 'rgba(255,255,255,0.9)');
+      g.addColorStop(0.4, 'rgba(255,225,150,0.45)');
+      g.addColorStop(1, 'rgba(255,225,150,0)');
+      return g;
+    })());
+    lctx.save();
+    lctx.translate(hx, hy);
     lctx.globalAlpha = ha;
     lctx.fillStyle = hg;
     lctx.beginPath();
-    lctx.arc(hx, hy, 200, 0, 7);
+    lctx.arc(0, 0, 200, 0, 7);
     lctx.fill();
-    lctx.globalAlpha = 1;
+    lctx.restore();
 
     // 空气浮尘：光带范围内向上飘 + 正弦横摆 + 亮度随光带强度
     if (!low) {

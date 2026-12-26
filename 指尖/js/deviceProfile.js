@@ -48,7 +48,10 @@ SK.Device = (function () {
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
       profile.gpuName = name || 'unknown';
-      profile.gpuTier = /NVIDIA|AMD|Radeon|Apple M/i.test(profile.gpuName) ? 'discrete' : 'integrated';
+      // 独显白名单：NVIDIA/GeForce/RTX/GTX、AMD 独显（RX/Pro 系列）、Apple M 系
+      // 其余 AMD/Radeon（含 610M 等 APU 核显）与 Intel/Mesa/软件渲染一律核显档
+      profile.gpuTier = /NVIDIA|GeForce|RTX|GTX|Radeon\s*RX|Radeon\s*Pro|Apple M/i.test(profile.gpuName)
+        ? 'discrete' : 'integrated';
     } catch (e) {
       // 取不到或抛异常 → 保守按核显档，不能崩
       profile.gpuTier = 'integrated';
@@ -69,6 +72,12 @@ SK.Device = (function () {
         profile.refreshRate = Math.round(1000 / median(samples));
         profile.highRefresh = profile.refreshRate >= 90;
         recomputeTier();
+        // 低刷新率 = 弱机：启动即预降档，不等帧时间监控慢慢试
+        if (!profile.manual) {
+          const i = TIERS.indexOf(profile.tier);
+          if (profile.refreshRate < 30) setTier(TIERS[Math.max(0, i - 2)]);
+          else if (profile.refreshRate < 45) setTier(TIERS[Math.max(0, i - 1)]);
+        }
         print();
       }
     };
@@ -96,9 +105,16 @@ SK.Device = (function () {
 
   function setTier(t) {
     if (TIERS.indexOf(t) < 0) return;
+    if (profile.tier === t) return;
     profile.tier = t;
     qualityTarget = TIERS.indexOf(t);
+    // 通知渲染层按新档位重设分辨率/裁剪（降档即时生效）
+    for (let i = 0; i < tierCbs.length; i++) {
+      try { tierCbs[i](t); } catch (e) { /* 回调自身异常不阻断 */ }
+    }
   }
+  const tierCbs = [];
+  function onTierChange(cb) { tierCbs.push(cb); }
 
   function updateQuality(dt) {
     const d = qualityTarget - quality;
@@ -238,6 +254,7 @@ SK.Device = (function () {
     flashSafe: function () { return profile.flashSafe; },
     particleCap: function () { return profile.particleCap; },
     monitor: monitor,
-    setTier: setTier
+    setTier: setTier,
+    onTierChange: onTierChange
   };
 })();

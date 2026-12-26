@@ -4,6 +4,7 @@ window.SK = window.SK || {};
 SK.Renderer = (function () {
 
   let canvas = null, ctx = null, W = 0, H = 0;
+  let curDpr = 1;   // resize 实际使用的 DPR（档位上限后），beginFrame 必须同源，否则内容被放大裁切
   const layout = {
     W: 0, H: 0, kbY: 0, kbH: 0, judgeY: 0,
     whites: [], blacks: [], playL: 0, playR: 0, portrait: false
@@ -16,11 +17,21 @@ SK.Renderer = (function () {
     SK.FX.init();          // 批次二：特效分层 canvas（fx/particles/post/hud）
     resize();
     window.addEventListener('resize', resize);
+    // 档位变化即时重设分辨率（降档不抖：5s 冷却由 deviceProfile 保证）
+    if (SK.Device && SK.Device.onTierChange) SK.Device.onTierChange(function () { resize(); });
   }
 
   // 分辨率自适应：devicePixelRatio 缩放，逻辑坐标为 CSS 像素
+  // 档位限制 DPR：low=1 / mid=1.5 / high·ultra=2（弱机减像素即减填充率）
+  function dprCap() {
+    const t = SK.Device ? SK.Device.tier() : 'high';
+    const cap = t === 'low' ? 1 : t === 'mid' ? 1.5 : 2;
+    return Math.min(window.devicePixelRatio || 1, cap);
+  }
+
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = dprCap();
+    curDpr = dpr;
     W = window.innerWidth;
     H = window.innerHeight;
     canvas.width = Math.round(W * dpr);
@@ -39,8 +50,8 @@ SK.Renderer = (function () {
     layout.judgeY = r.judgeY;
     layout.playL = W * 0.05;
     layout.playR = W * 0.95;
-    SK.BG.resize(W, H, ctx);
-    SK.FX.resize();
+    SK.BG.resize(W, H, ctx, dpr);
+    SK.FX.resize(dpr);
   }
 
   function drawBackground(t, boost) { SK.BG.draw(t, boost || 0); }
@@ -81,13 +92,14 @@ SK.Renderer = (function () {
 
   // 每帧统一设置各层变换：屏幕震动/屏沉的偏移作用到全部层（post 层半分辨率）
   function beginFrame(dx, dy) {
-    const d = Math.min(window.devicePixelRatio || 1, 2);
+    const d = curDpr; // 与 resize 同源，禁止再读原始 devicePixelRatio
     ctx.setTransform(d, 0, 0, d, dx * d, dy * d);
     for (const L of SK.FX.LAYERS) {
       const c = SK.FX.ctx(L.id);
       if (!c) continue;
       const sc = SK.FX.scaleOf(L.id);
       c.setTransform(d * sc, 0, 0, d * sc, dx * d * sc, dy * d * sc);
+      c.clearRect(0, 0, W, H); // 每帧清除：特效只存活到自己的寿命，禁止跨帧累积
     }
   }
 

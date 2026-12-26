@@ -353,21 +353,34 @@
   I.attach();
 
   // ESC 暂停/恢复（§1 §5）：0.3s 防抖；只在 PLAYING ↔ PAUSED 切换，结算界面按 ESC 无效
+  // 兼容 'Escape'/'Esc' 两种 key 值；异常不静默（console.error 暴露）；点击遮罩也可恢复（兜底）
   window.addEventListener('keydown', function (e) {
-    if (e.key !== 'Escape' || e.repeat) return;
+    if ((e.key !== 'Escape' && e.key !== 'Esc') || e.repeat) return;
     const t = performance.now();
     if (t - lastEsc < 300) return;
     lastEsc = t;
-    if (state === STATE.PLAYING) pauseGame();
-    else if (state === STATE.PAUSED) resumeGame();
+    console.log('[esc] press, state=' + state);
+    try {
+      if (state === STATE.PLAYING) pauseGame();
+      else if (state === STATE.PAUSED) resumeGame();
+      else console.info('[esc] 暂停/恢复仅在游玩中生效（当前 ' + state + '）');
+    } catch (err) {
+      console.error('[esc] 暂停/恢复异常：', err);
+    }
+  });
+  // 兜底：暂停遮罩可见时，点击任意处恢复
+  pauseEl.addEventListener('pointerdown', function () {
+    if (state === STATE.PAUSED) {
+      try { resumeGame(); } catch (err) { console.error('[pauseVeil] 恢复异常：', err); }
+    }
   });
 
   // 结算界面：空格 / 点击重开
   window.addEventListener('keydown', function (e) {
-    if (state === STATE.RESULT && e.key === ' ' && !e.repeat) startTrack(tracks[currentTrackIdx] || tracks[0]);
+    if (state === STATE.RESULT && e.key === ' ' && !e.repeat) startTrack(tracks[currentChartIdx] || tracks[0]);
   });
   canvas.addEventListener('pointerdown', function () {
-    if (state === STATE.RESULT) startTrack(tracks[currentTrackIdx] || tracks[0]);
+    if (state === STATE.RESULT) startTrack(tracks[currentChartIdx] || tracks[0]);
   });
 
   // ---------- 批次七：曲库 / manifest / 选曲界面 ----------
