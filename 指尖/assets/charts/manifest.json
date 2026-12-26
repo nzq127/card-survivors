@@ -32,6 +32,50 @@
       "chart": "assets/charts/elise.json",
       "music": "assets/music/elise.mp3",
       "seed": 0
+    },
+    {
+      "name": "生日快乐",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 1,
+      "bpm": 110,
+      "chartIndex": 3,
+      "chart": "assets/charts/birthday.json",
+      "music": "assets/music/birthday.mp3",
+      "seed": 0
+    },
+    {
+      "name": "两只老虎",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 1,
+      "bpm": 112,
+      "chartIndex": 4,
+      "chart": "assets/charts/two-tigers.json",
+      "music": "assets/music/two-tigers.mp3",
+      "seed": 0
+    },
+    {
+      "name": "玛丽有只小羊羔",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 1,
+      "bpm": 110,
+      "chartIndex": 5,
+      "chart": "assets/charts/mary.json",
+      "music": "assets/music/mary.mp3",
+      "seed": 0
+    },
+    {
+      "name": "铃儿响叮当·片段",
+      "author": "Traditional",
+      "license": "CC0",
+      "diff": 2,
+      "bpm": 140,
+      "chartIndex": 6,
+      "chart": "assets/charts/jingle-bells.json",
+      "music": "assets/music/jingle-bells.mp3",
+      "seed": 0
     }
   ]
 }

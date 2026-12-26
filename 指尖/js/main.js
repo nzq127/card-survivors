@@ -388,7 +388,11 @@
   const TRACKS_FALLBACK = [
     { name: '小星星', author: 'Traditional', license: 'CC0', diff: 1, bpm: 96, chartIndex: 0, music: 'assets/music/twinkle.mp3', seed: 0 },
     { name: '欢乐颂', author: 'Traditional', license: 'CC0', diff: 2, bpm: 120, chartIndex: 1, music: 'assets/music/ode.mp3', seed: 0 },
-    { name: '致爱丽丝·片段', author: 'Beethoven', license: 'CC0', diff: 3, bpm: 132, chartIndex: 2, music: 'assets/music/elise.mp3', seed: 0 }
+    { name: '致爱丽丝·片段', author: 'Beethoven', license: 'CC0', diff: 3, bpm: 132, chartIndex: 2, music: 'assets/music/elise.mp3', seed: 0 },
+    { name: '生日快乐', author: 'Traditional', license: 'CC0', diff: 1, bpm: 110, chartIndex: 3, music: 'assets/music/birthday.mp3', seed: 0 },
+    { name: '两只老虎', author: 'Traditional', license: 'CC0', diff: 1, bpm: 112, chartIndex: 4, music: 'assets/music/two-tigers.mp3', seed: 0 },
+    { name: '玛丽有只小羊羔', author: 'Traditional', license: 'CC0', diff: 1, bpm: 110, chartIndex: 5, music: 'assets/music/mary.mp3', seed: 0 },
+    { name: '铃儿响叮当·片段', author: 'Traditional', license: 'CC0', diff: 2, bpm: 140, chartIndex: 6, music: 'assets/music/jingle-bells.mp3', seed: 0 }
   ];
   let tracks = TRACKS_FALLBACK;
 
@@ -468,6 +472,7 @@
     get gameTime() { return gameTime; },
     get startTime() { return startTime; },
     get noteCount() { return noteCount; },
+    get trackCount() { return tracks.length; },
     pool: pool
   };
 
