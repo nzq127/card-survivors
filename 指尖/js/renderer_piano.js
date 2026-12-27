@@ -12,6 +12,7 @@ SK.PIANO = (function () {
     { key: 'K', note: 'B4', label: 'B', group: 1 }, { key: 'L', note: 'C5', label: 'C', group: 1 }
   ];
   const GAP = 60; // 左右手分区间隔（px）
+  const BOX_H = 26; // 判定框高度 = 音符高度（单一来源，main.js 读取 SK.PIANO.boxH）
 
   let whites = [], judgeY = 0, kbY = 0, kbH = 0;
 
@@ -43,33 +44,23 @@ SK.PIANO = (function () {
     c.closePath();
   }
 
+  // 圆角矩形路径（判定框用）
+  function rr(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r);
+    c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h);
+    c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r);
+    c.quadraticCurveTo(x, y, x + r, y);
+    c.closePath();
+  }
+
   function draw(c, pressed, t, judgeGlow) {
     const x0 = whites[0].x, x1 = whites[7].x + whites[7].w;
-
-    // ---- 判定线：键盘上沿，静态紫虚线 + 固定不规则边（无逐帧扰动）----
-    c.save();
-    c.lineCap = 'round';
-    c.strokeStyle = 'rgba(201,182,245,0.28)'; // 光晕底
-    c.lineWidth = 7;
-    c.beginPath();
-    let first = true;
-    for (let x = x0 - 10; x <= x1 + 10; x += 14) {
-      const py = judgeY + Math.sin(x * 0.09) * 1.2 + Math.sin(x * 0.23 + 1.7) * 0.8; // 静态扰动
-      if (first) { c.moveTo(x, py); first = false; } else c.lineTo(x, py);
-    }
-    c.stroke();
-    c.strokeStyle = '#C9B6F5';
-    c.lineWidth = 3;
-    c.setLineDash([12, 8]);
-    c.stroke();
-    c.setLineDash([]);
-    // tier2 段位：判定线常驻发光（alpha 0.4 呼吸，周期 1.5s，由调用方传入）
-    if (judgeGlow > 0) {
-      c.strokeStyle = 'rgba(245,215,110,' + judgeGlow.toFixed(3) + ')';
-      c.lineWidth = 6;
-      c.stroke(); // 复用当前路径
-    }
-    c.restore();
 
     // ---- 8 个白键 ----
     for (const k of whites) {
@@ -106,6 +97,54 @@ SK.PIANO = (function () {
       c.font = Math.max(10, k.w * 0.2) + 'px sans-serif';
       c.fillText(k.note, k.x + k.w / 2, k.y + k.h - 12 + dy);
     }
+
+    // ---- 判定叠层（§1）：暗底带 + 暖金主线 + 外发光 + 两端内指箭头 + 每键判定框 ----
+    const jy = judgeY;
+    c.save();
+    // 线下方半透明暗色底带（高 24px），便签墙背景上也能看清
+    c.fillStyle = 'rgba(60,35,10,0.28)';
+    c.fillRect(x0, jy, x1 - x0, 24);
+    // 外发光 16px + 8px，再画 5px 暖金主线
+    c.lineCap = 'round';
+    c.shadowColor = '#F5D76E';
+    c.shadowBlur = 16;
+    c.strokeStyle = 'rgba(245,215,110,0.5)';
+    c.lineWidth = 6;
+    c.beginPath(); c.moveTo(x0, jy); c.lineTo(x1, jy); c.stroke();
+    c.shadowBlur = 8;
+    c.strokeStyle = '#F5D76E';
+    c.lineWidth = 5;
+    c.beginPath(); c.moveTo(x0, jy); c.lineTo(x1, jy); c.stroke();
+    c.shadowBlur = 0;
+    // tier2 段位呼吸发光叠加
+    if (judgeGlow > 0) {
+      c.strokeStyle = 'rgba(245,215,110,' + judgeGlow.toFixed(3) + ')';
+      c.lineWidth = 8;
+      c.beginPath(); c.moveTo(x0, jy); c.lineTo(x1, jy); c.stroke();
+    }
+    // 两端向内三角箭头 ▸ ◂
+    c.fillStyle = '#F5D76E';
+    c.beginPath(); // 左端指向右
+    c.moveTo(x0 - 12, jy - 7);
+    c.lineTo(x0 - 12, jy + 7);
+    c.lineTo(x0 - 2, jy);
+    c.closePath();
+    c.fill();
+    c.beginPath(); // 右端指向左
+    c.moveTo(x1 + 12, jy - 7);
+    c.lineTo(x1 + 12, jy + 7);
+    c.lineTo(x1 + 2, jy);
+    c.closePath();
+    c.fill();
+    // 每键判定框：与音符同宽高（w=键宽*0.72 下限18，h=BOX_H），中心对齐判定线
+    c.strokeStyle = 'rgba(245,215,110,0.6)';
+    c.lineWidth = 2;
+    for (const k of whites) {
+      const w = Math.max(18, k.w * 0.72);
+      rr(c, k.x + k.w / 2 - w / 2, jy - BOX_H / 2, w, BOX_H, 6);
+      c.stroke();
+    }
+    c.restore();
   }
 
   function keyAtPoint(x, y) {
@@ -128,5 +167,5 @@ SK.PIANO = (function () {
     return k ? k.w * 0.72 : 30;
   }
 
-  return { layout: layout, draw: draw, keyAtPoint: keyAtPoint, noteX: noteX, noteW: noteW, judgeY: function () { return judgeY; } };
+  return { layout: layout, draw: draw, keyAtPoint: keyAtPoint, noteX: noteX, noteW: noteW, boxH: BOX_H, judgeY: function () { return judgeY; } };
 })();

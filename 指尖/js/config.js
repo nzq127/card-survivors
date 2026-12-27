@@ -44,6 +44,7 @@ SK.CONFIG = (function () {
     BG_LIGHT_ANIM: true,   // false = 完全不叠光影层
     BG_LIGHT_SCALE: 1.0,   // 光影动画速度倍率：0 = 静止，2 = 加倍
     BG_LIGHT_LOW: false,   // 低配：关浮尘与光线角度变化，只保留光晕呼吸
+    DEBUG_JUDGE_LINE: false, // 调试：画出判定线精确 Y / 音符中心 Y / 时间差 ms
     // ---- 批次三：屏幕震动开关 ----
     SCREEN_SHAKE: true
   };

@@ -8,7 +8,7 @@
   const TRAVEL_MS = 1500;  // 音符从顶部落到判定线的时长（与旧版一致）
   const LEAD_IN = 2000;    // 开曲倒数引导
   const POOL_MAX = 512;
-  const NOTE_H = 26;
+  const NOTE_H = (SK.PIANO && SK.PIANO.boxH) || 26; // 单一来源：判定框/音符/判定基准同高
 
   const canvas = document.getElementById('game');
   const menuEl = document.getElementById('menu');
@@ -324,8 +324,37 @@
       SK.Effects.renderHud();                    // hud 层：判定文字堆叠
       R.drawPedal(pedal, st);
       if (pedal) R.pedalTint();
+      if (SK.CONFIG.DEBUG_JUDGE_LINE) drawJudgeDebug(st);
       if (playing && st > lastEndMs + 2000) finish();
     }
+  }
+
+  // DEBUG_JUDGE_LINE 校准 overlay：判定线精确 Y / 音符中心 Y / 当前时间差 ms（§4）
+  // 判定基准与渲染同源：cy 与 drawNotes 用同一 judgeY + 同一速度公式
+  function drawJudgeDebug(st) {
+    const hc = R.layer('hud');
+    const sz = R.size();
+    const jy = R.layout.judgeY;
+    const speed = (jy + 60) / TRAVEL_MS;
+    hc.save();
+    hc.strokeStyle = '#ff4d4d';
+    hc.lineWidth = 1;
+    hc.setLineDash([4, 4]);
+    hc.beginPath(); hc.moveTo(0, jy); hc.lineTo(sz.W, jy); hc.stroke();
+    hc.setLineDash([]);
+    hc.fillStyle = '#ff4d4d';
+    hc.font = '12px monospace';
+    hc.textAlign = 'left';
+    hc.fillText('judgeY=' + jy.toFixed(1), 8, jy - 6);
+    hc.fillStyle = '#4dff88';
+    for (let i = startIdx; i < noteCount; i++) {
+      const n = pool[i];
+      if (n.state !== 1 && n.state !== 2) continue;
+      const cy = n.state === 2 ? jy : jy - (n.time - st) * speed; // 音符中心 Y
+      hc.fillRect(n.cx - 3, cy - 1, 6, 2);
+      hc.fillText('cy=' + cy.toFixed(1) + ' Δ=' + Math.round(n.time - st) + 'ms', n.cx + 8, cy + 4);
+    }
+    hc.restore();
   }
 
   // ---------- 输入接线 ----------

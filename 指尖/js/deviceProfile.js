@@ -209,6 +209,11 @@ SK.Device = (function () {
         try { localStorage.setItem(FLASH_KEY, fs.checked ? '1' : '0'); } catch (e) {}
       });
     }
+    const dl = document.getElementById('fxDebugLine');
+    if (dl && SK.CONFIG) {
+      dl.checked = !!SK.CONFIG.DEBUG_JUDGE_LINE;
+      dl.addEventListener('change', function () { SK.CONFIG.DEBUG_JUDGE_LINE = dl.checked; });
+    }
     refreshInfo();
   }
   function refreshInfo() {
