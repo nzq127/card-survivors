@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BRANCH_CONFIG, ELITE_AFFIXES, FLOOR_CONFIG, THEME_MONSTERS, FLOOR_ENEMY_CONFIG, GIANT_CONFIG } from "../src/config.js";
+import { BRANCH_CONFIG, ELITE_AFFIXES, FLOOR_CONFIG, THEME_MONSTERS, FLOOR_ENEMY_CONFIG, GIANT_CONFIG, MONSTER_AFFIX_POOL } from "../src/config.js";
 import {
   generateBranches,
   BranchSelector,
@@ -15,6 +15,11 @@ import { EQUIPMENT } from "../src/data/equipment.js";
 
 function constRng(v) {
   return () => v;
+}
+
+function funSpeedMul(e) {
+  const def = e.funAffix ? MONSTER_AFFIX_POOL.pool[e.funAffix] : null;
+  return def && def.speedMul ? def.speedMul : 1;
 }
 
 function clearFloor(run) {
@@ -183,7 +188,7 @@ test("FloorRun: selected branch applies composition, elite gate, stat multiplier
     assert.equal(e.kind, "gargoyle");
     assert.equal(e.affix, null);
     assert.ok(Math.abs(e.hp - gargoyle.hp * f2.hpMul * 1.3) < 1e-9);
-    assert.ok(Math.abs(e.speed - gargoyle.speed * f2.speedMul) < 1e-9);
+    assert.ok(Math.abs(e.speed - gargoyle.speed * f2.speedMul * funSpeedMul(e)) < 1e-9);
     assert.ok(Math.abs(e.dmg - gargoyle.dmg * f2.dmgMul) < 1e-9);
   }
 
@@ -204,7 +209,7 @@ test("FloorRun: selected branch applies composition, elite gate, stat multiplier
     assert.equal(e.kind, "gargoyle");
     assert.equal(e.affix, "tank");
     assert.ok(Math.abs(e.hp - gargoyle.hp * f3.hpMul * 1.3 * ELITE_AFFIXES.tank.hpMul) < 1e-9);
-    assert.ok(Math.abs(e.speed - gargoyle.speed * f3.speedMul) < 1e-9);
+    assert.ok(Math.abs(e.speed - gargoyle.speed * f3.speedMul * funSpeedMul(e)) < 1e-9);
     assert.ok(Math.abs(e.dmg - gargoyle.dmg * f3.dmgMul) < 1e-9);
   }
 });

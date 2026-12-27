@@ -29,6 +29,9 @@ const TEXT = {
     storageMemory: "存档不可用：最佳成绩仅保存在内存中",
     bloodBattle: "血战 {s}s",
     activeCd: "主动冷却 {s}s",
+    gold: "金币：{v}",
+    combo: "连斩 {n}",
+    comboTime: "{s}s",
   },
   cardSelect: {
     title: "升级！选择一张技能卡",
@@ -73,6 +76,10 @@ const TEXT = {
     prompt: "按E开启",
     alreadyOpened: "该宝箱已开启",
     cleaned: "已清理异常宝箱",
+    reroll: "重掷（本层剩 {n} 次）",
+    rerollUsed: "本层重掷次数已用完",
+    rerollBoss: "Boss 层不可重掷",
+    rerolled: "已重掷本层选项",
   },
   obstacle: {
     rock: { name: "大石头" },
@@ -139,6 +146,15 @@ const TEXT = {
       split: { name: "分裂" },
       burn: { name: "燃烧" },
     },
+    funAffix: {
+      swift: { name: "迅捷" },
+      shield: { name: "护盾" },
+      split: { name: "分裂" },
+      burn: { name: "燃烧" },
+      frost: { name: "冰霜" },
+    },
+    shieldBreak: "护盾破碎",
+    frostSlow: "寒意侵体",
   },
   campaign: {
     victoryText: "通关成功",
@@ -549,14 +565,17 @@ const TEXT = {
     ember: {
       name: "赤焰飞龙",
       introLines: ["赤焰飞龙 已苏醒", "你已进入 赤焰飞龙 的领地", "小心，不要被它发现"],
+      tauntLines: ["你的血还不够烫，不足以喂饱我。", "弱点那么多，却还敢朝我挥武器。", "让我看看你能撑过几阵火雨。"],
     },
     frost: {
       name: "霜雷飞龙",
       introLines: ["霜雷飞龙 已苏醒", "你已进入 霜雷飞龙 的领地", "小心，不要被它发现"],
+      tauntLines: ["你的动作太慢了，像冻住的沼泽。", "雷声响起时，你就再也跑不掉了。", "寒冷会替你收走最后的体温。"],
     },
     shadow: {
       name: "黯影飞龙",
       introLines: ["黯影飞龙 已苏醒", "你已进入 黯影飞龙 的领地", "小心，不要被它发现"],
+      tauntLines: ["你身后的影子，已经是我的了。", "光明照不到的地方，都由我看守。", "你的灵魂，迟早会成为我的幻影。"],
     },
     skill: {
       fireRain: { name: "火雨" },
@@ -598,6 +617,52 @@ const TEXT = {
       summonMinions: { name: "召唤小怪" },
       shieldBody: { name: "护盾霸体" },
       poisonGround: { name: "毒沼地域" },
+    },
+  },
+  event: {
+    merchant: { name: "神秘商人", prompt: "按E交易", desc: "用金币换取一件装备" },
+    altar: { name: "诅咒祭坛", prompt: "按E献祭", desc: "献出当前生命的10%，换取短时攻速提升" },
+    chestMonster: { name: "游荡宝箱怪", desc: "击杀它可获得额外经验，但不掉落装备" },
+    merchantBought: "交易成功：获得 {name}",
+    merchantNoGold: "金币不足：需要 {v}",
+    merchantFull: "装备栏已满，无法交易",
+    altarUsed: "祭坛的血雾提升了你的攻速",
+    altarNoHp: "生命不足，无法献祭",
+    chestMonsterXp: "宝箱怪的经验：+{v}",
+    spawn: "本层出现了奇怪的事件",
+  },
+  combo: {
+    speed: "连斩加速：移动速度提升",
+    gold: "金币雨！+{v}",
+    bulletTime: "子弹时间：敌人减速",
+    reset: "连斩中断",
+  },
+  ach: {
+    firstGiant: "成就解锁：首次击杀巨型怪",
+    noDamageFloor: "成就解锁：无伤通过一层",
+    bondFour: "成就解锁：凑齐 4 件羁绊",
+    talentFifteen: "成就解锁：达成 15 级天赋",
+    firstDragon: "成就解锁：击败第一条龙",
+  },
+  chat: {
+    title: "低语",
+    self: {
+      mage: ["魔力在指尖流动。", "这地牢的魔力浓度不错。", "让我想想新的法术。"],
+      warrior: ["血在燃烧。", "再来一场痛快的战斗。", "我的剑尚未疲惫。"],
+      elf: ["森林在呼唤我。", "弓弦绷得很紧。", "自然会指引方向。"],
+    },
+    summon: ["主人，我还能再战。", "这支箭是为了你。", "我感觉有点虚弱。"],
+    monster: ["这些怪物只是冰山一角。", "地牢深处有什么在注视你。", "空气里充满了危险的味道。"],
+    dragon: {
+      ember: ["赤焰飞龙的火焰灼热逼人。", "小心赤焰飞龙的火雨。"],
+      frost: ["霜雷飞龙的雷声在作响。", "霜雷飞龙的寒气正在蔓延。"],
+      shadow: ["黯影飞龙的幻影环绕四周。", "黯影飞龙在黑暗中低语。"],
+    },
+    system: ["系统提示：保持移动。", "系统提示：装备已更新。", "系统提示：小心身后。"],
+    event: {
+      merchant: "一个商人出现在地平线上。",
+      altar: "一座散发着不祥气息的祭坛成立了。",
+      chestMonster: "有什么东西在伪装成宝箱游荡。",
     },
   },
 };

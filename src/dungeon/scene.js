@@ -1,4 +1,7 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG, ROOM_EVENT_CONFIG, MONSTER_AFFIX_POOL, COMBO_CONFIG, ACHIEVEMENT_CONFIG, GOLD_CONFIG, CHEST_REROLL_CONFIG, LIGHT_CONFIG, DRAGON_TAUNT_CONFIG } from "../config.js";
+import { LightFx } from "../systems/lightfx.js";
+import { rollRoomEvent, EVENT_META } from "./events.js";
+import { addXp } from "../systems/xp.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
 import { Camera } from "../core/camera.js";
@@ -146,6 +149,24 @@ export class DungeonScene {
     this.skills.on((evt) => this.onSkillEvent(evt));
     this.time = 0;
     this.combatRng = opts.combatRng ?? Math.random;
+    this.gold = 0;
+    this.light = new LightFx({ rng: this.combatRng });
+    this.comboCount = 0;
+    this.comboLastKill = -1e9;
+    this.comboRewards = {};
+    this.comboSpeed = { mul: 1, until: 0 };
+    this.bulletTime = { mul: 1, until: 0 };
+    this.altarBuff = { mul: 1, until: 0 };
+    this.playerSlow = { factor: 1, until: 0 };
+    this.ach = { firstGiant: false, noDamageFloor: false, bondFour: false, talentFifteen: false, firstDragon: false };
+    this.floorDamageTaken = 0;
+    this.clearCheckedFloor = -1;
+    this.roomEvent = null;
+    this.chestMonster = null;
+    this.chestRerollUsed = false;
+    this.pendingTaunt = null;
+    this.lastTauntIndex = {};
+    this.chatAmbientCd = LIGHT_CONFIG.chat.ambientInterval;
     this.hoverIndex = -1;
     this.selectedIndex = -1;
     this.dragIndex = -1;
@@ -207,6 +228,18 @@ export class DungeonScene {
     this.enemyPools = [];
     this.bossMinions = [];
     this.summons = [];
+    this.comboCount = 0;
+    this.comboRewards = {};
+    this.comboSpeed = { mul: 1, until: 0 };
+    this.bulletTime = { mul: 1, until: 0 };
+    this.altarBuff = { mul: 1, until: 0 };
+    this.playerSlow = { factor: 1, until: 0 };
+    this.floorDamageTaken = 0;
+    this.clearCheckedFloor = -1;
+    this.roomEvent = null;
+    this.chestMonster = null;
+    this.chestRerollUsed = false;
+    this.pendingTaunt = null;
     if (this.player.characterId === "elf") {
       this.summons.push(makeSummon(this.player, this.skills, this.manager.activeEffects));
       makeFloater(this.floaters, this.player.x, this.player.y - 40, t("summon.ready"), {
@@ -308,6 +341,7 @@ export class DungeonScene {
       sweep: -300,
       done: false,
     };
+    this.selectBossTaunt(introDragonId);
     this.projectiles = [];
     this.enemyShots = [];
     this.enemyPools = [];
@@ -429,6 +463,7 @@ export class DungeonScene {
     if (this.bossEntity) this.bossEntity.alive = false;
     this.manager.syncFromSlots();
     this.lastFightLabel = p.fightLabel;
+    if (!this.ach.firstDragon) this.unlockAchievement("firstDragon");
     spawnParticles(this.particles, bx, by, "#ab47bc", 24);
     makeFloater(this.floaters, this.player.x, this.player.y - 60, p.fightLabel, { color: "#ffd54f", size: 28, life: 2.2 });
     for (const d of p.drops) {
@@ -469,6 +504,7 @@ export class DungeonScene {
 
   playBondActivate(evt) {
     const tier = this.bondTierFor(evt.seriesId);
+    if (evt.held >= ACHIEVEMENT_CONFIG.bondFourCount && !this.ach.bondFour) this.unlockAchievement("bondFour");
     const setName = t(`series.${evt.seriesId}.name`);
     const res = this.thresholdResonance(evt.seriesId, evt.threshold);
     const text = res
@@ -637,6 +673,7 @@ export class DungeonScene {
       if (intro.index >= intro.lines.length) {
         intro.done = true;
         this.bossIntro = null;
+        this.fireBossTaunt();
       }
     }
   }
@@ -741,6 +778,13 @@ export class DungeonScene {
     }
     this.time += dt;
     this.updateCombatState(dt);
+    if (Input.pointer.clicked && this.light.chatToggleHit(Input.pointer.x, Input.pointer.y)) {
+      this.light.toggleChat();
+      Input.pointer.clicked = false;
+    }
+    this.updateComboState(dt);
+    this.light.update(dt);
+    this.updateChatAmbient(dt);
     this.campaign.addElapsed(dt);
     const st = this.campaign.state;
     this.updatePlayer(dt);
@@ -756,10 +800,19 @@ export class DungeonScene {
       this.updateProjectiles(dt);
       this.updateDrops(dt);
       this.updateChest();
+      this.updateRoomEventFlow(dt);
+      this.checkFloorCleared();
       this.updateBranchConfirm();
       if (this.campaign.floorRun && this.lastFloor !== this.campaign.floorRun.floor) {
         this.lastFloor = this.campaign.floorRun.floor;
         this.player.summonUsesLeft = 2;
+        this.floorDamageTaken = 0;
+        this.clearCheckedFloor = -1;
+        this.roomEvent = null;
+        this.chestMonster = null;
+        this.chestRerollUsed = false;
+        this.comboCount = 0;
+        this.comboRewards = {};
         const fl = this.campaign.floorRun.room.floor;
         this.resetPlayerPos(fl.x + fl.w / 2, fl.y + fl.h / 2);
       }
@@ -767,6 +820,7 @@ export class DungeonScene {
       this.updatePools(dt);
       this.updateDrops(dt);
       this.updateChest();
+      this.checkFloorCleared();
       this.updateBossDoorConfirm();
     } else if (st === "boss") {
       this.updateEnemies(dt);
@@ -824,7 +878,12 @@ export class DungeonScene {
     const fr = this.campaign.floorRun;
     const doorOpen = fr ? fr.door.isOpen() : false;
     const obsRoom = this.obstacleRoom();
-    const speed = this.player.stats.speed * slowFactorAt(obsRoom, this.player.x, this.player.y, this.player.radius);
+    const frostMul = this.time < this.playerSlow.until ? this.playerSlow.factor : 1;
+    const speed =
+      this.player.stats.speed *
+      slowFactorAt(obsRoom, this.player.x, this.player.y, this.player.radius) *
+      this.comboSpeedMul() *
+      frostMul;
     if (move.x || move.y) {
       this.movePlayer(move.x * speed * dt, move.y * speed * dt, dt, "input");
     } else {
@@ -860,6 +919,14 @@ export class DungeonScene {
     if (!list || list.length === 0) return;
     for (const e of list) {
       if (!e.alive) continue;
+      if (e.chestMonster) {
+        const mdx = this.player.x - e.x;
+        const mdy = this.player.y - e.y;
+        const md = Math.hypot(mdx, mdy) || 1;
+        e.x += (mdx / md) * e.speed * dt;
+        e.y += (mdy / md) * e.speed * dt;
+        continue;
+      }
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.burnUntil !== undefined && this.time < e.burnUntil) {
         e.hp -= e.burnDps * dt;
@@ -903,7 +970,7 @@ export class DungeonScene {
       const dy = this.player.y - e.y;
       const d = Math.hypot(dx, dy) || 1;
       const slowed = e.slowUntil !== undefined && this.time < e.slowUntil;
-      let sp = (slowed ? e.speed * e.slowFactor : e.speed) * slowFactorAt(this.obstacleRoom(), e.x, e.y, e.radius);
+      let sp = (slowed ? e.speed * e.slowFactor : e.speed) * slowFactorAt(this.obstacleRoom(), e.x, e.y, e.radius) * this.bulletTimeMul();
       const type = monsterDef(e.kind);
       const behavior = type ? type.behavior : "melee";
       const swayAmp =
@@ -1127,6 +1194,7 @@ export class DungeonScene {
       const dy = this.player.y - pool.y;
       if (dx * dx + dy * dy <= pool.radius * pool.radius && this.player.hp > 0) {
         this.player.hp = Math.max(0, this.player.hp - pool.dps * dt);
+        this.floorDamageTaken += pool.dps * dt;
         this.campaign.setPlayerHp(this.player.hp);
         if (fxEnabled() && Math.random() < dt * 4) {
           spawnParticles(this.particles, this.player.x, this.player.y - 8, pool.color, 1);
@@ -1246,6 +1314,7 @@ export class DungeonScene {
     this.burn.time = Math.max(0, this.burn.time - dt);
     if (this.player.hp <= 0) return;
     this.player.hp = Math.max(0, this.player.hp - this.burn.dps * dt);
+    this.floorDamageTaken += this.burn.dps * dt;
     this.campaign.setPlayerHp(this.player.hp);
     if (fxEnabled() && Math.random() < dt * 5) spawnParticles(this.particles, this.player.x, this.player.y - 10, "#ff7043", 1);
   }
@@ -1363,7 +1432,8 @@ export class DungeonScene {
     const reduce = this.skills.activeEffects.reduce;
     if (reduce) final *= 1 - reduce;
     onPlayerDamaged(this.skillHost(), final, attacker);
-    this.player.applyDamage(final);
+    const applied = this.player.applyDamage(final);
+    this.floorDamageTaken += applied;
     if (this.player.hp <= 0 && tryUnbreakable(this.skillHost())) {
       this.campaign.setPlayerHp(this.player.hp);
       return;
@@ -1384,6 +1454,17 @@ export class DungeonScene {
     }
     makeFloater(this.floaters, this.player.x, this.player.y - 30, t("floater.hurt", { v: final }), { color: HIT_COLORS.hurt, size: 18 });
     sfx("hurt");
+    if (attacker && attacker.alive && attacker.funAffix === "frost") {
+      const fa = MONSTER_AFFIX_POOL.pool.frost;
+      if (fa) {
+        this.playerSlow = { factor: fa.slowFactor, until: this.time + fa.slowDuration };
+        makeFloater(this.floaters, this.player.x, this.player.y - 44, t("enemy.frostSlow"), {
+          color: "#81d4fa",
+          size: 14,
+          life: 1.2,
+        });
+      }
+    }
     this.applySlowField();
     const thorn = this.player.stacks.thorn || 0;
     if (thorn > 0 && attacker && attacker.alive) {
@@ -1395,6 +1476,18 @@ export class DungeonScene {
   damageEnemyRecord(e, dmg, crit, fxLevel = 1, skillId = null) {
     if (!e.alive) return;
     this.markCombatAttack();
+    if (e.funAffix === "shield" && !e.shieldUsed) {
+      e.shieldUsed = true;
+      makeFloater(this.floaters, e.x, e.y - (e.radius ?? ENEMY_RADIUS), t("enemy.shieldBreak"), {
+        color: "#4fc3f7",
+        size: 15,
+        life: 1.2,
+      });
+      if (fxEnabled()) {
+        spawnBurst(this.particles, e.x, e.y, "#4fc3f7", fxParticleCount(10), { speedMax: 150, life: 0.4, rMax: 3 });
+      }
+      return;
+    }
     const reduce = e.affix && ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].damageReduce || 0 : 0;
     let final = reduce > 0 ? Math.max(1, dmg * (1 - reduce)) : dmg;
     if (e.shield > 0) final = Math.max(1, final * 0.2);
@@ -1423,8 +1516,12 @@ export class DungeonScene {
   }
 
   killRecord(e) {
+    if (e.chestMonster) {
+      this.killChestMonster(e);
+      return;
+    }
     onKill(this.skillHost(), e);
-    const enhanced = e.isBoss || !!e.affix;
+    const enhanced = e.isBoss || !!e.affix || !!e.funAffix;
     const n = fxEnabled() ? fxParticleCount(enhanced ? 24 : 8) : 6;
     spawnBurst(this.particles, e.x, e.y, enemyColor(e), n, { speedMax: 210, life: 0.5, rMax: 3.5 });
     sfx("kill");
@@ -1445,6 +1542,131 @@ export class DungeonScene {
           }
         }
       }
+    }
+    this.grantKillReward(e);
+  }
+
+  grantKillReward(e) {
+    let goldGain = GOLD_CONFIG.base;
+    if (e.affix || e.funAffix) goldGain += GOLD_CONFIG.eliteBonus;
+    if (e.giant) goldGain += GOLD_CONFIG.giantBonus;
+    this.gold += goldGain;
+    if (e.giant && !this.ach.firstGiant) this.unlockAchievement("firstGiant");
+    if (e.funAffix === "burn") {
+      const fz = MONSTER_AFFIX_POOL.pool.burn.fireZone;
+      if (fz) this.spawnPoisonPool(e.x, e.y, { radius: fz.radius, dps: fz.dps, life: fz.life }, "#ff7043");
+    }
+    this.onKillCombo();
+  }
+
+  onKillCombo() {
+    if (this.comboCount > 0 && this.time - this.comboLastKill > COMBO_CONFIG.window) {
+      this.comboCount = 0;
+      this.comboRewards = {};
+    }
+    this.comboCount += 1;
+    this.comboLastKill = this.time;
+    for (const th of COMBO_CONFIG.thresholds) {
+      if (this.comboCount >= th.count && !this.comboRewards[th.reward]) {
+        this.comboRewards[th.reward] = true;
+        this.applyComboReward(th);
+      }
+    }
+  }
+
+  applyComboReward(th) {
+    if (th.reward === "speed") {
+      this.comboSpeed = { mul: th.speedMul, until: this.time + th.duration };
+      this.light.notify(t("combo.speed"), { color: "#ffd54f" });
+    } else if (th.reward === "gold") {
+      this.gold += th.amount;
+      this.light.notify(t("combo.gold", { v: th.amount }), { color: "#ffd54f" });
+      if (fxEnabled()) {
+        spawnBurst(this.particles, this.player.x, this.player.y - 50, "#ffd54f", fxParticleCount(18), { speedMax: 130, life: 0.8, rMax: 3 });
+      }
+    } else if (th.reward === "bulletTime") {
+      this.bulletTime = { mul: th.enemySpeedMul, until: this.time + th.duration };
+      this.light.notify(t("combo.bulletTime"), { color: "#81d4fa" });
+    }
+  }
+
+  updateComboState(dt) {
+    if (this.comboCount > 0 && this.time - this.comboLastKill > COMBO_CONFIG.window) {
+      this.comboCount = 0;
+      this.comboRewards = {};
+    }
+  }
+
+  comboInfo() {
+    const remaining = this.comboCount > 0 ? Math.max(0, COMBO_CONFIG.window - (this.time - this.comboLastKill)) : 0;
+    return { count: this.comboCount, remaining };
+  }
+
+  comboSpeedMul() {
+    return this.time < this.comboSpeed.until ? this.comboSpeed.mul : 1;
+  }
+
+  bulletTimeMul() {
+    return this.time < this.bulletTime.until ? this.bulletTime.mul : 1;
+  }
+
+  atkSpeedBuffMul() {
+    return this.time < this.altarBuff.until ? this.altarBuff.mul : 1;
+  }
+
+  killChestMonster(e) {
+    e.alive = false;
+    const fr = this.campaign.floorRun;
+    if (fr) {
+      const i = fr.enemies.indexOf(e);
+      if (i >= 0) fr.enemies.splice(i, 1);
+    }
+    if (this.chestMonster === e) this.chestMonster = null;
+    const cfg = ROOM_EVENT_CONFIG.types.chestMonster;
+    const ups = addXp(this.player, cfg.xpBonus);
+    if (ups > 0) {
+      this.pendingLevels += ups;
+      const adv = this.skills.syncTalentLevel();
+      if (adv && adv.up) {
+        makeFloater(this.floaters, this.player.x, this.player.y - 70, t("skill.talentAdvance", { name: t(`skill.${adv.skillId}.name`), level: adv.level }), {
+          color: "#81d4fa",
+          size: 18,
+          life: 1.8,
+        });
+        if (this.game.announceTalentAdvance) this.game.announceTalentAdvance(adv);
+      }
+      this.checkTalentAchievement();
+    }
+    if (fxEnabled()) {
+      spawnBurst(this.particles, e.x, e.y, "#aed581", fxParticleCount(16), { speedMax: 180, life: 0.6, rMax: 3.5 });
+    }
+    sfx("kill");
+    this.light.notify(t("event.chestMonsterXp", { v: cfg.xpBonus }), { color: "#aed581" });
+    makeFloater(this.floaters, e.x, e.y - 30, t("event.chestMonsterXp", { v: cfg.xpBonus }), {
+      color: "#aed581",
+      size: 16,
+      life: 1.6,
+    });
+  }
+
+  unlockAchievement(id) {
+    if (this.ach[id]) return;
+    this.ach[id] = true;
+    const text = t(`ach.${id}`);
+    this.light.notify(text, { color: "#ffd54f", life: 3.2 });
+    makeFloater(this.floaters, this.player.x, this.player.y - 92, text, {
+      color: "#ffd54f",
+      size: 20,
+      life: 2.4,
+      vy: -12,
+    });
+    this.light.say(text);
+    sfx("levelup");
+  }
+
+  checkTalentAchievement() {
+    if (this.player.level >= ACHIEVEMENT_CONFIG.talentLevel && !this.ach.talentFifteen) {
+      this.unlockAchievement("talentFifteen");
     }
   }
 
@@ -1510,7 +1732,7 @@ export class DungeonScene {
       const def = w.def;
       const par = def.params;
       if (def.behavior === "aura") {
-        w.timer = (par.tick * p.stats.cdMul) / (p.stats.atkSpeedMul || 1);
+        w.timer = (par.tick * p.stats.cdMul) / ((p.stats.atkSpeedMul || 1) * this.atkSpeedBuffMul());
         const lvl = fxLevelOf(def);
         const tier = fxTier(lvl, false);
         const obstacles = this.obstacleRoom().obstacles || [];
@@ -1541,7 +1763,7 @@ export class DungeonScene {
       if (!target) continue;
       const windFx = this.skills.activeEffects.windwalker;
       const windMul = 1 / (1 + (windFx ? Math.min(p.windStacks || 0, windFx.maxStacks) * windFx.speedPerStack : 0) / 100);
-      w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul / (p.stats.atkSpeedMul || 1);
+      w.timer = ((par.cooldown || par.tick) * p.stats.cdMul) / (p.bloodRageSpeedMul || 1) * windMul / ((p.stats.atkSpeedMul || 1) * this.atkSpeedBuffMul());
       p.attackAnim = PLAYER_ART.attackTime;
       const magFx = this.skills.activeEffects.spareMagazine;
       if (magFx && this.combatRng() < magFx.chance) {
@@ -1978,6 +2200,7 @@ export class DungeonScene {
               });
               if (this.game.announceTalentAdvance) this.game.announceTalentAdvance(adv);
             }
+            this.checkTalentAchievement();
           }
         }
       } else if (d.kind === "skillCard") {
@@ -2320,6 +2543,7 @@ export class DungeonScene {
       this.pickupConfirm = null;
       this.chestField = new DropField();
       this.chestFloor = fr.floor;
+      this.chestRerollUsed = false;
       this.enemyShots = [];
       this.enemyPools = [];
       this.lastTheme = fr.room.theme || "grassland";
@@ -2399,6 +2623,12 @@ export class DungeonScene {
     }
     const rects = chestOptionLayout(this.chestCenter, opts.drops.length);
     const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+    const rrRect = this.chestRerollRect();
+    if (Input.pointer.clicked && pointInRect(rrRect, wp)) {
+      Input.pointer.clicked = false;
+      this.rerollChest();
+      return;
+    }
     let hover = -1;
     for (let i = 0; i < rects.length; i++) {
       if (pointInRect(rects[i], wp)) {
@@ -2423,6 +2653,351 @@ export class DungeonScene {
     if (!opts) return;
     for (const drop of opts.drops) this.chestField.collect(drop.id);
     this.chestOptions = null;
+  }
+
+  chestRerollRect() {
+    const w = 150;
+    const h = 30;
+    const top = this.chestCenter.y + CHEST_CONFIG.optionY + CHEST_CONFIG.optionH / 2 + 12;
+    return { x: this.chestCenter.x - w / 2, y: top, w, h };
+  }
+
+  canRerollChest() {
+    const fr = this.campaign.floorRun;
+    if (!fr || !this.chestOptions) return false;
+    if (fr.floor === CHEST_CONFIG.bossFloor) return false;
+    return !this.chestRerollUsed;
+  }
+
+  rerollChest() {
+    const fr = this.campaign.floorRun;
+    if (!fr) return;
+    if (fr.floor === CHEST_CONFIG.bossFloor) {
+      this.light.notify(t("chest.rerollBoss"), { color: "#ef9a9a" });
+      return;
+    }
+    if (this.chestRerollUsed) {
+      this.light.notify(t("chest.rerollUsed"), { color: "#ef9a9a" });
+      return;
+    }
+    const opts = this.chestOptions;
+    if (!opts) return;
+    this.chestRerollUsed = true;
+    for (const drop of opts.drops) this.chestField.collect(drop.id);
+    const floor = fr.floor;
+    const minRank = floor === CHEST_CONFIG.bossFloor ? CHEST_CONFIG.bossMinRank : CHEST_CONFIG.minRank;
+    const ids = rollChestEquipment(this.combatRng, floor, CHEST_CONFIG.optionCount, minRank, this.player.characterId);
+    const rects = chestOptionLayout(this.chestCenter, ids.length);
+    opts.drops = [];
+    for (let i = 0; i < ids.length; i++) {
+      const r = rects[i];
+      opts.drops.push(this.chestField.add({ kind: "equipment", equipmentId: ids[i], x: r.x + r.w / 2, y: r.y + r.h / 2 }));
+    }
+    opts.hoverIndex = -1;
+    this.light.notify(t("chest.rerolled"), { color: "#ffd54f" });
+    sfx("click");
+  }
+
+  selectBossTaunt(dragonId) {
+    const lines = t(`dragon.${dragonId}.tauntLines`);
+    if (!Array.isArray(lines) || lines.length === 0) {
+      this.pendingTaunt = null;
+      return;
+    }
+    let idx = Math.floor(this.combatRng() * lines.length);
+    if (DRAGON_TAUNT_CONFIG.noRepeat) {
+      const last = this.lastTauntIndex[dragonId];
+      if (last === idx) idx = (idx + 1) % lines.length;
+      this.lastTauntIndex[dragonId] = idx;
+    }
+    const dragon = DRAGON_CONFIG[dragonId] || DRAGON_CONFIG.ember;
+    this.pendingTaunt = { text: lines[idx], dragonId, color: dragon.colors.accent };
+  }
+
+  fireBossTaunt() {
+    const taunt = this.pendingTaunt;
+    this.pendingTaunt = null;
+    if (!taunt) return;
+    this.light.notify(taunt.text, { color: taunt.color, life: 3.4 });
+    const narration = this.light.pickFrom(t(`chat.dragon.${taunt.dragonId}`));
+    if (narration) this.light.say(narration);
+  }
+
+  checkFloorCleared() {
+    const fr = this.campaign.floorRun;
+    if (!fr || fr.state !== "cleared") return;
+    if (this.clearCheckedFloor === fr.floor) return;
+    this.clearCheckedFloor = fr.floor;
+    if (this.floorDamageTaken <= 0 && !this.ach.noDamageFloor) this.unlockAchievement("noDamageFloor");
+    if (fr.floor < fr.totalFloors && !this.roomEvent && !this.chestMonster) {
+      this.spawnRoomEvent(fr);
+    }
+  }
+
+  spawnRoomEvent(fr) {
+    const type = rollRoomEvent(this.combatRng);
+    const room = fr.room;
+    const f = room.floor;
+    const center = { x: f.x + f.w / 2, y: f.y + f.h / 2 };
+    let pt = null;
+    for (let i = 0; i < 24; i++) {
+      const cx = f.x + 70 + this.combatRng() * Math.max(1, f.w - 140);
+      const cy = f.y + 70 + this.combatRng() * Math.max(1, f.h - 140);
+      if (
+        isWalkable(room, cx, cy, this.player.radius, false) &&
+        dist2({ x: cx, y: cy }, this.player) > 130 * 130 &&
+        dist2({ x: cx, y: cy }, center) > 150 * 150
+      ) {
+        pt = { x: cx, y: cy };
+        break;
+      }
+    }
+    if (!pt) pt = { x: f.x + f.w / 2, y: f.y + f.h / 2 - 180 };
+    if (type === "chestMonster") {
+      const cfg = ROOM_EVENT_CONFIG.types.chestMonster;
+      const e = {
+        id: fr.nextEnemyId++,
+        x: pt.x,
+        y: pt.y,
+        hp: cfg.hp,
+        maxHp: cfg.hp,
+        speed: cfg.speed,
+        dmg: 0,
+        kind: "slime",
+        affix: null,
+        funAffix: null,
+        chestMonster: true,
+        alive: true,
+        radius: cfg.radius,
+      };
+      fr.enemies.push(e);
+      this.chestMonster = e;
+    } else {
+      this.roomEvent = { type, x: pt.x, y: pt.y, used: false };
+    }
+    this.light.notify(t("event.spawn"), { color: EVENT_META[type].color });
+    const narration = this.light.pickFrom(t(`chat.event.${type}`));
+    if (narration) this.light.say(narration);
+  }
+
+  updateRoomEventFlow(dt) {
+    const fr = this.campaign.floorRun;
+    if (!fr || fr.state !== "cleared") return;
+    const ev = this.roomEvent;
+    if (!ev || ev.used) return;
+    const rect = { x: ev.x - 28, y: ev.y - 26, w: 56, h: 52 };
+    const near = rectReach(rect, this.player.x, this.player.y, CHEST_CONFIG.reach);
+    const wp = this.screenToWorld(Input.pointer.x, Input.pointer.y);
+    const hit = rectReach(rect, wp.x, wp.y, 12);
+    const confirm = near ? InputChannels.confirm() : false;
+    if (confirm || (Input.pointer.clicked && hit)) {
+      Input.pointer.clicked = false;
+      this.interactRoomEvent(ev, fr);
+    }
+  }
+
+  interactRoomEvent(ev, fr) {
+    const cfg = ROOM_EVENT_CONFIG.types[ev.type];
+    if (ev.type === "merchant") {
+      if (this.gold < cfg.goldCost) {
+        this.light.notify(t("event.merchantNoGold", { v: cfg.goldCost }), { color: "#ef9a9a" });
+        return;
+      }
+      const bonus = this.manager.capBonus();
+      if (this.manager.slots.isFull(bonus)) {
+        this.light.notify(t("event.merchantFull"), { color: "#ef9a9a" });
+        return;
+      }
+      const ids = rollChestEquipment(this.combatRng, fr.floor, 1, CHEST_CONFIG.minRank, this.player.characterId);
+      const id = ids[0];
+      if (!id) return;
+      this.gold -= cfg.goldCost;
+      this.manager.slots.add(id, bonus);
+      this.manager.equip(id);
+      ev.used = true;
+      this.light.notify(t("event.merchantBought", { name: t(`equipment.${id}.name`) }), { color: "#c5e1a5" });
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("event.merchantBought", { name: t(`equipment.${id}.name`) }), {
+        color: "#c5e1a5",
+        size: 16,
+        life: 1.8,
+      });
+      sfx("click");
+      return;
+    }
+    if (ev.type === "altar") {
+      if (this.player.hp <= 0) {
+        this.light.notify(t("event.altarNoHp"), { color: "#ef9a9a" });
+        return;
+      }
+      const cost = this.player.hp * cfg.hpPercent;
+      this.player.applyDamage(cost);
+      this.floorDamageTaken += cost;
+      this.campaign.setPlayerHp(this.player.hp);
+      this.altarBuff = { mul: cfg.speedMul, until: this.time + cfg.duration };
+      ev.used = true;
+      this.light.notify(t("event.altarUsed"), { color: "#ef5350" });
+      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("floater.hurt", { v: Math.round(cost) }), {
+        color: "#ef5350",
+        size: 16,
+        life: 1.6,
+      });
+      sfx("hurt");
+    }
+  }
+
+  renderRoomEvents(ctx) {
+    const ev = this.roomEvent;
+    if (!ev || ev.used) return;
+    const x = this.camera.sx(ev.x);
+    const y = this.camera.sy(ev.y);
+    const meta = EVENT_META[ev.type];
+    if (ev.type === "merchant") {
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath();
+      ctx.ellipse(x, y + 18, 26, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#5d4037";
+      ctx.fillRect(x - 22, y - 14, 44, 30);
+      ctx.fillStyle = "#8d6e63";
+      ctx.beginPath();
+      ctx.moveTo(x - 26, y - 14);
+      ctx.lineTo(x, y - 30);
+      ctx.lineTo(x + 26, y - 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#ffd54f";
+      ctx.beginPath();
+      ctx.arc(x, y + 2, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (ev.type === "altar") {
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath();
+      ctx.ellipse(x, y + 16, 26, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#455a64";
+      ctx.fillRect(x - 20, y - 8, 40, 24);
+      ctx.fillStyle = "#37474f";
+      ctx.fillRect(x - 26, y - 16, 52, 10);
+      const pulse = 0.6 + 0.4 * Math.sin(this.time * 3);
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = "#ef5350";
+      ctx.beginPath();
+      ctx.arc(x, y - 22, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = meta.color;
+    ctx.font = `bold 13px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(t(meta.nameKey), x, y - 34);
+    const rect = { x: ev.x - 28, y: ev.y - 26, w: 56, h: 52 };
+    const near = rectReach(rect, this.player.x, this.player.y, CHEST_CONFIG.reach);
+    if (near) {
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `12px ${FONT}`;
+      ctx.fillText(t(`event.${ev.type}.prompt`), x, y + 34);
+    }
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+  }
+
+  renderChestMonster(ctx, e, cx, cy, r) {
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.85, r * 0.95, r * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const bob = Math.sin(this.time * 5 + (e.id || 0)) * 2;
+    const y = cy + bob;
+    ctx.fillStyle = "#6d4c41";
+    ctx.fillRect(cx - r, y - r * 0.4, r * 2, r * 1.1);
+    ctx.fillStyle = "#8d6e63";
+    ctx.fillRect(cx - r, y - r * 0.8, r * 2, r * 0.45);
+    ctx.fillStyle = "#ffd54f";
+    ctx.fillRect(cx - 3, y - r * 0.3, 6, r * 0.5);
+    ctx.strokeStyle = "#aed581";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - r, y - r * 0.8, r * 2, r * 1.5);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.4, y - r * 0.15, 3, 0, Math.PI * 2);
+    ctx.arc(cx + r * 0.4, y - r * 0.15, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#263238";
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.4, y - r * 0.15, 1.4, 0, Math.PI * 2);
+    ctx.arc(cx + r * 0.4, y - r * 0.15, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + i * (r * 0.35) - 3, y + r * 0.7);
+      ctx.lineTo(cx + i * (r * 0.35), y + r * 0.95);
+      ctx.lineTo(cx + i * (r * 0.35) + 3, y + r * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const bw = r * 2.2;
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(cx - bw / 2, y - r - 16, bw, 5);
+    ctx.fillStyle = "#aed581";
+    ctx.fillRect(cx - bw / 2, y - r - 16, bw * Math.max(0, e.hp / e.maxHp), 5);
+    ctx.fillStyle = "#aed581";
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(t("event.chestMonster.name"), cx, y - r - 20);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+  }
+
+  updateChatAmbient(dt) {
+    this.chatAmbientCd -= dt;
+    if (this.chatAmbientCd > 0) return;
+    this.chatAmbientCd = LIGHT_CONFIG.chat.ambientInterval;
+    const sources = [];
+    if (this.player.characterId) {
+      const self = t(`chat.self.${this.player.characterId}`);
+      if (Array.isArray(self)) sources.push(self);
+    }
+    if (this.player.characterId === "elf" && this.summons.length > 0) {
+      const s = t("chat.summon");
+      if (Array.isArray(s)) sources.push(s);
+    }
+    const mon = t("chat.monster");
+    if (Array.isArray(mon)) sources.push(mon);
+    const sys = t("chat.system");
+    if (Array.isArray(sys)) sources.push(sys);
+    if (this.campaign.state === "boss" && this.bossEntity) {
+      const d = t(`chat.dragon.${this.bossEntity.dragonId}`);
+      if (Array.isArray(d)) sources.push(d);
+    }
+    if (sources.length === 0) return;
+    const pool = sources[Math.floor(this.light.rng() * sources.length)];
+    const line = this.light.pickFrom(pool);
+    if (line) this.light.say(line);
+  }
+
+  nearestAffixDebug() {
+    const fr = this.campaign.floorRun;
+    const list = fr ? fr.enemies : this.bossMinions;
+    if (!list) return null;
+    let best = null;
+    let bd = 220 * 220;
+    for (const e of list) {
+      if (!e.alive || (!e.affix && !e.funAffix)) continue;
+      const d = dist2(e, this.player);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    if (!best) return null;
+    const parts = [];
+    if (best.affix) parts.push(t(`enemy.affix.${best.affix}.name`));
+    if (best.funAffix) parts.push(t(`enemy.funAffix.${best.funAffix}.name`));
+    if (best.chestMonster) parts.push(t("event.chestMonster.name"));
+    return parts.length ? parts.join("+") : null;
   }
 
   clearChestFlow() {
@@ -2600,6 +3175,37 @@ export class DungeonScene {
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
       }
+      {
+        const rr = this.chestRerollRect();
+        const sx = this.camera.sx(rr.x);
+        const sy = this.camera.sy(rr.y);
+        const can = this.canRerollChest();
+        const hovered =
+          can &&
+          Input.pointer.x >= sx &&
+          Input.pointer.x <= sx + rr.w &&
+          Input.pointer.y >= sy &&
+          Input.pointer.y <= sy + rr.h;
+        ctx.fillStyle = can ? (hovered ? "rgba(40,52,70,0.95)" : "rgba(20,26,36,0.9)") : "rgba(20,26,36,0.5)";
+        ctx.fillRect(sx, sy, rr.w, rr.h);
+        ctx.strokeStyle = can ? (hovered ? "#ffd54f" : "#607d8b") : "#455a64";
+        ctx.lineWidth = can ? 2 : 1;
+        ctx.strokeRect(sx, sy, rr.w, rr.h);
+        ctx.fillStyle = can ? "#ffd54f" : "#78909c";
+        ctx.font = `13px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const fr = this.campaign.floorRun;
+        const label =
+          fr && fr.floor === CHEST_CONFIG.bossFloor
+            ? t("chest.rerollBoss")
+            : this.chestRerollUsed
+              ? t("chest.rerollUsed")
+              : t("chest.reroll", { n: CHEST_REROLL_CONFIG.perFloor });
+        ctx.fillText(label, sx + rr.w / 2, sy + rr.h / 2, rr.w - 12);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
       if (this.chestOptions.hoverIndex !== -1) {
         const data = buildTooltipData(
           this.manager,
@@ -2649,9 +3255,11 @@ export class DungeonScene {
     drawFloaters(ctx, this.floaters, this.camera);
     this.renderLabels(ctx);
     this.renderChest(ctx);
+    this.renderRoomEvents(ctx);
     this.renderEquipmentUi(ctx);
     this.drawBondAnnounce(ctx);
     this.drawBondScreenFx(ctx);
+    this.light.draw(ctx);
     this.camera.x -= sh.x;
     this.camera.y -= sh.y;
   }
@@ -3054,6 +3662,10 @@ export class DungeonScene {
       const r = (e.radius ?? ENEMY_RADIUS) * (winding ? 1 + 0.18 * prog : 1);
       const cx = this.camera.sx(e.x);
       const cy = this.camera.sy(e.y);
+      if (e.chestMonster) {
+        this.renderChestMonster(ctx, e, cx, cy, r);
+        continue;
+      }
       this.drawMonster(ctx, e, cx, cy, r);
       if (e.hitFlash > 0) {
         ctx.globalAlpha = Math.min(0.75, (e.hitFlash / 0.14) * 0.75);
@@ -3105,6 +3717,23 @@ export class DungeonScene {
         ctx.fillText(t(`enemy.affix.${e.affix}.name`), cx, cy - r - 6);
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
+      }
+      if (e.funAffix) {
+        const fa = MONSTER_AFFIX_POOL.pool[e.funAffix];
+        if (fa) {
+          ctx.strokeStyle = fa.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r + 7, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = fa.color;
+          ctx.font = `11px ${FONT}`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(t(fa.nameKey), cx, cy - r - (e.affix ? 18 : 6));
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+        }
       }
       if (winding && fxEnabled()) {
         const elite = !!e.affix;

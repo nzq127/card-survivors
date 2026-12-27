@@ -547,6 +547,10 @@ export class Game {
     );
     const ci = this.dungeonMode && this.scene ? this.scene.combatInfo() : this.combatInfo();
     ctx.fillText(`combat ${ci.active ? "Y" : "N"} window ${ci.remaining.toFixed(1)}s`, 16, 652);
+    if (this.dungeonMode && this.scene) {
+      const affixInfo = this.scene.nearestAffixDebug();
+      ctx.fillText(`affix ${affixInfo || "-"}`, 16, 684);
+    }
     if (this.lastEquipAttempt) {
       ctx.fillText(
         `equip try slot ${this.lastEquipAttempt.slot} reason ${this.lastEquipAttempt.reason ?? "-"}`,

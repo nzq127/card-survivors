@@ -1,6 +1,7 @@
 import {
   FLOOR_CONFIG,
   ELITE_AFFIXES,
+  MONSTER_AFFIX_POOL,
   SKILL_DROP_CONFIG,
   THEME_MONSTERS,
   monsterDef,
@@ -12,6 +13,7 @@ import {
   ENEMY_RADIUS,
 } from "../config.js";
 import { t } from "../data/zh-CN.js";
+import { rollFunAffix } from "./events.js";
 import { generateRoom } from "./room.js";
 import { WaveController } from "./waves.js";
 import { DoorController } from "./door.js";
@@ -148,6 +150,14 @@ export class FloorRun {
     return unlocked[Math.floor(this.rng() * unlocked.length)][0];
   }
 
+  rollFunAffixStat() {
+    if (this.floor < MONSTER_AFFIX_POOL.unlockFloor) return { funAffix: null, speedMul: 1 };
+    if (this.rng() >= MONSTER_AFFIX_POOL.chance) return { funAffix: null, speedMul: 1 };
+    const id = rollFunAffix(this.rng);
+    const def = MONSTER_AFFIX_POOL.pool[id];
+    return { funAffix: id, speedMul: def && def.speedMul ? def.speedMul : 1 };
+  }
+
   spawnWaveEnemies() {
     const eff = this.branchEffects;
     const floorMul = FLOOR_ENEMY_CONFIG.floors[this.floor] || FLOOR_ENEMY_CONFIG.floors[1];
@@ -175,6 +185,8 @@ export class FloorRun {
           }
         }
       }
+      const fun = this.rollFunAffixStat();
+      speed *= fun.speedMul;
       this.enemies.push({
         id: this.nextEnemyId++,
         x: pt.x,
@@ -185,6 +197,7 @@ export class FloorRun {
         dmg,
         kind,
         affix,
+        funAffix: fun.funAffix,
         alive: true,
       });
     }
@@ -216,6 +229,8 @@ export class FloorRun {
           if (a.dmgMul) dmg *= a.dmgMul;
         }
       }
+      const fun = this.rollFunAffixStat();
+      speed *= fun.speedMul;
       this.enemies.push({
         id: this.nextEnemyId++,
         x: pt.x,
@@ -226,6 +241,7 @@ export class FloorRun {
         dmg,
         kind,
         affix,
+        funAffix: fun.funAffix,
         giant: true,
         giantSkill: GIANT_CONFIG.skillByKind[kind] || "chargeSmash",
         sizeMul,
@@ -258,6 +274,26 @@ export class FloorRun {
           dmg: e.dmg,
           kind: affixDef.splitType || "crawler",
           affix: null,
+          alive: true,
+        });
+        this.waves.addExtra(1);
+      }
+    }
+    const funDef = e.funAffix ? MONSTER_AFFIX_POOL.pool[e.funAffix] : null;
+    if (funDef && funDef.splitCount > 0) {
+      for (let i = 0; i < funDef.splitCount; i++) {
+        const chp = (e.maxHp || e.hp) * (funDef.splitHpMul || 0.3);
+        this.enemies.push({
+          id: this.nextEnemyId++,
+          x: e.x + (this.rng() * 2 - 1) * 24,
+          y: e.y + (this.rng() * 2 - 1) * 24,
+          hp: chp,
+          maxHp: chp,
+          speed: e.speed * (funDef.splitSpeedMul || 1),
+          dmg: e.dmg,
+          kind: funDef.splitType || "bug",
+          affix: null,
+          funAffix: null,
           alive: true,
         });
         this.waves.addExtra(1);

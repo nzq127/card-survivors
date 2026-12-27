@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, HP_FEEDBACK, HIT_FEEDBACK } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, HP_FEEDBACK, HIT_FEEDBACK, COMBO_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { drawSkillBar } from "./skill-ui.js";
@@ -87,6 +87,23 @@ export function drawHud(ctx, game) {
     VIEW_W - 24,
     42
   );
+
+  if (game.dungeonMode && game.scene) {
+    ctx.font = `13px ${FONT}`;
+    ctx.fillStyle = "#ffd54f";
+    ctx.fillText(t("hud.gold", { v: game.scene.gold }), VIEW_W - 24, 64);
+    const ci = game.scene.comboInfo();
+    if (ci.count > 0) {
+      ctx.fillStyle = "#ff7043";
+      ctx.font = `bold 15px ${FONT}`;
+      ctx.fillText(t("hud.combo", { n: ci.count }), VIEW_W - 24, 88);
+      const barW = 110;
+      ctx.fillStyle = "rgba(38,50,56,0.8)";
+      ctx.fillRect(VIEW_W - 24 - barW, 108, barW, 5);
+      ctx.fillStyle = "#ff7043";
+      ctx.fillRect(VIEW_W - 24 - barW, 108, barW * Math.min(1, ci.remaining / COMBO_CONFIG.window), 5);
+    }
+  }
 
   drawSkillBar(ctx, game.skills, {
     hoverIndex: game.skillHoverIndex,

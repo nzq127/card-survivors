@@ -782,4 +782,49 @@ export const CHARACTER_SKILL_CONFIG = {
   },
 };
 
+export const ROOM_EVENT_CONFIG = {
+  types: {
+    merchant: { weight: 1, goldCost: 30 },
+    altar: { weight: 1, hpPercent: 0.1, speedMul: 1.35, duration: 6 },
+    chestMonster: { weight: 1, xpBonus: 40, hp: 70, speed: 52, radius: 17 },
+  },
+};
+
+export const MONSTER_AFFIX_POOL = {
+  chance: 0.16,
+  unlockFloor: 2,
+  pool: {
+    swift: { nameKey: "enemy.funAffix.swift.name", color: "#ffd54f", weight: 3, speedMul: 1.3 },
+    shield: { nameKey: "enemy.funAffix.shield.name", color: "#4fc3f7", weight: 2 },
+    split: { nameKey: "enemy.funAffix.split.name", color: "#aed581", weight: 2, splitCount: 2, splitHpMul: 0.3, splitSpeedMul: 1.15, splitType: "bug" },
+    burn: { nameKey: "enemy.funAffix.burn.name", color: "#ff7043", weight: 2, fireZone: { radius: 46, dps: 5, life: 3.5 } },
+    frost: { nameKey: "enemy.funAffix.frost.name", color: "#81d4fa", weight: 3, slowFactor: 0.55, slowDuration: 1.6 },
+  },
+};
+
+export const COMBO_CONFIG = {
+  window: 3,
+  thresholds: [
+    { count: 10, reward: "speed", speedMul: 1.12, duration: 4 },
+    { count: 25, reward: "gold", amount: 25 },
+    { count: 50, reward: "bulletTime", duration: 3, enemySpeedMul: 0.5 },
+  ],
+};
+
+export const ACHIEVEMENT_CONFIG = {
+  bondFourCount: 4,
+  talentLevel: 15,
+};
+
+export const GOLD_CONFIG = { base: 2, eliteBonus: 3, giantBonus: 8 };
+
+export const CHEST_REROLL_CONFIG = { perFloor: 1 };
+
+export const LIGHT_CONFIG = {
+  notify: { maxVisible: 2, queueCap: 5, barLife: 2.6, barW: 360, barH: 24, barY0: 100, barGap: 6 },
+  chat: { x: 16, w: 172, lineH: 18, maxLines: 5, padY: 8, iconSize: 30, ambientInterval: 9, noRepeatWindow: 6 },
+};
+
+export const DRAGON_TAUNT_CONFIG = { noRepeat: true };
+
 export const FONT = '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
