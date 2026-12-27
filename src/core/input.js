@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H } from "../config.js";
+import { VIEW_W, VIEW_H, TOUCH_CONFIG } from "../config.js";
 
 const keys = new Set();
 let confirmFlag = false;
@@ -7,22 +7,33 @@ let digitFlag = 0;
 let equipSelectFlag = 0;
 let skillRemoveFlag = false;
 let skillPanelFlag = false;
+let equipPanelFlag = false;
 let debugUpgradeFlag = false;
 
 export const Input = {
   move: { x: 0, y: 0 },
   pointer: { x: 0, y: 0, clicked: false, down: false, rightClicked: false },
-  touch: { joystick: null },
+  touch: { joystick: null, drag: null, operateArmed: false },
   touchActive: false,
+  safeInsets: { left: 0, right: 0, top: 0, bottom: 0 },
   muted: false,
   debugMove: false,
   wheelDelta: 0,
-  touchButtonRects: {
-    confirm: { x: VIEW_W - 170, y: VIEW_H - 100, w: 150, h: 64 },
-    cancel: { x: VIEW_W - 335, y: VIEW_H - 100, w: 150, h: 64 },
-  },
+  touchButtonRects: {},
   toLogical(x, y) {
     return { x, y };
+  },
+
+  applySafeInsets(insets) {
+    const i = { left: 0, right: 0, top: 0, bottom: 0, ...(insets || {}) };
+    this.safeInsets = i;
+    this.touchButtonRects = {
+      confirm: { x: VIEW_W - 170 - i.right, y: VIEW_H - 100 - i.bottom, w: 150, h: 64 },
+      cancel: { x: VIEW_W - 335 - i.right, y: VIEW_H - 100 - i.bottom, w: 150, h: 64 },
+      operate: { x: VIEW_W - 170 - i.right, y: VIEW_H - 178 - i.bottom, w: 150, h: 64 },
+      skillPanel: { x: VIEW_W - 148 - i.right, y: 182 + i.top, w: 124, h: 44 },
+      pause: { x: VIEW_W - 148 - i.right, y: 234 + i.top, w: 124, h: 44 },
+    };
   },
 
   handleKeyDown(code) {
@@ -69,6 +80,9 @@ export const Input = {
     if (code === "KeyK") {
       skillPanelFlag = true;
     }
+    if (code === "KeyB") {
+      equipPanelFlag = true;
+    }
     return false;
   },
 
@@ -92,6 +106,18 @@ export const Input = {
       return true;
     }
     if (name === "cancel") {
+      cancelFlag = true;
+      return true;
+    }
+    if (name === "operate") {
+      this.touch.operateArmed = !this.touch.operateArmed;
+      return true;
+    }
+    if (name === "skillPanel") {
+      skillPanelFlag = true;
+      return true;
+    }
+    if (name === "pause") {
       cancelFlag = true;
       return true;
     }
@@ -148,36 +174,93 @@ export const Input = {
         if (this.handleTouchButton(p.x, p.y)) continue;
         if (touch.clientX < window.innerWidth / 2 && !this.touch.joystick) {
           this.touch.joystick = { id: touch.identifier, ox: touch.clientX, oy: touch.clientY, x: touch.clientX, y: touch.clientY };
-        } else {
+        } else if (!this.touch.drag) {
+          this.touch.drag = {
+            id: touch.identifier,
+            x: p.x,
+            y: p.y,
+            startX: p.x,
+            startY: p.y,
+            held: 0,
+            moved: false,
+            fired: false,
+            consumed: false,
+          };
           this.pointer.x = p.x;
           this.pointer.y = p.y;
-          this.pointer.clicked = true;
         }
       }
       e.preventDefault();
     };
     const move = (e) => {
       const js = this.touch.joystick;
-      if (!js) return;
-      for (const touch of e.changedTouches) {
-        if (touch.identifier === js.id) {
-          js.x = touch.clientX;
-          js.y = touch.clientY;
+      if (js) {
+        for (const touch of e.changedTouches) {
+          if (touch.identifier === js.id) {
+            js.x = touch.clientX;
+            js.y = touch.clientY;
+          }
+        }
+      }
+      const d = this.touch.drag;
+      if (d) {
+        for (const touch of e.changedTouches) {
+          if (touch.identifier === d.id) {
+            const p = this.toLogical(touch.clientX, touch.clientY);
+            d.x = p.x;
+            d.y = p.y;
+            if (Math.hypot(p.x - d.startX, p.y - d.startY) > TOUCH_CONFIG.dragThreshold) d.moved = true;
+          }
         }
       }
       e.preventDefault();
     };
     const end = (e) => {
       const js = this.touch.joystick;
-      if (!js) return;
-      for (const touch of e.changedTouches) {
-        if (touch.identifier === js.id) this.touch.joystick = null;
+      if (js) {
+        for (const touch of e.changedTouches) {
+          if (touch.identifier === js.id) this.touch.joystick = null;
+        }
+      }
+      const d = this.touch.drag;
+      if (d) {
+        for (const touch of e.changedTouches) {
+          if (touch.identifier === d.id) this.finishDrag(d.id);
+        }
       }
     };
     canvas.addEventListener("touchstart", start, { passive: false });
     canvas.addEventListener("touchmove", move, { passive: false });
     canvas.addEventListener("touchend", end);
     canvas.addEventListener("touchcancel", end);
+  },
+
+  finishDrag(id) {
+    const d = this.touch.drag;
+    if (!d || (id !== undefined && d.id !== id)) return;
+    if (!d.moved && !d.fired && !d.consumed) {
+      this.pointer.x = d.x;
+      this.pointer.y = d.y;
+      if (this.touch.operateArmed) {
+        this.touch.operateArmed = false;
+        this.pointer.rightClicked = true;
+      } else {
+        this.pointer.clicked = true;
+      }
+    }
+    this.touch.drag = null;
+  },
+
+  updateTouch(dt) {
+    const d = this.touch.drag;
+    if (!d || d.moved || d.fired || d.consumed) return;
+    d.held += dt;
+    if (d.held * 1000 >= TOUCH_CONFIG.longPressMs) {
+      this.pointer.x = d.x;
+      this.pointer.y = d.y;
+      this.pointer.rightClicked = true;
+      d.fired = true;
+    }
   },
 
   updateMove() {
@@ -192,8 +275,8 @@ export const Input = {
       const dx = js.x - js.ox;
       const dy = js.y - js.oy;
       const d = Math.hypot(dx, dy);
-      if (d > 8) {
-        const m = Math.min(1, d / 60);
+      if (d > TOUCH_CONFIG.joystickDeadZone) {
+        const m = Math.min(1, d / TOUCH_CONFIG.joystickRange);
         x = (dx / d) * m;
         y = (dy / d) * m;
       }
@@ -257,6 +340,12 @@ export const Input = {
     return v;
   },
 
+  consumeEquipPanel() {
+    const v = equipPanelFlag;
+    equipPanelFlag = false;
+    return v;
+  },
+
   consumeDebugUpgrade() {
     const v = debugUpgradeFlag;
     debugUpgradeFlag = false;
@@ -276,8 +365,11 @@ export const Input = {
     equipSelectFlag = 0;
     skillRemoveFlag = false;
     skillPanelFlag = false;
+    equipPanelFlag = false;
   },
 };
+
+Input.applySafeInsets(null);
 
 export const InputChannels = {
   move() {

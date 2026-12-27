@@ -1,7 +1,8 @@
-import { FX_CONFIG } from "../config.js";
+import { FX_CONFIG, TOUCH_CONFIG } from "../config.js";
 import { spawnBurst } from "../entities/particles.js";
 import { makeFloater } from "../entities/floater.js";
 import { t } from "../data/zh-CN.js";
+import { Input } from "../core/input.js";
 
 let fpsEma = 60;
 let warnedFx = false;
@@ -22,7 +23,8 @@ export function warnFxOnce() {
 
 export function pushEffectBounded(list, effect, cap) {
   try {
-    if (list.length >= cap) list.shift();
+    const limit = Input.touchActive ? Math.min(cap, TOUCH_CONFIG.touchFx.effectsCap) : cap;
+    if (list.length >= limit) list.shift();
     list.push(effect);
   } catch {
     warnFxOnce();
@@ -112,7 +114,7 @@ export function drawChainSeg(ctx, e, cam) {
 }
 
 export function fxParticleCount(base) {
-  const scale = FX_CONFIG.particleScale[fxQuality()] ?? 1;
+  const scale = (FX_CONFIG.particleScale[fxQuality()] ?? 1) * (Input.touchActive ? TOUCH_CONFIG.touchFx.particleScale : 1);
   return Math.max(1, Math.round(base * scale));
 }
 
@@ -164,7 +166,7 @@ export function spawnBurstFx(particles, x, y, tier) {
 export function applyShake(game, tier) {
   if (!game || !tier || !(tier.shake > 0) || !fxShakeEnabled()) return;
   game.shake = FX_CONFIG.shakeTime;
-  game.shakeMag = tier.shake;
+  game.shakeMag = tier.shake * (Input.touchActive ? TOUCH_CONFIG.touchFx.shakeScale : 1);
 }
 
 export function applyHitStop(game, tier) {

@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG, ROOM_EVENT_CONFIG, MONSTER_AFFIX_POOL, COMBO_CONFIG, ACHIEVEMENT_CONFIG, GOLD_CONFIG, CHEST_REROLL_CONFIG, LIGHT_CONFIG, DRAGON_TAUNT_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG, ROOM_EVENT_CONFIG, MONSTER_AFFIX_POOL, COMBO_CONFIG, ACHIEVEMENT_CONFIG, GOLD_CONFIG, CHEST_REROLL_CONFIG, LIGHT_CONFIG, DRAGON_TAUNT_CONFIG, MERCHANT_SHOP_CONFIG } from "../config.js";
 import { LightFx } from "../systems/lightfx.js";
 import { rollRoomEvent, EVENT_META } from "./events.js";
 import { addXp } from "../systems/xp.js";
@@ -28,6 +28,8 @@ import {
   drawPickupConfirm,
   routePickupConfirm,
   chestOptionLayout,
+  shopPanelLayout,
+  drawShopPanel,
 } from "../ui/equipment-ui.js";
 import { updateProjectile, drawProjectiles } from "../entities/projectile.js";
 import { updateGem } from "../entities/gem.js";
@@ -175,6 +177,7 @@ export class DungeonScene {
     this.replaceConfirm = null;
     this.pickupConfirm = null;
     this.skillEquipPrompt = null;
+    this.shop = null;
     this.chest = null;
     this.chestOptions = null;
     this.chestField = new DropField();
@@ -237,6 +240,7 @@ export class DungeonScene {
     this.floorDamageTaken = 0;
     this.clearCheckedFloor = -1;
     this.roomEvent = null;
+    this.shop = null;
     this.chestMonster = null;
     this.chestRerollUsed = false;
     this.pendingTaunt = null;
@@ -776,6 +780,7 @@ export class DungeonScene {
       this.updateEffects(dt);
       return;
     }
+    this.updateShop();
     this.time += dt;
     this.updateCombatState(dt);
     if (Input.pointer.clicked && this.light.chatToggleHit(Input.pointer.x, Input.pointer.y)) {
@@ -809,6 +814,7 @@ export class DungeonScene {
         this.floorDamageTaken = 0;
         this.clearCheckedFloor = -1;
         this.roomEvent = null;
+        this.shop = null;
         this.chestMonster = null;
         this.chestRerollUsed = false;
         this.comboCount = 0;
@@ -2404,6 +2410,10 @@ export class DungeonScene {
 
   updateUi() {
     if (this.replacePanel || this.pickupConfirm) return;
+    if (this.shop) {
+      this.hoverIndex = -1;
+      return;
+    }
     const rects = equipBarRects(this.manager.capBonus());
     const items = this.manager.slots.items;
     const slot = hitEquipSlot(rects, Input.pointer);
@@ -2490,22 +2500,25 @@ export class DungeonScene {
     const panel = this.replacePanel;
     if (!panel) return;
     const field = panel.field;
-    const drop = field.find(panel.dropId);
+    const drop = field ? field.find(panel.dropId) : null;
     const oldId = this.manager.slots.items[slotIndex];
     const newId = panel.equipmentId;
-    field.collect(panel.dropId);
+    if (field) field.collect(panel.dropId);
+    if (panel.shop) this.gold -= panel.price || 0;
     this.manager.swapEquipment(slotIndex, newId);
     const ox = drop ? drop.x : this.player.x;
     const oy = drop ? drop.y : this.player.y;
     const ground = this.campaign.floorRun && this.campaign.floorRun.drops ? this.campaign.floorRun.drops : field;
-    ground.add({ kind: "equipment", equipmentId: oldId, x: ox, y: oy, cd: 5 });
+    if (ground) ground.add({ kind: "equipment", equipmentId: oldId, x: ox, y: oy, cd: 5 });
     this.replacePanel = null;
     this.replaceConfirm = null;
     makeFloater(
       this.floaters,
       this.player.x,
       this.player.y - 50,
-      t("equipment.replaced", { name: t(`equipment.${newId}.name`) }),
+      panel.shop
+        ? t("event.merchantBought", { name: t(`equipment.${newId}.name`) })
+        : t("equipment.replaced", { name: t(`equipment.${newId}.name`) }),
       { color: "#c5e1a5", size: 16, life: 1.6 }
     );
   }
@@ -2515,11 +2528,17 @@ export class DungeonScene {
     if (panel && panel.field) panel.field.collect(panel.dropId);
     this.replacePanel = null;
     this.replaceConfirm = null;
-    makeFloater(this.floaters, this.player.x, this.player.y - 50, t("equipment.abandoned"), {
-      color: "#b0bec5",
-      size: 16,
-      life: 1.4,
-    });
+    makeFloater(
+      this.floaters,
+      this.player.x,
+      this.player.y - 50,
+      panel && panel.shop ? t("event.shopAbandoned") : t("equipment.abandoned"),
+      {
+        color: "#b0bec5",
+        size: 16,
+        life: 1.4,
+      }
+    );
   }
 
   roleBlockFor(equipmentId) {
@@ -2781,6 +2800,7 @@ export class DungeonScene {
   }
 
   updateRoomEventFlow(dt) {
+    if (this.shop) return;
     const fr = this.campaign.floorRun;
     if (!fr || fr.state !== "cleared") return;
     const ev = this.roomEvent;
@@ -2799,29 +2819,7 @@ export class DungeonScene {
   interactRoomEvent(ev, fr) {
     const cfg = ROOM_EVENT_CONFIG.types[ev.type];
     if (ev.type === "merchant") {
-      if (this.gold < cfg.goldCost) {
-        this.light.notify(t("event.merchantNoGold", { v: cfg.goldCost }), { color: "#ef9a9a" });
-        return;
-      }
-      const bonus = this.manager.capBonus();
-      if (this.manager.slots.isFull(bonus)) {
-        this.light.notify(t("event.merchantFull"), { color: "#ef9a9a" });
-        return;
-      }
-      const ids = rollChestEquipment(this.combatRng, fr.floor, 1, CHEST_CONFIG.minRank, this.player.characterId);
-      const id = ids[0];
-      if (!id) return;
-      this.gold -= cfg.goldCost;
-      this.manager.slots.add(id, bonus);
-      this.manager.equip(id);
-      ev.used = true;
-      this.light.notify(t("event.merchantBought", { name: t(`equipment.${id}.name`) }), { color: "#c5e1a5" });
-      makeFloater(this.floaters, this.player.x, this.player.y - 50, t("event.merchantBought", { name: t(`equipment.${id}.name`) }), {
-        color: "#c5e1a5",
-        size: 16,
-        life: 1.8,
-      });
-      sfx("click");
+      this.openShop(fr);
       return;
     }
     if (ev.type === "altar") {
@@ -2843,6 +2841,96 @@ export class DungeonScene {
       });
       sfx("hurt");
     }
+  }
+
+  openShop(fr) {
+    const cfg = MERCHANT_SHOP_CONFIG;
+    const count = cfg.minItems + Math.floor(this.combatRng() * (cfg.maxItems - cfg.minItems + 1));
+    const ids = rollChestEquipment(this.combatRng, fr.floor, count, cfg.minRank, this.player.characterId);
+    this.shop = {
+      items: ids.map((id) => {
+        const eq = equipmentById(id);
+        const quality = eq ? eq.quality : "common";
+        return { id, price: cfg.priceByQuality[quality] ?? cfg.priceByQuality.common, sold: false };
+      }),
+      hoverIndex: -1,
+    };
+    sfx("click");
+  }
+
+  closeShop() {
+    this.shop = null;
+    const ev = this.roomEvent;
+    if (ev && ev.type === "merchant") ev.used = true;
+  }
+
+  updateShop() {
+    if (!this.shop) return;
+    const layout = shopPanelLayout(this.shop.items.length);
+    let hover = -1;
+    for (let i = 0; i < layout.items.length; i++) {
+      if (pointInRect(layout.items[i], Input.pointer)) {
+        hover = i;
+        break;
+      }
+    }
+    this.shop.hoverIndex = hover;
+    if (Input.consumeCancel()) {
+      this.closeShop();
+      return;
+    }
+    if (Input.pointer.clicked) {
+      Input.pointer.clicked = false;
+      if (hover >= 0) {
+        const item = this.shop.items[hover];
+        if (Input.touchActive && this.game && typeof this.game.openTouchCard === "function") {
+          this.game.openTouchCard({ kind: "shop", index: hover, equipmentId: item.id, price: item.price });
+        } else {
+          this.buyShopItem(hover);
+        }
+      } else if (!pointInRect(layout.box, Input.pointer)) this.closeShop();
+    }
+  }
+
+  buyShopItem(index) {
+    const shop = this.shop;
+    if (!shop) return;
+    const item = shop.items[index];
+    if (!item || item.sold) return;
+    if (this.gold < item.price) {
+      this.light.notify(t("event.merchantNoGold", { v: item.price }), { color: "#ef9a9a" });
+      return;
+    }
+    const bonus = this.manager.capBonus();
+    if (this.manager.slots.isFull(bonus)) {
+      this.closeShop();
+      this.replacePanel = { dropId: null, equipmentId: item.id, field: null, shop: true, price: item.price };
+      this.replaceConfirm = null;
+      makeFloater(this.floaters, this.player.x, this.player.y - 46, t("equipment.fullReplaceHint"), {
+        color: "#ffb300",
+        size: 16,
+        life: 1.6,
+      });
+      return;
+    }
+    this.gold -= item.price;
+    item.sold = true;
+    shop.items.splice(index, 1);
+    this.manager.slots.add(item.id, bonus);
+    this.manager.equip(item.id);
+    const name = t(`equipment.${item.id}.name`);
+    this.light.notify(t("event.merchantBought", { name }), { color: "#c5e1a5" });
+    makeFloater(this.floaters, this.player.x, this.player.y - 50, t("event.merchantBought", { name }), {
+      color: "#c5e1a5",
+      size: 16,
+      life: 1.8,
+    });
+    sfx("click");
+  }
+
+  renderShop(ctx) {
+    if (!this.shop) return;
+    drawShopPanel(ctx, this.manager, this.shop, this.gold);
   }
 
   renderRoomEvents(ctx) {
@@ -3257,6 +3345,7 @@ export class DungeonScene {
     this.renderChest(ctx);
     this.renderRoomEvents(ctx);
     this.renderEquipmentUi(ctx);
+    this.renderShop(ctx);
     this.drawBondAnnounce(ctx);
     this.drawBondScreenFx(ctx);
     this.light.draw(ctx);

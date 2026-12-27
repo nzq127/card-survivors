@@ -485,7 +485,7 @@ export function drawReplacePanel(ctx, manager, panel, ui) {
   ctx.textBaseline = "top";
   ctx.fillStyle = "#90a4ae";
   ctx.font = `15px ${FONT}`;
-  ctx.fillText(t("equipment.pendingTitle"), layout.pending.x, layout.pending.y);
+  ctx.fillText(t(panel.shop ? "event.shopPending" : "equipment.pendingTitle"), layout.pending.x, layout.pending.y);
   const pendingData = buildTooltipData(manager, panel.equipmentId);
   if (pendingData) {
     drawEquipmentDetails(ctx, pendingData, layout.pending.x, layout.pending.y + 26, layout.pending.w);
@@ -555,7 +555,7 @@ export function drawReplacePanel(ctx, manager, panel, ui) {
     }
   }
 
-  drawConfirmButton(ctx, layout.abandon, t("equipment.abandonButton"), "#ef5350");
+  drawConfirmButton(ctx, layout.abandon, t(panel.shop ? "event.shopAbandon" : "equipment.abandonButton"), "#ef5350");
   if (ui.confirm) drawReplaceConfirm(ctx, ui.confirm);
 }
 
@@ -581,4 +581,274 @@ export function routeReplaceConfirm(input) {
     if (inRect(confirmRects.no, input.pointer)) return "cancel";
   }
   return null;
+}
+
+export function equipPanelLayout(manager) {
+  const box = { x: VIEW_W / 2 - 350, y: 70, w: 700, h: 560 };
+  const closeBtn = { x: box.x + box.w - 76, y: box.y + 14, w: 60, h: 30 };
+  const cap = manager.slots.cap + Math.max(0, Math.floor(manager.capBonus()));
+  const cols = 3;
+  const cellW = 208;
+  const cellH = 66;
+  const gapX = 14;
+  const gapY = 12;
+  const gridX = box.x + 30;
+  const gridY = box.y + 96;
+  const items = [];
+  for (let i = 0; i < cap; i++) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    items.push({ x: gridX + col * (cellW + gapX), y: gridY + row * (cellH + gapY), w: cellW, h: cellH });
+  }
+  const rows = Math.ceil(cap / cols);
+  const bondY = gridY + rows * (cellH + gapY) + 16;
+  return { box, closeBtn, items, cap, bondY };
+}
+
+export function hitEquipPanelItem(layout, p) {
+  for (let i = 0; i < layout.items.length; i++) {
+    if (inRect(layout.items[i], p)) return i;
+  }
+  return -1;
+}
+
+export function drawEquipPanel(ctx, manager, ui) {
+  const layout = equipPanelLayout(manager);
+  ctx.fillStyle = "rgba(0,0,0,0.72)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = "#1c2330";
+  ctx.fillRect(layout.box.x, layout.box.y, layout.box.w, layout.box.h);
+  ctx.strokeStyle = "#546e7a";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(layout.box.x, layout.box.y, layout.box.w, layout.box.h);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffd54f";
+  ctx.font = `bold 26px ${FONT}`;
+  ctx.fillText(t("equipment.panelHeading"), VIEW_W / 2, layout.box.y + 16);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#78909c";
+  ctx.font = `13px ${FONT}`;
+  ctx.fillText(t("equipment.panelClose"), layout.box.x + 16, layout.box.y + 24);
+  ctx.fillStyle = "#b0bec5";
+  ctx.font = `14px ${FONT}`;
+  ctx.fillText(t("equipment.capLabel", { n: layout.cap }), layout.box.x + 16, layout.box.y + 54);
+
+  const cb = layout.closeBtn;
+  const cbHover = inRect(cb, Input.pointer);
+  ctx.fillStyle = cbHover ? "#37474f" : "#263238";
+  ctx.fillRect(cb.x, cb.y, cb.w, cb.h);
+  ctx.strokeStyle = "#546e7a";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(cb.x, cb.y, cb.w, cb.h);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `14px ${FONT}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(t("ui.close"), cb.x + cb.w / 2, cb.y + cb.h / 2);
+
+  const items = manager.slots.items;
+  const bondColors = bondHighlightColors(manager);
+  const charId = manager.player.characterId;
+  let hoverId = null;
+  for (let i = 0; i < layout.items.length; i++) {
+    const r = layout.items[i];
+    const id = items[i];
+    ctx.fillStyle = "rgba(16,21,28,0.9)";
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    const hovered = inRect(r, Input.pointer);
+    ctx.strokeStyle = hovered ? "#ffd54f" : "#37474f";
+    ctx.lineWidth = hovered ? 2 : 1;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    if (id) {
+      const eq = equipmentById(id);
+      const mismatch = eq && !equipmentAllowedFor(eq, charId);
+      if (mismatch) {
+        ctx.globalAlpha = 0.35;
+        drawEquipIcon(ctx, id, r.x + 30, r.y + r.h / 2);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "rgba(120,130,140,0.4)";
+        ctx.fillRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+      } else {
+        drawEquipIcon(ctx, id, r.x + 30, r.y + r.h / 2);
+        for (const sid of bondSeriesFor(id)) {
+          if (bondColors[sid]) {
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = bondColors[sid];
+            ctx.lineWidth = 3;
+            ctx.strokeRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4);
+            ctx.globalAlpha = 1;
+            break;
+          }
+        }
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `14px ${FONT}`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(t(`equipment.${id}.name`), r.x + 56, r.y + 10);
+      ctx.font = `12px ${FONT}`;
+      if (mismatch) {
+        ctx.fillStyle = "#ef9a9a";
+        ctx.fillText(roleOnlyText(eq), r.x + 56, r.y + 34);
+      } else {
+        ctx.fillStyle = eq ? EQUIP_QUALITY[eq.quality].color : "#bdbdbd";
+        ctx.fillText(t(`equipment.quality.${eq ? eq.quality : "common"}`), r.x + 56, r.y + 34);
+      }
+      if (hovered && !ui.confirmId) hoverId = id;
+    } else {
+      ctx.strokeStyle = "#2c3a47";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.fillStyle = "#546e7a";
+      ctx.font = `13px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(t("equipment.emptySlot"), r.x + r.w / 2, r.y + r.h / 2);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
+  }
+
+  ctx.fillStyle = "#90a4ae";
+  ctx.font = `15px ${FONT}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(t("bond.title"), layout.box.x + 16, layout.bondY);
+  let by = layout.bondY + 24;
+  let anyBond = false;
+  for (const [sid, st] of Object.entries(manager.bondState())) {
+    if (st.count === 0) continue;
+    anyBond = true;
+    const effects = [];
+    for (const th of st.activeThresholds) {
+      for (const eff of th.effects) {
+        effects.push(t(`equipment.effect.${eff.type}`, { v: formatEffectValue(eff.type, eff.value) }));
+      }
+    }
+    const effText = effects.length ? effects.join("，") : t("bond.inactive");
+    let line = t("equipment.setLine", { set: t(SERIES[sid].nameKey), n: st.count, effects: effText });
+    if (st.nextThreshold) line += t("bond.nextSep", { n: st.nextNeed });
+    ctx.fillStyle = "#ce93d8";
+    ctx.font = `13px ${FONT}`;
+    ctx.fillText(line, layout.box.x + 16, by);
+    by += 20;
+  }
+  if (!anyBond) {
+    ctx.fillStyle = "#78909c";
+    ctx.font = `13px ${FONT}`;
+    ctx.fillText(t("bond.none"), layout.box.x + 16, by);
+  }
+
+  if (hoverId) {
+    const data = buildTooltipData(manager, hoverId);
+    if (data) {
+      const size = tooltipSize(data);
+      const pos = clampTooltipPos(Input.pointer.x + 18, Input.pointer.y + 18, size.w, size.h);
+      drawTooltip(ctx, data, pos.x, pos.y);
+    }
+  }
+  if (ui.confirmId) drawDropConfirm(ctx, ui.confirmId);
+}
+
+export function shopPanelLayout(itemCount) {
+  const box = { x: VIEW_W / 2 - 330, y: 90, w: 660, h: 500 };
+  const rowH = 82;
+  const gap = 10;
+  const items = [];
+  const y0 = box.y + 96;
+  for (let i = 0; i < itemCount; i++) {
+    items.push({ x: box.x + 26, y: y0 + i * (rowH + gap), w: box.w - 52, h: rowH });
+  }
+  return { box, items };
+}
+
+export function drawShopPanel(ctx, manager, shop, gold) {
+  const layout = shopPanelLayout(shop.items.length);
+  ctx.fillStyle = "rgba(0,0,0,0.72)";
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = "#1c2330";
+  ctx.fillRect(layout.box.x, layout.box.y, layout.box.w, layout.box.h);
+  ctx.strokeStyle = "#ffd54f";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(layout.box.x, layout.box.y, layout.box.w, layout.box.h);
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#ffd54f";
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.fillText(t("event.merchant.name"), VIEW_W / 2, layout.box.y + 16);
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#ffe082";
+  ctx.font = `15px ${FONT}`;
+  ctx.fillText(t("hud.gold", { v: gold }), layout.box.x + layout.box.w - 20, layout.box.y + 20);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#90a4ae";
+  ctx.font = `13px ${FONT}`;
+  ctx.fillText(t("event.shopHint"), VIEW_W / 2, layout.box.y + 48);
+  ctx.fillStyle = "#78909c";
+  ctx.font = `12px ${FONT}`;
+  ctx.fillText(t("event.merchant.desc"), VIEW_W / 2, layout.box.y + 68);
+
+  if (shop.items.length === 0) {
+    ctx.fillStyle = "#78909c";
+    ctx.font = `15px ${FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(t("event.shopEmpty"), VIEW_W / 2, layout.box.y + 140);
+    return;
+  }
+
+  let hoverItem = null;
+  for (let i = 0; i < layout.items.length; i++) {
+    const item = shop.items[i];
+    const r = layout.items[i];
+    const hovered = inRect(r, Input.pointer);
+    ctx.fillStyle = hovered ? "rgba(28,35,48,0.95)" : "rgba(16,21,28,0.9)";
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = hovered ? "#ffd54f" : "#37474f";
+    ctx.lineWidth = hovered ? 2 : 1;
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    const eq = equipmentById(item.id);
+    drawEquipIcon(ctx, item.id, r.x + 34, r.y + r.h / 2);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = eq ? EQUIP_QUALITY[eq.quality].color : "#bdbdbd";
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(t(`equipment.${item.id}.name`), r.x + 62, r.y + 8);
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = "#b0bec5";
+    const quality = t(`equipment.quality.${eq ? eq.quality : "common"}`);
+    const series = bondSeriesFor(item.id).map((sid) => t(SERIES[sid].nameKey)).join(" · ");
+    ctx.fillText(
+      `${t("equipment.tooltip.rarity")}${quality}${series ? ` · ${t("event.shopSeries", { set: series })}` : ""}`,
+      r.x + 62,
+      r.y + 30
+    );
+    if (eq) {
+      ctx.fillStyle = "#ffffff";
+      let ey = r.y + 48;
+      for (const eff of eq.effects) {
+        ctx.fillText(t(`equipment.effect.${eff.type}`, { v: formatEffectValue(eff.type, eff.value) }), r.x + 62, ey);
+        ey += 16;
+      }
+    }
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#ffe082";
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillText(t("event.shopPrice", { v: item.price }), r.x + r.w - 16, r.y + 10);
+    ctx.fillStyle = hovered ? "#c5e1a5" : "#78909c";
+    ctx.font = `12px ${FONT}`;
+    ctx.fillText(t("event.shopBuy"), r.x + r.w - 16, r.y + 34);
+    if (hovered) hoverItem = item;
+  }
+
+  if (hoverItem) {
+    const data = buildTooltipData(manager, hoverItem.id);
+    if (data) {
+      const size = tooltipSize(data);
+      const pos = clampTooltipPos(Input.pointer.x + 18, Input.pointer.y + 18, size.w, size.h);
+      drawTooltip(ctx, data, pos.x, pos.y);
+    }
+  }
 }

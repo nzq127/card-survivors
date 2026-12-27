@@ -10,7 +10,9 @@ import {
   LIGHT_CONFIG,
   CHEST_CONFIG,
   ELITE_AFFIXES,
+  MERCHANT_SHOP_CONFIG,
 } from "../src/config.js";
+import { shopPanelLayout, replacePanelLayout } from "../src/ui/equipment-ui.js";
 import { CampaignRun } from "../src/dungeon/campaign.js";
 import { DungeonScene } from "../src/dungeon/scene.js";
 import { FloorRun } from "../src/dungeon/floors.js";
@@ -236,38 +238,72 @@ test("gold: kills grant base/elite/giant amounts", () => {
   assert.equal(scene.gold, GOLD_CONFIG.base * 4 + GOLD_CONFIG.eliteBonus * 2 + GOLD_CONFIG.giantBonus);
 });
 
-test("room event: merchant trades gold for equipment once per floor", () => {
+test("room event: merchant opens a free-choice shop; buying deducts gold and closing consumes the event", () => {
   const { scene, campaign, player } = makeScene();
   const fr = campaign.floorRun;
-  scene.gold = ROOM_EVENT_CONFIG.types.merchant.goldCost;
   scene.roomEvent = { type: "merchant", x: player.x, y: player.y, used: false };
   scene.interactRoomEvent(scene.roomEvent, fr);
-  assert.equal(scene.roomEvent.used, true);
+  assert.ok(scene.shop);
+  assert.equal(scene.roomEvent.used, false);
+  const count = scene.shop.items.length;
+  assert.ok(count >= MERCHANT_SHOP_CONFIG.minItems && count <= MERCHANT_SHOP_CONFIG.maxItems);
+  const first = scene.shop.items[0];
+  scene.gold = first.price;
+  const layout = shopPanelLayout(scene.shop.items.length);
+  resetInput();
+  Input.pointer.x = layout.items[0].x + 10;
+  Input.pointer.y = layout.items[0].y + 10;
+  Input.pointer.clicked = true;
+  scene.updateShop();
   assert.equal(scene.gold, 0);
   assert.equal(campaign.equipment.items.length, 1);
-  const items0 = campaign.equipment.items.length;
-  scene.gold = ROOM_EVENT_CONFIG.types.merchant.goldCost;
-  scene.roomEvent = { type: "merchant", x: player.x, y: player.y, used: false };
-  scene.interactRoomEvent(scene.roomEvent, fr);
-  assert.equal(campaign.equipment.items.length, items0 + 1);
+  assert.ok(campaign.equipment.items.includes(first.id));
+  assert.equal(scene.shop.items.length, count - 1);
+  assert.ok(!scene.shop.items.some((it) => it.id === first.id));
+  assert.equal(scene.roomEvent.used, false);
+  assert.equal(fr.drops.drops.length, 0);
+  Input.handleKeyDown("Escape");
+  scene.updateShop();
+  assert.equal(scene.shop, null);
+  assert.equal(scene.roomEvent.used, true);
 });
 
-test("room event: merchant refuses without gold or with full slots, stays retryable", () => {
+test("room event: merchant shop opens with full slots; purchase enters the replace flow, abandon keeps everything", () => {
   const { scene, campaign, player } = makeScene();
   const fr = campaign.floorRun;
-  scene.gold = 0;
-  scene.roomEvent = { type: "merchant", x: player.x, y: player.y, used: false };
-  scene.interactRoomEvent(scene.roomEvent, fr);
-  assert.equal(scene.roomEvent.used, false);
-  assert.equal(campaign.equipment.items.length, 0);
-  assert.ok(scene.light.notifications.some((n) => n.text === t("event.merchantNoGold", { v: ROOM_EVENT_CONFIG.types.merchant.goldCost })));
   const FILL = ["dragonShortSword", "dragonChestguard", "dragonEyeRing", "woodenShield", "ironSword", "swiftBoots"];
   for (const id of FILL) campaign.equipment.add(id);
   scene.manager.syncFromSlots();
-  scene.gold = ROOM_EVENT_CONFIG.types.merchant.goldCost;
+  assert.equal(campaign.equipment.items.length, 6);
+  scene.roomEvent = { type: "merchant", x: player.x, y: player.y, used: false };
+  scene.gold = 200;
   scene.interactRoomEvent(scene.roomEvent, fr);
-  assert.equal(scene.roomEvent.used, false);
-  assert.ok(scene.light.notifications.some((n) => n.text === t("event.merchantFull")));
+  assert.ok(scene.shop);
+  assert.ok(!scene.light.notifications.some((n) => n.text === t("event.merchantFull")));
+  const first = scene.shop.items[0];
+  const layout = shopPanelLayout(scene.shop.items.length);
+  resetInput();
+  Input.pointer.x = layout.items[0].x + 10;
+  Input.pointer.y = layout.items[0].y + 10;
+  Input.pointer.clicked = true;
+  scene.updateShop();
+  assert.equal(scene.shop, null);
+  assert.ok(scene.replacePanel);
+  assert.equal(scene.replacePanel.shop, true);
+  assert.equal(scene.replacePanel.equipmentId, first.id);
+  assert.equal(scene.replacePanel.price, first.price);
+  assert.equal(scene.roomEvent.used, true);
+  const layoutR = replacePanelLayout(scene.manager.capBonus());
+  resetInput();
+  Input.pointer.x = layoutR.abandon.x + 10;
+  Input.pointer.y = layoutR.abandon.y + 10;
+  Input.pointer.clicked = true;
+  scene.updateReplacePanel();
+  assert.equal(scene.replacePanel, null);
+  assert.equal(scene.gold, 200);
+  assert.equal(campaign.equipment.items.length, 6);
+  assert.ok(!campaign.equipment.items.includes(first.id));
+  assert.equal(fr.drops.drops.length, 0);
 });
 
 test("room event: altar sacrifices 10% current hp for a timed attack speed buff", () => {

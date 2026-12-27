@@ -784,10 +784,17 @@ export const CHARACTER_SKILL_CONFIG = {
 
 export const ROOM_EVENT_CONFIG = {
   types: {
-    merchant: { weight: 1, goldCost: 30 },
+    merchant: { weight: 1 },
     altar: { weight: 1, hpPercent: 0.1, speedMul: 1.35, duration: 6 },
     chestMonster: { weight: 1, xpBonus: 40, hp: 70, speed: 52, radius: 17 },
   },
+};
+
+export const MERCHANT_SHOP_CONFIG = {
+  minItems: 3,
+  maxItems: 4,
+  minRank: 1,
+  priceByQuality: { common: 20, rare: 35, epic: 55, legendary: 80 },
 };
 
 export const MONSTER_AFFIX_POOL = {
@@ -814,6 +821,14 @@ export const COMBO_CONFIG = {
 export const ACHIEVEMENT_CONFIG = {
   bondFourCount: 4,
   talentLevel: 15,
+};
+
+export const TOUCH_CONFIG = {
+  longPressMs: 400,
+  joystickDeadZone: 8,
+  joystickRange: 60,
+  dragThreshold: 12,
+  touchFx: { particleScale: 0.5, effectsCap: 300, shakeScale: 0.5 },
 };
 
 export const GOLD_CONFIG = { base: 2, eliteBonus: 3, giantBonus: 8 };

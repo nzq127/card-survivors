@@ -5,11 +5,11 @@ const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title></title>
 <link rel="icon" href="data:,">
 <style>
-html, body { margin: 0; padding: 0; background: #000; overflow: hidden; height: 100%; }
+html, body { margin: 0; padding: 0; background: #000; overflow: hidden; height: 100%; touch-action: manipulation; }
 canvas { display: block; touch-action: none; }
 </style>
 </head>

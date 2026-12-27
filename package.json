@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "python3 -m http.server 8080 --bind 0.0.0.0",
+    "dev": "node tools/serve.mjs",
     "dev:py": "py -m http.server 8080 --bind 0.0.0.0",
     "lan": "node tools/lan-url.mjs 8080",
     "build": "npm run build:web",

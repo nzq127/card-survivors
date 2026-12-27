@@ -23,8 +23,34 @@ function resize() {
   view.ox = (window.innerWidth - VIEW_W * scale) / 2;
   view.oy = (window.innerHeight - VIEW_H * scale) / 2;
 }
-window.addEventListener("resize", resize);
-resize();
+function measureSafeInsets() {
+  if (typeof document.createElement !== "function") return;
+  const read = (value) => {
+    const probe = document.createElement("div");
+    probe.style.cssText = `position:fixed;top:0;left:0;width:${value};height:0;visibility:hidden;pointer-events:none;`;
+    document.body.appendChild(probe);
+    const px = probe.offsetWidth;
+    probe.remove();
+    return px;
+  };
+  const scale = view.scale || 1;
+  Input.applySafeInsets({
+    left: read("env(safe-area-inset-left)") / scale,
+    right: read("env(safe-area-inset-right)") / scale,
+    top: read("env(safe-area-inset-top)") / scale,
+    bottom: read("env(safe-area-inset-bottom)") / scale,
+  });
+}
+
+function onResize() {
+  resize();
+  measureSafeInsets();
+}
+window.addEventListener("resize", onResize);
+window.addEventListener("orientationchange", onResize);
+onResize();
+
+if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) Input.touchActive = true;
 
 Input.toLogical = (x, y) => ({ x: (x - view.ox) / view.scale, y: (y - view.oy) / view.scale });
 Input.attachKeyboard();

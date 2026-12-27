@@ -20,13 +20,31 @@ import { updateSkillEffects, drawZones } from "./systems/skill-effects.js";
 import { fxDegraded, fxEnabled, fxTier, spawnBurstFx } from "./systems/fx.js";
 import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
-import { drawHud, shakeOffset } from "./ui/hud.js";
+import { drawHud, shakeOffset, equipPanelButtonRect } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
 import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout } from "./ui/skill-ui.js";
 import { drawMenu, drawPause, drawResult, uiRects, inRect, pauseHomeConfirmRects, drawPauseHomeConfirm } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
 import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
+import {
+  equipPanelLayout,
+  drawEquipPanel,
+  hitEquipPanelItem,
+  routeDropConfirm,
+  equipBarRects,
+  hitEquipSlot,
+} from "./ui/equipment-ui.js";
+import { touchCardLayout, drawTouchCard } from "./ui/touch-ui.js";
 import { noteFrame } from "./systems/fx.js";
+
+function skillEquipRejectKey(reason) {
+  if (reason === "pool") return "skill.poolMismatch";
+  if (reason === "duplicate") return "skill.alreadyEquipped";
+  if (reason === "full") return "skill.slotFull";
+  if (reason === "exclusive") return "skill.rejectExclusive";
+  if (reason === "unknown") return "skill.rejectUnknown";
+  return "skill.needSlot";
+}
 
 export class Game {
   constructor() {
@@ -94,6 +112,9 @@ export class Game {
     this.skillUnequipEntered = false;
     this.skillEquipSlot = -1;
     this.skillLibSelected = -1;
+    this.equipPanelConfirm = null;
+    this.lastEquipAttempt = null;
+    this.touchCard = null;
     this.stateBeforePanel = null;
     this.shake = 0;
     this.shakeMag = HIT_FEEDBACK.shakeMag;
@@ -224,6 +245,7 @@ export class Game {
   }
 
   update(dt) {
+    Input.updateTouch(dt);
     Input.updateMove();
     noteFrame(dt);
     this.tickTalentBanner(dt);
@@ -235,6 +257,7 @@ export class Game {
         life: 1.2,
       });
     }
+    this.updateTouchCard();
     switch (this.state) {
       case "charSelect":
         this.updateCharSelect();
@@ -253,6 +276,9 @@ export class Game {
         break;
       case "skillPanel":
         this.updateSkillPanel();
+        break;
+      case "equipPanel":
+        this.updateEquipPanel();
         break;
       case "paused":
         this.updatePaused();
@@ -736,6 +762,11 @@ export class Game {
       const ratio = (Input.pointer.y - layout.scrollTrack.y) / usable;
       this.libScroll = Math.max(0, Math.min(layout.maxScroll, ratio * layout.maxScroll));
     }
+    const drag = Input.touch.drag;
+    if (Input.touchActive && drag && drag.moved && !drag.consumed && inRect(layout.libViewport, { x: drag.startX, y: drag.startY })) {
+      this.libScroll = Math.max(0, Math.min(layout.maxScroll, this.libScroll - (drag.y - drag.startY)));
+      drag.consumed = true;
+    }
     const action = routeSkillPanelAction(Input, this.skills, this.libScroll);
     if (!action) return;
     if (action.type === "close") {
@@ -757,14 +788,187 @@ export class Game {
     }
     if (action.type === "selectLib") {
       this.skillLibSelected = action.slotIndex;
+      const chipLayout = skillPanelLayout(this.skills, this.libScroll);
+      const chip = chipLayout.library[action.slotIndex];
+      if (Input.touchActive && chip) {
+        this.openTouchCard({ kind: "skill", skillId: chip.skillId, libIndex: action.slotIndex });
+      } else {
+        this.equipFromLibrary(action.slotIndex);
+      }
       return;
     }
+  }
+
+  equipFromLibrary(libIndex) {
+    const layout = skillPanelLayout(this.skills, this.libScroll);
+    const chip = layout.library[libIndex];
+    if (!chip) return;
+    const skillId = chip.skillId;
+    const prefer =
+      this.skillEquipSlot >= 0 &&
+      this.skillEquipSlot < this.skills.slots.length &&
+      this.skills.slots[this.skillEquipSlot] === null
+        ? this.skillEquipSlot
+        : -1;
+    const res = this.skills.tryEquip(skillId, prefer);
+    const emptyIdx = this.skills.slots.indexOf(null);
+    this.lastEquipAttempt = {
+      skillId,
+      slot: res.status === "ok" ? res.slotIndex : prefer >= 0 ? prefer : emptyIdx,
+      reason: res.reason ?? null,
+    };
+    const name = t(`skill.${skillId}.name`);
+    if (res.status === "ok") {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t("skill.equipPromptEquipped", { name }), {
+        color: "#c5e1a5",
+        size: 16,
+        life: 1.6,
+      });
+      sfx("card");
+    } else {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 40, t(skillEquipRejectKey(res.reason)), {
+        color: "#ffb300",
+        size: 16,
+        life: 1.6,
+      });
+    }
+  }
+
+  openEquipPanel() {
+    this.state = "equipPanel";
+    this.equipPanelConfirm = null;
+    sfx("click");
+  }
+
+  closeEquipPanel() {
+    this.state = this.dungeonMode && this.scene ? "dungeon" : "playing";
+    this.equipPanelConfirm = null;
+  }
+
+  updateEquipPanel() {
+    if (!this.dungeonMode || !this.scene) {
+      this.closeEquipPanel();
+      return;
+    }
+    if (this.equipPanelConfirm) {
+      const action = routeDropConfirm(Input);
+      if (action === "confirm") {
+        const id = this.equipPanelConfirm;
+        this.equipPanelConfirm = null;
+        const name = t(`equipment.${id}.name`);
+        this.scene.manager.drop(id);
+        this.scene.hoverIndex = -1;
+        this.scene.selectedIndex = -1;
+        makeFloater(this.floaterList(), this.player.x, this.player.y - 50, t("equipment.unequipped", { name }), {
+          color: "#ef9a9a",
+          size: 16,
+          life: 1.4,
+        });
+        sfx("click");
+      } else if (action === "cancel") {
+        this.equipPanelConfirm = null;
+      }
+      return;
+    }
+    if (Input.consumeEquipPanel() || Input.consumeCancel()) {
+      this.closeEquipPanel();
+      return;
+    }
+    const layout = equipPanelLayout(this.scene.manager);
+    if (Input.pointer.clicked) {
+      const p = Input.pointer;
+      Input.pointer.clicked = false;
+      if (inRect(layout.closeBtn, p) || !inRect(layout.box, p)) {
+        this.closeEquipPanel();
+        return;
+      }
+      if (Input.touchActive) {
+        const idx = hitEquipPanelItem(layout, p);
+        if (idx >= 0) {
+          const id = this.scene.manager.slots.items[idx];
+          if (id) this.openTouchCard({ kind: "equipment", equipmentId: id, source: "panel" });
+        }
+      }
+    }
+    if (Input.consumeRightClick()) {
+      const idx = hitEquipPanelItem(layout, Input.pointer);
+      if (idx >= 0) {
+        const id = this.scene.manager.slots.items[idx];
+        if (id) this.equipPanelConfirm = id;
+      }
+    }
+  }
+
+  openTouchCard(card) {
+    this.touchCard = card;
+    sfx("click");
+  }
+
+  closeTouchCard() {
+    this.touchCard = null;
+  }
+
+  updateTouchCard() {
+    const card = this.touchCard;
+    if (!card) return;
+    if (this.state === "menu" || this.state === "charSelect" || this.state === "over") {
+      this.touchCard = null;
+      return;
+    }
+    if (!Input.pointer.clicked) return;
+    Input.pointer.clicked = false;
+    const layout = touchCardLayout(card);
+    for (const b of layout.buttons) {
+      if (inRect(b.rect, Input.pointer)) {
+        this.touchCard = null;
+        if (b.id === "equip") this.equipFromLibrary(card.libIndex);
+        else if (b.id === "buy") {
+          const sc = this.scene;
+          if (sc && sc.shop && sc.shop.items[card.index] && sc.shop.items[card.index].id === card.equipmentId) {
+            sc.buyShopItem(card.index);
+          }
+        } else if (b.id === "discard") {
+          if (card.source === "bar" && this.scene) this.scene.confirmTarget = card.equipmentId;
+          else if (card.source === "panel") this.equipPanelConfirm = card.equipmentId;
+        }
+        return;
+      }
+    }
+    if (!inRect(layout.box, Input.pointer)) this.touchCard = null;
+  }
+
+  sceneUiBusy() {
+    const s = this.scene;
+    return !!(s && (s.replacePanel || s.pickupConfirm || s.confirmTarget || s.skillEquipPrompt || s.shop));
   }
 
   updateDungeon(dt) {
     if (Input.consumeSkillPanel()) {
       this.openSkillPanel();
       return;
+    }
+    if (Input.consumeEquipPanel() && this.dungeonMode && this.scene && !this.sceneUiBusy()) {
+      this.openEquipPanel();
+      return;
+    }
+    if (
+      this.dungeonMode &&
+      this.scene &&
+      !this.sceneUiBusy() &&
+      Input.pointer.clicked &&
+      inRect(equipPanelButtonRect(), Input.pointer)
+    ) {
+      Input.pointer.clicked = false;
+      this.openEquipPanel();
+      return;
+    }
+    if (Input.touchActive && this.scene && !this.sceneUiBusy() && Input.pointer.clicked) {
+      const rects = equipBarRects(this.scene.manager.capBonus());
+      const slot = hitEquipSlot(rects, Input.pointer);
+      if (slot >= 0 && this.scene.manager.slots.items[slot]) {
+        Input.pointer.clicked = false;
+        this.openTouchCard({ kind: "equipment", equipmentId: this.scene.manager.slots.items[slot], source: "bar" });
+      }
     }
     this.fxHitStopCd = Math.max(0, (this.fxHitStopCd || 0) - dt);
     if (this.skillUnequip !== null || this.hitStop > 0) {
@@ -998,23 +1202,26 @@ export class Game {
       this.scene.render(ctx);
       drawHud(ctx, this);
       if (this.scene.introActive) this.scene.drawBossIntro(ctx);
-      if (Input.debugMove) this.drawMoveDebug(ctx);
+      if (Input.debugMove && !Input.touchActive) this.drawMoveDebug(ctx);
       if (this.state === "cardSelect") drawCardSelect(ctx, this);
       else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
+      else if (this.state === "equipPanel") drawEquipPanel(ctx, this.scene.manager, { confirmId: this.equipPanelConfirm });
       else if (this.state === "paused") drawPausePanel(ctx, this.scene.campaign, this.skills);
       this.drawTalentBanner(ctx);
       if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
+      if (this.touchCard) drawTouchCard(ctx, this, this.touchCard);
       return;
     }
     this.drawWorld(ctx);
     drawHud(ctx, this);
-    if (Input.debugMove) this.drawMoveDebug(ctx);
+    if (Input.debugMove && !Input.touchActive) this.drawMoveDebug(ctx);
     if (this.state === "cardSelect") drawCardSelect(ctx, this);
     else if (this.state === "skillPanel") drawSkillPanel(ctx, this.skills, this.skillPanelUi());
     else if (this.state === "paused") drawPause(ctx, this.skills);
     else if (this.state === "over") drawResult(ctx, this);
     this.drawTalentBanner(ctx);
     if (this.pauseHomeConfirm) drawPauseHomeConfirm(ctx);
+    if (this.touchCard) drawTouchCard(ctx, this, this.touchCard);
   }
 
   drawWorld(ctx) {
