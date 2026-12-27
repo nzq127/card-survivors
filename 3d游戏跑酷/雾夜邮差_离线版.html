@@ -415,6 +415,37 @@ canvas {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
+.home-mute-btn {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  z-index: 3;
+  font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  min-width: 108px;
+  padding: 8px 16px;
+  text-align: center;
+  color: #a89a78;
+  background: rgba(16, 22, 34, 0.75);
+  border: 1px solid rgba(138, 109, 59, 0.55);
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.home-mute-btn:hover {
+  color: #e0cfa0;
+  border-color: #c9a86a;
+  background: rgba(28, 40, 62, 0.85);
+}
+
+.home-mute-btn:focus-visible {
+  outline: 2px solid #c9a86a;
+  outline-offset: 2px;
+}
+
 @media (max-width: 640px) {
   .home-title { font-size: 40px; }
   .home-start-btn { font-size: 20px; padding: 13px 44px; }
@@ -778,6 +809,7 @@ canvas {
       <div class="home-hints">←/→ 或 A/D 变道 · 空格跳跃 · S 滑铲 · ESC 暂停</div>
       <div id="home-stats" class="home-stats"></div>
     </div>
+    <button id="home-mute-btn" class="home-mute-btn" type="button" aria-pressed="false">静音</button>
   </div>
   <div id="hud-score" class="hud-panel">得分: 0</div>
   <div id="hud-letter-toast" class="hud-letter-toast">信件 +1</div>
@@ -1032,6 +1064,31 @@ let bgmOscA = null;
 let bgmOscB = null;
 let bgmGain = null;
 let bgmFilter = null;
+let masterGain = null;
+let droneGain = null;
+let heartGain = null;
+let ostGain = null;
+let ostFilterNode = null;
+let tremGain = null;
+let chaseBpm = 60;
+let nextBeatTime = 0;
+let nextNoteTime = 0;
+let ostStep = 0;
+let heartActive = false;
+let ostActive = false;
+let warningGain = null;
+let warningBase = 659.25;
+let warningNextTime = 0;
+let noiseBuffer = null;
+let nextCueTime = 0;
+let sfxMuted = false;
+let rainGain = null;
+let nextStepTime = 0;
+let nextHoofTime = 0;
+const liveSfx = [];
+const MASTER_BASE_LEVEL = 0.3;
+const chaseBusTargets = { drone: -1, heart: -1, ost: -1, trem: -1, warn: -1, rain: -1 };
+const OSTINATO_PATTERN = [220.0, 233.08, 220.0, 233.08, 277.18, 233.08, 220.0, 311.13];
 
 const player = new THREE.Group();
 const playerBody = new THREE.Group();
@@ -2226,6 +2283,7 @@ function populateSegment(segment, allowObstacles) {
       boardMesh.position.set(boardLane, 0.3, boardZ);
       segment.add(boardMesh);
       activeObstacles.push(boardMesh);
+      playBoardCue();
       nextLaneIndex++;
     }
 
@@ -2301,7 +2359,11 @@ function jump() {
 }
 
 window.addEventListener('keydown', (event) => {
-  startAudio();
+  if (event.code === 'KeyM') {
+    event.preventDefault();
+    toggleMute();
+    return;
+  }
   if (gameState === 'HOME') {
     if (event.code === 'Enter' || event.code === 'Space') {
       event.preventDefault();
@@ -2365,7 +2427,6 @@ window.addEventListener('keyup', (event) => {
 });
 
 window.addEventListener('pointerdown', (event) => {
-  startAudio();
   if (gameState === 'CLEARING') {
     if (cutsceneState === 'RESULT') {
       nextLevel();
@@ -2489,6 +2550,11 @@ try {
   bestScore = 0;
 }
 
+const MUTE_KEY = 'wuyePostmanMuted';
+try {
+  sfxMuted = localStorage.getItem(MUTE_KEY) === '1';
+} catch (e) {}
+
 function createPanelButton(text, onClick) {
   const btn = document.createElement('button');
   btn.type = 'button';
@@ -2523,6 +2589,11 @@ const homeStartButton = document.getElementById('home-start-btn');
 homeStartButton.addEventListener('click', () => {
   homeStartButton.blur();
   startGame();
+});
+const homeMuteButton = document.getElementById('home-mute-btn');
+homeMuteButton.addEventListener('click', () => {
+  homeMuteButton.blur();
+  toggleMute();
 });
 
 const pauseOverlay = document.createElement('div');
@@ -2595,6 +2666,7 @@ function clearFieldObjects() {
 }
 
 function startGame() {
+  startAudio();
   homeOverlay.style.display = 'none';
   pauseOverlay.style.display = 'none';
   restart();
@@ -2604,6 +2676,7 @@ function pauseGame() {
   if (gameState !== 'RUNNING') return;
   gameState = 'PAUSED';
   pauseOverlay.style.display = 'flex';
+  suspendAudio();
 }
 
 function resumeGame() {
@@ -2611,10 +2684,13 @@ function resumeGame() {
   pauseOverlay.style.display = 'none';
   gameState = 'RUNNING';
   clock.getDelta();
+  resumeAudio();
 }
 
 function goHome() {
   recordBestScore();
+  fadeOutChaseAudio();
+  suspendAudio();
   pauseOverlay.style.display = 'none';
   restart();
   clearFieldObjects();
@@ -2658,6 +2734,8 @@ function triggerFailure(reason) {
   deathTimer = 0;
   timeScale = 1;
   deathJackStartZ = jack.position.z;
+  hardCutChaseAudio();
+  playDeathSting();
   canvas.style.transition = 'filter 1.2s ease-out';
   canvas.style.filter = 'saturate(0.15)';
 }
@@ -2670,6 +2748,10 @@ function handleGraze() {
   shakeTimer = SHAKE_TIME;
   cleanRunDistance = 0;
   updateGrazeHud();
+  if (grazeCount === 1) {
+    playGrazeCrack();
+    duckMaster(0.25);
+  }
   if (grazeCount >= 2) triggerFailure('graze');
 }
 
@@ -2689,12 +2771,38 @@ function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
+function resumeAudio() {
+  if (!audioCtx || audioCtx.state !== 'suspended') return;
+  const p = audioCtx.resume();
+  if (p && typeof p.catch === 'function') p.catch(() => {});
+}
+
+function suspendAudio() {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const p = audioCtx.suspend();
+  if (p && typeof p.catch === 'function') p.catch(() => {});
+}
+
+window.addEventListener('pagehide', () => {
+  if (audioCtx && audioCtx.state !== 'closed') {
+    try {
+      audioCtx.close();
+    } catch (e) {}
+  }
+});
+
 function startAudio() {
-  if (audioStarted) return;
+  if (audioStarted) {
+    resumeAudio();
+    return;
+  }
   const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
   audioStarted = true;
   if (!AudioCtxClass) return;
   audioCtx = new AudioCtxClass();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = sfxMuted ? 0 : MASTER_BASE_LEVEL;
+  masterGain.connect(audioCtx.destination);
   bgmGain = audioCtx.createGain();
   bgmGain.gain.value = 0;
   bgmFilter = audioCtx.createBiquadFilter();
@@ -2709,10 +2817,706 @@ function startAudio() {
   bgmOscA.connect(bgmFilter);
   bgmOscB.connect(bgmFilter);
   bgmFilter.connect(bgmGain);
-  bgmGain.connect(audioCtx.destination);
+  bgmGain.connect(masterGain);
   bgmOscA.start();
   bgmOscB.start();
-  bgmGain.gain.linearRampToValueAtTime(0.05, audioCtx.currentTime + 2);
+  bgmGain.gain.linearRampToValueAtTime(0.16, audioCtx.currentTime + 2);
+  initChaseAudio();
+  initAmbientAudio();
+}
+
+function initChaseAudio() {
+  droneGain = audioCtx.createGain();
+  droneGain.gain.value = 0;
+  droneGain.connect(masterGain);
+  const droneFilter = audioCtx.createBiquadFilter();
+  droneFilter.type = 'lowpass';
+  droneFilter.frequency.value = 260;
+  droneFilter.Q.value = 0.8;
+  droneFilter.connect(droneGain);
+  const droneOscA = audioCtx.createOscillator();
+  droneOscA.type = 'sawtooth';
+  droneOscA.frequency.value = 55;
+  droneOscA.detune.value = -6;
+  const droneOscAGain = audioCtx.createGain();
+  droneOscAGain.gain.value = 0.5;
+  droneOscA.connect(droneOscAGain);
+  droneOscAGain.connect(droneFilter);
+  const droneOscB = audioCtx.createOscillator();
+  droneOscB.type = 'sawtooth';
+  droneOscB.frequency.value = 77.78;
+  droneOscB.detune.value = 7;
+  const droneOscBGain = audioCtx.createGain();
+  droneOscBGain.gain.value = 0.4;
+  droneOscB.connect(droneOscBGain);
+  droneOscBGain.connect(droneFilter);
+  const droneLfo = audioCtx.createOscillator();
+  droneLfo.type = 'sine';
+  droneLfo.frequency.value = 0.08;
+  const droneLfoDepth = audioCtx.createGain();
+  droneLfoDepth.gain.value = 120;
+  droneLfo.connect(droneLfoDepth);
+  droneLfoDepth.connect(droneFilter.frequency);
+  droneOscA.start();
+  droneOscB.start();
+  droneLfo.start();
+
+  heartGain = audioCtx.createGain();
+  heartGain.gain.value = 0;
+  heartGain.connect(masterGain);
+
+  ostGain = audioCtx.createGain();
+  ostGain.gain.value = 0;
+  ostGain.connect(masterGain);
+  ostFilterNode = audioCtx.createBiquadFilter();
+  ostFilterNode.type = 'lowpass';
+  ostFilterNode.frequency.value = 1400;
+  ostFilterNode.connect(ostGain);
+
+  tremGain = audioCtx.createGain();
+  tremGain.gain.value = 0;
+  tremGain.connect(masterGain);
+  const tremLowpass = audioCtx.createBiquadFilter();
+  tremLowpass.type = 'lowpass';
+  tremLowpass.frequency.value = 2400;
+  tremLowpass.connect(tremGain);
+  const tremMod = audioCtx.createGain();
+  tremMod.gain.value = 0.5;
+  tremMod.connect(tremLowpass);
+  const tremOsc = audioCtx.createOscillator();
+  tremOsc.type = 'triangle';
+  tremOsc.frequency.value = 1244.5;
+  tremOsc.connect(tremMod);
+  tremOsc.start();
+  const tremLfo = audioCtx.createOscillator();
+  tremLfo.type = 'sine';
+  tremLfo.frequency.value = 7;
+  const tremLfoDepth = audioCtx.createGain();
+  tremLfoDepth.gain.value = 0.4;
+  tremLfo.connect(tremLfoDepth);
+  tremLfoDepth.connect(tremMod.gain);
+  tremLfo.start();
+
+  warningGain = audioCtx.createGain();
+  warningGain.gain.value = 0;
+  warningGain.connect(masterGain);
+}
+
+function setChaseBus(key, node, target, timeConstant) {
+  if (chaseBusTargets[key] === target) return;
+  chaseBusTargets[key] = target;
+  node.gain.setTargetAtTime(target, audioCtx.currentTime, timeConstant);
+}
+
+function sfxCanPlay() {
+  return !!audioCtx && !sfxMuted;
+}
+
+function getNoiseBuffer() {
+  if (!noiseBuffer) {
+    const len = Math.floor(audioCtx.sampleRate * 0.6);
+    noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+  }
+  return noiseBuffer;
+}
+
+function registerOneShot(source, nodes) {
+  liveSfx.push(nodes);
+  source.onended = () => {
+    const idx = liveSfx.indexOf(nodes);
+    if (idx >= 0) liveSfx.splice(idx, 1);
+    for (let i = 0; i < nodes.length; i++) {
+      try {
+        nodes[i].disconnect();
+      } catch (e) {}
+    }
+  };
+}
+
+function killAllSfx() {
+  if (!audioCtx) {
+    liveSfx.length = 0;
+    return;
+  }
+  const t = audioCtx.currentTime;
+  for (let i = liveSfx.length - 1; i >= 0; i--) {
+    const nodes = liveSfx[i];
+    for (let j = 0; j < nodes.length; j++) {
+      const n = nodes[j];
+      try {
+        if (typeof n.stop === 'function') n.stop(t);
+      } catch (e) {}
+      try {
+        n.disconnect();
+      } catch (e) {}
+    }
+  }
+  liveSfx.length = 0;
+}
+
+function scheduleThump(time, freq, peak) {
+  const osc = audioCtx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, time);
+  osc.frequency.exponentialRampToValueAtTime(freq * 0.55, time + 0.12);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(peak, time + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.16);
+  osc.connect(g);
+  g.connect(heartGain);
+  osc.start(time);
+  osc.stop(time + 0.2);
+  registerOneShot(osc, [osc, g]);
+}
+
+function scheduleHeartbeat(time) {
+  const gap = Math.min(0.24, Math.max(0.12, (60 / chaseBpm) * 0.3));
+  scheduleThump(time, 95, 0.9);
+  scheduleThump(time + gap, 70, 0.5);
+}
+
+function scheduleOstinatoNote(time, step) {
+  const freq = OSTINATO_PATTERN[step % OSTINATO_PATTERN.length];
+  const osc = audioCtx.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(freq, time);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(0.85, time + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
+  osc.connect(g);
+  g.connect(ostFilterNode);
+  osc.start(time);
+  osc.stop(time + 0.12);
+  registerOneShot(osc, [osc, g]);
+}
+
+function updateChaseAudio(delta) {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const now = audioCtx.currentTime;
+  const dangerRatio =
+    1 - (chaseDistance - chaseCloseDistance) /
+        (chaseFarDistance + CHASE_DRIFT - chaseCloseDistance);
+  const threat = Math.max(0, Math.min(1,
+    dangerRatio + grazeCount * 0.18 + (levelNumber - 1) * 0.06));
+
+  if (!heartActive && threat > 0.5) heartActive = true;
+  else if (heartActive && threat < 0.45) heartActive = false;
+  if (!ostActive && threat > 0.8) ostActive = true;
+  else if (ostActive && threat < 0.75) ostActive = false;
+
+  setChaseBus('drone', droneGain, 0.05, 0.5);
+  setChaseBus('heart', heartGain, heartActive ? 0.45 : 0, 0.4);
+  setChaseBus('ost', ostGain, ostActive ? 0.4 : 0, 0.3);
+  setChaseBus('trem', tremGain, ostActive ? 0.07 : 0, 0.3);
+
+  const targetBpm = 60 + 80 * Math.max(0, Math.min(1, (threat - 0.5) / 0.5));
+  chaseBpm += (targetBpm - chaseBpm) * (1 - Math.exp(-1.5 * delta));
+
+  if (heartActive) {
+    if (nextBeatTime < now - 0.25) nextBeatTime = now + 0.05;
+    while (nextBeatTime < now + 0.25) {
+      scheduleHeartbeat(nextBeatTime);
+      nextBeatTime += 60 / chaseBpm;
+    }
+  } else {
+    nextBeatTime = now + 0.05;
+  }
+
+  if (ostActive) {
+    const speedRatio = Math.max(1, currentSpeed() / LEVEL_CONFIG.speedStartBase);
+    const interval = 0.2 / speedRatio;
+    if (nextNoteTime < now - 0.25) nextNoteTime = now + 0.03;
+    while (nextNoteTime < now + 0.2) {
+      scheduleOstinatoNote(nextNoteTime, ostStep);
+      ostStep++;
+      nextNoteTime += interval;
+    }
+  } else {
+    nextNoteTime = now + 0.05;
+  }
+}
+
+function fadeOutChaseAudio() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  if (droneGain) droneGain.gain.setTargetAtTime(0, t, 0.35);
+  if (heartGain) heartGain.gain.setTargetAtTime(0, t, 0.35);
+  if (ostGain) ostGain.gain.setTargetAtTime(0, t, 0.35);
+  if (tremGain) tremGain.gain.setTargetAtTime(0, t, 0.35);
+  if (warningGain) warningGain.gain.setTargetAtTime(0, t, 0.4);
+  if (rainGain) rainGain.gain.setTargetAtTime(0, t, 0.5);
+  chaseBusTargets.drone = -1;
+  chaseBusTargets.heart = -1;
+  chaseBusTargets.ost = -1;
+  chaseBusTargets.trem = -1;
+  chaseBusTargets.warn = -1;
+  chaseBusTargets.rain = -1;
+  heartActive = false;
+  ostActive = false;
+  chaseBpm = 60;
+  ostStep = 0;
+  nextBeatTime = 0;
+  nextNoteTime = 0;
+  warningBase = 659.25;
+  warningNextTime = 0;
+  nextStepTime = 0;
+  nextHoofTime = 0;
+}
+
+function hardCutChaseAudio() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const buses = [droneGain, heartGain, ostGain, tremGain, warningGain, bgmGain, rainGain];
+  for (let i = 0; i < buses.length; i++) {
+    const bus = buses[i];
+    if (!bus) continue;
+    bus.gain.cancelScheduledValues(t);
+    bus.gain.setValueAtTime(0, t);
+  }
+  chaseBusTargets.drone = -1;
+  chaseBusTargets.heart = -1;
+  chaseBusTargets.ost = -1;
+  chaseBusTargets.trem = -1;
+  chaseBusTargets.warn = -1;
+  chaseBusTargets.rain = -1;
+  heartActive = false;
+  ostActive = false;
+  chaseBpm = 60;
+  ostStep = 0;
+  nextBeatTime = 0;
+  nextNoteTime = 0;
+  warningBase = 659.25;
+  warningNextTime = 0;
+  nextStepTime = 0;
+  nextHoofTime = 0;
+}
+
+function restoreBgmAudio() {
+  if (!audioCtx || !bgmGain) return;
+  const t = audioCtx.currentTime;
+  bgmGain.gain.cancelScheduledValues(t);
+  bgmGain.gain.linearRampToValueAtTime(0.16, t + 1.5);
+}
+
+function duckMaster(duration) {
+  if (!audioCtx || !masterGain || sfxMuted) return;
+  const t = audioCtx.currentTime;
+  const g = masterGain.gain;
+  g.cancelScheduledValues(t);
+  g.setValueAtTime(MASTER_BASE_LEVEL * 0.3, t);
+  g.linearRampToValueAtTime(MASTER_BASE_LEVEL, t + duration);
+}
+
+function playGrazeCrack() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime;
+  const src = audioCtx.createBufferSource();
+  src.buffer = getNoiseBuffer();
+  const hp = audioCtx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 3200;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.55, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+  src.connect(hp);
+  hp.connect(g);
+  g.connect(masterGain);
+  src.start(t);
+  src.stop(t + 0.12);
+  registerOneShot(src, [src, hp, g]);
+  const ringFreqs = [2093, 2217];
+  for (let i = 0; i < ringFreqs.length; i++) {
+    const ring = audioCtx.createOscillator();
+    ring.type = 'triangle';
+    ring.frequency.value = ringFreqs[i];
+    const rg = audioCtx.createGain();
+    rg.gain.setValueAtTime(0.0001, t);
+    rg.gain.exponentialRampToValueAtTime(i === 0 ? 0.18 : 0.14, t + 0.008);
+    rg.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    ring.connect(rg);
+    rg.connect(masterGain);
+    ring.start(t);
+    ring.stop(t + 0.16);
+    registerOneShot(ring, [ring, rg]);
+  }
+  const hit = audioCtx.createOscillator();
+  hit.type = 'square';
+  hit.frequency.setValueAtTime(150, t);
+  hit.frequency.exponentialRampToValueAtTime(65, t + 0.1);
+  const hit2 = audioCtx.createOscillator();
+  hit2.type = 'square';
+  hit2.frequency.setValueAtTime(153, t);
+  hit2.frequency.exponentialRampToValueAtTime(66, t + 0.1);
+  const hg = audioCtx.createGain();
+  hg.gain.setValueAtTime(0.0001, t);
+  hg.gain.exponentialRampToValueAtTime(0.3, t + 0.01);
+  hg.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+  hit.connect(hg);
+  hit2.connect(hg);
+  hg.connect(masterGain);
+  hit.start(t);
+  hit.stop(t + 0.16);
+  hit2.start(t);
+  hit2.stop(t + 0.16);
+  registerOneShot(hit, [hit, hit2, hg]);
+}
+
+function warningBlip(time, freq, peak) {
+  const osc = audioCtx.createOscillator();
+  osc.type = 'triangle';
+  osc.frequency.value = freq;
+  const osc2 = audioCtx.createOscillator();
+  osc2.type = 'triangle';
+  osc2.frequency.value = freq * 1.008;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(peak, time + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.15);
+  osc.connect(g);
+  osc2.connect(g);
+  g.connect(warningGain);
+  osc.start(time);
+  osc.stop(time + 0.18);
+  osc2.start(time);
+  osc2.stop(time + 0.18);
+  registerOneShot(osc, [osc, osc2, g]);
+}
+
+function scheduleWarningFigure(time) {
+  warningBlip(time, warningBase, 0.3);
+  warningBlip(time + 0.17, warningBase * 1.0595, 0.26);
+}
+
+function updateGrazeWarningAudio(delta) {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const now = audioCtx.currentTime;
+  const active = grazeCount === 1;
+  setChaseBus('warn', warningGain, active ? 0.1 : 0, active ? 0.3 : 0.4);
+  if (!active) {
+    warningBase = 659.25;
+    warningNextTime = 0;
+    return;
+  }
+  if (warningNextTime < now - 0.3) warningNextTime = now + 0.05;
+  while (warningNextTime < now + 0.3) {
+    scheduleWarningFigure(warningNextTime);
+    warningBase = Math.min(warningBase * 1.0595, 880);
+    warningNextTime += 0.85;
+  }
+}
+
+function playDeathSting() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime;
+  const dive = audioCtx.createOscillator();
+  dive.type = 'sine';
+  dive.frequency.setValueAtTime(160, t);
+  dive.frequency.exponentialRampToValueAtTime(30, t + 0.7);
+  const dg = audioCtx.createGain();
+  dg.gain.setValueAtTime(0.0001, t);
+  dg.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
+  dg.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+  dive.connect(dg);
+  dg.connect(masterGain);
+  dive.start(t);
+  dive.stop(t + 1.0);
+  registerOneShot(dive, [dive, dg]);
+  const scrape = audioCtx.createBufferSource();
+  scrape.buffer = getNoiseBuffer();
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(4500, t + 0.05);
+  bp.frequency.exponentialRampToValueAtTime(850, t + 0.5);
+  bp.Q.value = 9;
+  const sg = audioCtx.createGain();
+  sg.gain.setValueAtTime(0.0001, t + 0.05);
+  sg.gain.exponentialRampToValueAtTime(0.3, t + 0.07);
+  sg.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+  scrape.connect(bp);
+  bp.connect(sg);
+  sg.connect(masterGain);
+  scrape.start(t + 0.05);
+  scrape.stop(t + 0.65);
+  registerOneShot(scrape, [scrape, bp, sg]);
+  const tings = [2980, 4470, 6120];
+  for (let i = 0; i < tings.length; i++) {
+    const ting = audioCtx.createOscillator();
+    ting.type = 'triangle';
+    ting.frequency.value = tings[i];
+    const tg = audioCtx.createGain();
+    tg.gain.setValueAtTime(0.0001, t + 0.05);
+    tg.gain.exponentialRampToValueAtTime(0.05, t + 0.06);
+    tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    ting.connect(tg);
+    tg.connect(masterGain);
+    ting.start(t + 0.05);
+    ting.stop(t + 0.35);
+    registerOneShot(ting, [ting, tg]);
+  }
+}
+
+function playBoardCue() {
+  if (!sfxCanPlay()) return;
+  const t = Math.max(audioCtx.currentTime, nextCueTime);
+  nextCueTime = t + 0.12;
+  const tok = audioCtx.createOscillator();
+  tok.type = 'triangle';
+  tok.frequency.setValueAtTime(196, t);
+  tok.frequency.exponentialRampToValueAtTime(180, t + 0.1);
+  const harmonic = audioCtx.createOscillator();
+  harmonic.type = 'sine';
+  harmonic.frequency.value = 392;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.3, t + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+  const hg = audioCtx.createGain();
+  hg.gain.setValueAtTime(0.0001, t);
+  hg.gain.exponentialRampToValueAtTime(0.1, t + 0.008);
+  hg.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  tok.connect(g);
+  g.connect(masterGain);
+  harmonic.connect(hg);
+  hg.connect(masterGain);
+  tok.start(t);
+  tok.stop(t + 0.16);
+  harmonic.start(t);
+  harmonic.stop(t + 0.12);
+  registerOneShot(tok, [tok, g, harmonic, hg]);
+}
+
+function playCatCue() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime;
+  const chirpFreqs = [1568, 1175];
+  for (let i = 0; i < chirpFreqs.length; i++) {
+    const ct = t + i * 0.09;
+    const chirp = audioCtx.createOscillator();
+    chirp.type = 'sine';
+    chirp.frequency.setValueAtTime(chirpFreqs[i], ct);
+    chirp.frequency.exponentialRampToValueAtTime(chirpFreqs[i] * 0.82, ct + 0.06);
+    const cg = audioCtx.createGain();
+    cg.gain.setValueAtTime(0.0001, ct);
+    cg.gain.exponentialRampToValueAtTime(i === 0 ? 0.22 : 0.18, ct + 0.008);
+    cg.gain.exponentialRampToValueAtTime(0.0001, ct + 0.07);
+    chirp.connect(cg);
+    cg.connect(masterGain);
+    chirp.start(ct);
+    chirp.stop(ct + 0.09);
+    registerOneShot(chirp, [chirp, cg]);
+  }
+}
+
+function initAmbientAudio() {
+  rainGain = audioCtx.createGain();
+  rainGain.gain.value = 0;
+  rainGain.connect(masterGain);
+  const rainLowpass = audioCtx.createBiquadFilter();
+  rainLowpass.type = 'lowpass';
+  rainLowpass.frequency.value = 950;
+  rainLowpass.connect(rainGain);
+  const rainHighpass = audioCtx.createBiquadFilter();
+  rainHighpass.type = 'highpass';
+  rainHighpass.frequency.value = 160;
+  rainHighpass.connect(rainLowpass);
+  const rainSource = audioCtx.createBufferSource();
+  rainSource.buffer = getNoiseBuffer();
+  rainSource.loop = true;
+  rainSource.connect(rainHighpass);
+  rainSource.start();
+  const rainLfo = audioCtx.createOscillator();
+  rainLfo.type = 'sine';
+  rainLfo.frequency.value = 0.06;
+  const rainLfoDepth = audioCtx.createGain();
+  rainLfoDepth.gain.value = 260;
+  rainLfo.connect(rainLfoDepth);
+  rainLfoDepth.connect(rainLowpass.frequency);
+  rainLfo.start();
+}
+
+function scheduleFootstep(time) {
+  const src = audioCtx.createBufferSource();
+  src.buffer = getNoiseBuffer();
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 430;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(0.055, time + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.075);
+  src.connect(lp);
+  lp.connect(g);
+  g.connect(masterGain);
+  src.start(time);
+  src.stop(time + 0.09);
+  registerOneShot(src, [src, lp, g]);
+  const thud = audioCtx.createOscillator();
+  thud.type = 'sine';
+  thud.frequency.setValueAtTime(78, time);
+  thud.frequency.exponentialRampToValueAtTime(52, time + 0.05);
+  const tg = audioCtx.createGain();
+  tg.gain.setValueAtTime(0.0001, time);
+  tg.gain.exponentialRampToValueAtTime(0.045, time + 0.008);
+  tg.gain.exponentialRampToValueAtTime(0.0001, time + 0.06);
+  thud.connect(tg);
+  tg.connect(masterGain);
+  thud.start(time);
+  thud.stop(time + 0.08);
+  registerOneShot(thud, [thud, tg]);
+}
+
+function scheduleHoofClip(time) {
+  const src = audioCtx.createBufferSource();
+  src.buffer = getNoiseBuffer();
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 300;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, time);
+  g.gain.exponentialRampToValueAtTime(0.03, time + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
+  src.connect(lp);
+  lp.connect(g);
+  g.connect(masterGain);
+  src.start(time);
+  src.stop(time + 0.06);
+  registerOneShot(src, [src, lp, g]);
+  const thud = audioCtx.createOscillator();
+  thud.type = 'sine';
+  thud.frequency.value = 88;
+  const tg = audioCtx.createGain();
+  tg.gain.setValueAtTime(0.0001, time);
+  tg.gain.exponentialRampToValueAtTime(0.022, time + 0.006);
+  tg.gain.exponentialRampToValueAtTime(0.0001, time + 0.05);
+  thud.connect(tg);
+  tg.connect(masterGain);
+  thud.start(time);
+  thud.stop(time + 0.06);
+  registerOneShot(thud, [thud, tg]);
+}
+
+function scheduleHoofPattern(time) {
+  const count = 3 + Math.floor(Math.random() * 3);
+  let t = time;
+  for (let i = 0; i < count; i++) {
+    scheduleHoofClip(t);
+    t += 0.1 + Math.random() * 0.035;
+  }
+}
+
+function updateAmbientAudio(delta) {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const now = audioCtx.currentTime;
+  setChaseBus('rain', rainGain, 0.05, 0.6);
+  const stepInterval = Math.min(0.4, Math.max(0.16, 3.4 / currentSpeed()));
+  if (nextStepTime < now - 0.3) nextStepTime = now + 0.05;
+  while (nextStepTime < now + 0.15) {
+    scheduleFootstep(nextStepTime);
+    nextStepTime += stepInterval;
+  }
+  if (nextHoofTime < now - 2) nextHoofTime = now + 3 + Math.random() * 5;
+  if (now >= nextHoofTime) {
+    scheduleHoofPattern(now + 0.1);
+    nextHoofTime = now + 6 + Math.random() * 8;
+  }
+}
+
+function playReliefBell() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime + 0.05;
+  const notes = [523.25, 659.25, 783.99];
+  for (let i = 0; i < notes.length; i++) {
+    const nt = t + i * 0.24;
+    const f = notes[i];
+    const fund = audioCtx.createOscillator();
+    fund.type = 'sine';
+    fund.frequency.value = f;
+    const partial = audioCtx.createOscillator();
+    partial.type = 'sine';
+    partial.frequency.value = f * 2.003;
+    const bellPartial = audioCtx.createOscillator();
+    bellPartial.type = 'sine';
+    bellPartial.frequency.value = f * 2.98;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, nt);
+    g.gain.exponentialRampToValueAtTime(0.2 - i * 0.025, nt + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, nt + 1.5);
+    const pg = audioCtx.createGain();
+    pg.gain.value = 0.35;
+    const bg = audioCtx.createGain();
+    bg.gain.value = 0.12;
+    fund.connect(g);
+    partial.connect(pg);
+    pg.connect(g);
+    bellPartial.connect(bg);
+    bg.connect(g);
+    g.connect(masterGain);
+    fund.start(nt);
+    fund.stop(nt + 1.6);
+    partial.start(nt);
+    partial.stop(nt + 1.6);
+    bellPartial.start(nt);
+    bellPartial.stop(nt + 1.6);
+    registerOneShot(fund, [fund, partial, bellPartial, g, pg, bg]);
+  }
+}
+
+function playClearRelief() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const staggered = [
+    ['warn', warningGain, 0.15],
+    ['ost', ostGain, 0.2],
+    ['trem', tremGain, 0.2],
+    ['heart', heartGain, 0.3],
+    ['drone', droneGain, 0.45],
+    ['rain', rainGain, 0.5]
+  ];
+  for (let i = 0; i < staggered.length; i++) {
+    const entry = staggered[i];
+    if (entry[1]) entry[1].gain.setTargetAtTime(0, t, entry[2]);
+    chaseBusTargets[entry[0]] = -1;
+  }
+  heartActive = false;
+  ostActive = false;
+  chaseBpm = 60;
+  ostStep = 0;
+  nextBeatTime = 0;
+  nextNoteTime = 0;
+  warningBase = 659.25;
+  warningNextTime = 0;
+  nextStepTime = 0;
+  nextHoofTime = 0;
+  playReliefBell();
+}
+
+function applyMuteAudio() {
+  if (!audioCtx || !masterGain) return;
+  const t = audioCtx.currentTime;
+  const g = masterGain.gain;
+  g.cancelScheduledValues(t);
+  g.setValueAtTime(g.value, t);
+  g.linearRampToValueAtTime(sfxMuted ? 0 : MASTER_BASE_LEVEL, t + 0.04);
+}
+
+function toggleMute() {
+  sfxMuted = !sfxMuted;
+  try {
+    localStorage.setItem(MUTE_KEY, sfxMuted ? '1' : '0');
+  } catch (e) {}
+  applyMuteAudio();
+  updateMuteButton();
+}
+
+function updateMuteButton() {
+  homeMuteButton.textContent = sfxMuted ? '取消静音' : '静音';
+  homeMuteButton.setAttribute('aria-pressed', sfxMuted ? 'true' : 'false');
 }
 
 function setBgmMood(calm) {
@@ -2737,10 +3541,10 @@ function playClick() {
   osc.type = 'square';
   osc.frequency.setValueAtTime(2200, t);
   osc.frequency.exponentialRampToValueAtTime(900, t + 0.06);
-  gain.gain.setValueAtTime(0.25, t);
+  gain.gain.setValueAtTime(0.75, t);
   gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
   osc.connect(gain);
-  gain.connect(audioCtx.destination);
+  gain.connect(masterGain);
   osc.start(t);
   osc.stop(t + 0.1);
   const bufferSize = Math.floor(audioCtx.sampleRate * 0.03);
@@ -2755,11 +3559,11 @@ function playClick() {
   noiseFilter.type = 'highpass';
   noiseFilter.frequency.value = 3000;
   const noiseGain = audioCtx.createGain();
-  noiseGain.gain.setValueAtTime(0.15, t);
+  noiseGain.gain.setValueAtTime(0.45, t);
   noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
   noise.connect(noiseFilter);
   noiseFilter.connect(noiseGain);
-  noiseGain.connect(audioCtx.destination);
+  noiseGain.connect(masterGain);
   noise.start(t);
 }
 
@@ -2964,6 +3768,7 @@ function updateCutscene(delta) {
     if (cutsceneTimer >= 0.95 && !clickPlayed) {
       playClick();
       clickPlayed = true;
+      playClearRelief();
     }
     if (cutsceneTimer >= INSERTING_TIME) {
       cutsceneState = 'FREEZE';
@@ -3087,6 +3892,8 @@ function resetRunState() {
 
 function restart() {
   gameState = 'RUNNING';
+  killAllSfx();
+  restoreBgmAudio();
   scrollDistance = 0;
   bonusScore = 0;
   levelNumber = 1;
@@ -3106,6 +3913,7 @@ function restart() {
 
 function nextLevel() {
   gameState = 'RUNNING';
+  killAllSfx();
   levelNumber++;
   levelStartScroll = scrollDistance;
   levelTime = 0;
@@ -3294,6 +4102,7 @@ function update(delta) {
         const wz = obstacle.position.z + obstacle.parent.position.z;
         if (wz > -LEVEL_CONFIG.catTriggerDistance) {
           obstacle.userData.catState = 'dashing';
+          playCatCue();
         }
       } else {
         obstacle.position.x += (obstacle.userData.baseX - obstacle.position.x) *
@@ -3303,6 +4112,9 @@ function update(delta) {
   }
 
   updateJack(delta);
+  updateChaseAudio(delta);
+  updateGrazeWarningAudio(delta);
+  updateAmbientAudio(delta);
 
   let poolTarget = 0;
   for (let i = 0; i < lamps.length; i++) {
@@ -3411,6 +4223,7 @@ applyLevelSettings();
 resetRunState();
 clearFieldObjects();
 updateHomeStats();
+updateMuteButton();
 homeOverlay.style.display = 'flex';
 animate();
 </script>
