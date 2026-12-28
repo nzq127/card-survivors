@@ -34,7 +34,7 @@ import {
   equipBarRects,
   hitEquipSlot,
 } from "./ui/equipment-ui.js";
-import { touchCardLayout, drawTouchCard } from "./ui/touch-ui.js";
+import { touchCardLayout, drawTouchCard, portraitGuideLayout, touchKeyHintLayout } from "./ui/touch-ui.js";
 import { noteFrame } from "./systems/fx.js";
 
 function skillEquipRejectKey(reason) {
@@ -68,6 +68,18 @@ export class Game {
     this.talentSyncNotice = false;
     this.talentBanner = null;
     this.libScroll = 0;
+    this.portraitGuideDismissed = false;
+    this.portraitGuideFallback = false;
+    this.guideAttempt = null;
+    this.guideAttemptedAt = 0;
+    this.touchKeyHint = false;
+    this.touchKeyHintSeen = false;
+    try {
+      this.touchKeyHintSeen = localStorage.getItem("cs.touchKeyHintSeen") === "1";
+    } catch {
+      /* storage unavailable */
+    }
+    Input.worldTargetProbe = (lx, ly) => (this.dungeonMode && this.scene ? this.scene.isChestInteractive(lx, ly) : false);
     this.resetRun();
     if (this.characterId) {
       this.equipmentCleanNotice = cleanLegacyEquipmentData(this.characterId) > 0;
@@ -257,6 +269,10 @@ export class Game {
         life: 1.2,
       });
     }
+    Input.touchBlocked = this.portraitGuideVisible();
+    this.updatePortraitGuide();
+    this.maybeShowTouchKeyHint();
+    this.updateTouchKeyHint();
     this.updateTouchCard();
     switch (this.state) {
       case "charSelect":
@@ -935,6 +951,88 @@ export class Game {
       }
     }
     if (!inRect(layout.box, Input.pointer)) this.touchCard = null;
+  }
+
+  isPortrait() {
+    const w = globalThis.window;
+    return !!w && w.innerHeight > w.innerWidth;
+  }
+
+  portraitGuideVisible() {
+    if (!Input.touchActive || this.portraitGuideDismissed || !this.isPortrait()) return false;
+    return this.state === "menu" || this.state === "charSelect";
+  }
+
+  updatePortraitGuide() {
+    if (!this.portraitGuideVisible()) return;
+    if (
+      this.guideAttempt &&
+      this.guideAttempt.fs === true &&
+      this.guideAttempt.lock === true &&
+      Date.now() - this.guideAttemptedAt > 2000
+    ) {
+      this.portraitGuideFallback = true;
+    }
+    if (!Input.pointer.clicked) return;
+    Input.pointer.clicked = false;
+    const layout = portraitGuideLayout();
+    if (!inRect(layout.button, Input.pointer)) return;
+    if (this.portraitGuideFallback) {
+      this.portraitGuideDismissed = true;
+      this.portraitGuideFallback = false;
+    } else {
+      this.attemptLandscape();
+    }
+  }
+
+  attemptLandscape() {
+    this.guideAttempt = { fs: null, lock: null };
+    this.guideAttemptedAt = Date.now();
+    const doc = globalThis.document;
+    const el = doc && doc.documentElement;
+    let fsP = Promise.resolve(false);
+    if (el && typeof el.requestFullscreen === "function") {
+      try {
+        fsP = Promise.resolve(el.requestFullscreen()).then(() => true, () => false);
+      } catch {
+        fsP = Promise.resolve(false);
+      }
+    }
+    let lockP = Promise.resolve(false);
+    const scr = globalThis.screen;
+    if (scr && scr.orientation && typeof scr.orientation.lock === "function") {
+      try {
+        lockP = Promise.resolve(scr.orientation.lock("landscape")).then(() => true, () => false);
+      } catch {
+        lockP = Promise.resolve(false);
+      }
+    }
+    Promise.all([fsP, lockP]).then(([fs, lock]) => {
+      this.guideAttempt = { fs, lock };
+      if (!fs || !lock) this.portraitGuideFallback = true;
+    });
+  }
+
+  maybeShowTouchKeyHint() {
+    if (!Input.touchActive || this.touchKeyHintSeen || this.touchKeyHint) return;
+    if (this.state !== "playing" && this.state !== "dungeon") return;
+    this.touchKeyHint = true;
+  }
+
+  updateTouchKeyHint() {
+    if (!this.touchKeyHint) return;
+    if (!Input.pointer.clicked) return;
+    const layout = touchKeyHintLayout();
+    if (inRect(layout.button, Input.pointer)) {
+      Input.pointer.clicked = false;
+      this.touchKeyHint = false;
+      this.touchKeyHintSeen = true;
+      try {
+        localStorage.setItem("cs.touchKeyHintSeen", "1");
+      } catch {
+        /* storage unavailable */
+      }
+    }
   }
 
   sceneUiBusy() {

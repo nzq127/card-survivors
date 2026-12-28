@@ -828,6 +828,7 @@ export const TOUCH_CONFIG = {
   joystickDeadZone: 8,
   joystickRange: 60,
   dragThreshold: 12,
+  joystickZone: { xMax: 0.42, yMin: 0.55 },
   touchFx: { particleScale: 0.5, effectsCap: 300, shakeScale: 0.5 },
 };
 

@@ -15,6 +15,8 @@ export const Input = {
   pointer: { x: 0, y: 0, clicked: false, down: false, rightClicked: false },
   touch: { joystick: null, drag: null, operateArmed: false },
   touchActive: false,
+  touchBlocked: false,
+  worldTargetProbe: null,
   safeInsets: { left: 0, right: 0, top: 0, bottom: 0 },
   muted: false,
   debugMove: false,
@@ -28,9 +30,10 @@ export const Input = {
     const i = { left: 0, right: 0, top: 0, bottom: 0, ...(insets || {}) };
     this.safeInsets = i;
     this.touchButtonRects = {
-      confirm: { x: VIEW_W - 170 - i.right, y: VIEW_H - 100 - i.bottom, w: 150, h: 64 },
-      cancel: { x: VIEW_W - 335 - i.right, y: VIEW_H - 100 - i.bottom, w: 150, h: 64 },
-      operate: { x: VIEW_W - 170 - i.right, y: VIEW_H - 178 - i.bottom, w: 150, h: 64 },
+      confirm: { x: VIEW_W - 131 - i.right, y: VIEW_H - 104 - i.bottom, w: 72, h: 72 },
+      cancel: { x: VIEW_W - 132 - i.right, y: VIEW_H - 192 - i.bottom, w: 76, h: 48 },
+      activeSkill: { x: VIEW_W - 236 - i.right, y: VIEW_H - 200 - i.bottom, w: 88, h: 60 },
+      operate: { x: VIEW_W - 380 - i.right, y: VIEW_H - 200 - i.bottom, w: 128, h: 60 },
       skillPanel: { x: VIEW_W - 148 - i.right, y: 182 + i.top, w: 124, h: 44 },
       pause: { x: VIEW_W - 148 - i.right, y: 234 + i.top, w: 124, h: 44 },
     };
@@ -113,6 +116,12 @@ export const Input = {
       this.touch.operateArmed = !this.touch.operateArmed;
       return true;
     }
+    if (name === "activeSkill") {
+      this.pointer.x = lx;
+      this.pointer.y = ly;
+      this.pointer.rightClicked = true;
+      return true;
+    }
     if (name === "skillPanel") {
       skillPanelFlag = true;
       return true;
@@ -171,21 +180,22 @@ export const Input = {
       for (const touch of e.changedTouches) {
         this.touchActive = true;
         const p = this.toLogical(touch.clientX, touch.clientY);
+        if (this.touchBlocked) {
+          if (!this.touch.drag) {
+            this.touch.drag = { id: touch.identifier, x: p.x, y: p.y, startX: p.x, startY: p.y, held: 0, moved: false, fired: false, consumed: false };
+            this.pointer.x = p.x;
+            this.pointer.y = p.y;
+          }
+          continue;
+        }
         if (this.handleTouchButton(p.x, p.y)) continue;
-        if (touch.clientX < window.innerWidth / 2 && !this.touch.joystick) {
+        const worldTarget = this.worldTargetProbe ? this.worldTargetProbe(p.x, p.y) : false;
+        const zone = TOUCH_CONFIG.joystickZone;
+        const inZone = touch.clientX < window.innerWidth * zone.xMax && touch.clientY > window.innerHeight * zone.yMin;
+        if (!worldTarget && inZone && !this.touch.joystick) {
           this.touch.joystick = { id: touch.identifier, ox: touch.clientX, oy: touch.clientY, x: touch.clientX, y: touch.clientY };
         } else if (!this.touch.drag) {
-          this.touch.drag = {
-            id: touch.identifier,
-            x: p.x,
-            y: p.y,
-            startX: p.x,
-            startY: p.y,
-            held: 0,
-            moved: false,
-            fired: false,
-            consumed: false,
-          };
+          this.touch.drag = { id: touch.identifier, x: p.x, y: p.y, startX: p.x, startY: p.y, held: 0, moved: false, fired: false, consumed: false };
           this.pointer.x = p.x;
           this.pointer.y = p.y;
         }

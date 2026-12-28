@@ -119,10 +119,16 @@ export function drawHud(ctx, game) {
     ctx.lineWidth = bActive ? 2 : 1;
     ctx.strokeRect(br.x, br.y, br.w, br.h);
     ctx.fillStyle = "#ffffff";
-    ctx.font = `14px ${FONT}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(t("hud.equipPanelButton"), br.x + br.w / 2, br.y + br.h / 2);
+    if (Input.touchActive) {
+      drawTouchIcon(ctx, "equip", br.x + br.w / 2, br.y + 14, "#b0bec5");
+      ctx.font = `13px ${FONT}`;
+      ctx.fillText(t("hud.equipPanelButton"), br.x + br.w / 2, br.y + 35);
+    } else {
+      ctx.font = `14px ${FONT}`;
+      ctx.fillText(t("hud.equipPanelButton"), br.x + br.w / 2, br.y + br.h / 2);
+    }
     ctx.textAlign = "right";
     ctx.textBaseline = "top";
   }
@@ -165,9 +171,74 @@ const TOUCH_BUTTON_LABELS = {
   confirm: "touch.confirmLabel",
   cancel: "touch.cancelLabel",
   operate: "touch.operateLabel",
+  activeSkill: "touch.activeLabel",
   skillPanel: "touch.skillPanelLabel",
   pause: "touch.pauseLabel",
 };
+
+const TOUCH_BUTTON_COLORS = {
+  confirm: { fill: "rgba(46,125,50,0.92)", stroke: "#80cbc4" },
+  cancel: { fill: "rgba(10,14,20,0.6)", stroke: "#78909c" },
+  operate: { fill: "rgba(10,14,20,0.6)", stroke: "#80deea" },
+  activeSkill: { fill: "rgba(10,14,20,0.6)", stroke: "#ff7043" },
+  skillPanel: { fill: "rgba(10,14,20,0.6)", stroke: "#546e7a" },
+  pause: { fill: "rgba(10,14,20,0.6)", stroke: "#546e7a" },
+};
+
+export function drawTouchIcon(ctx, name, cx, cy, color) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
+  if (name === "confirm") {
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy - 2);
+    ctx.lineTo(cx - 2, cy + 5);
+    ctx.lineTo(cx + 9, cy - 7);
+    ctx.stroke();
+  } else if (name === "cancel") {
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy - 6);
+    ctx.lineTo(cx + 6, cy + 6);
+    ctx.moveTo(cx + 6, cy - 6);
+    ctx.lineTo(cx - 6, cy + 6);
+    ctx.stroke();
+  } else if (name === "operate") {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - 5);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + 4, cy + 3);
+    ctx.stroke();
+  } else if (name === "activeSkill") {
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 4, cy + Math.sin(a) * 4);
+      ctx.lineTo(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10);
+      ctx.stroke();
+    }
+  } else if (name === "skillPanel") {
+    ctx.strokeRect(cx - 10, cy - 6, 13, 16);
+    ctx.strokeRect(cx - 4, cy - 9, 13, 16);
+  } else if (name === "pause") {
+    ctx.fillRect(cx - 7, cy - 7, 5, 14);
+    ctx.fillRect(cx + 2, cy - 7, 5, 14);
+  } else if (name === "equip") {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 9);
+    ctx.lineTo(cx + 8, cy - 5);
+    ctx.lineTo(cx + 8, cy + 2);
+    ctx.quadraticCurveTo(cx + 8, cy + 7, cx, cy + 10);
+    ctx.quadraticCurveTo(cx - 8, cy + 7, cx - 8, cy + 2);
+    ctx.lineTo(cx - 8, cy - 5);
+    ctx.closePath();
+    ctx.stroke();
+  }
+}
 
 export function drawTouchButtons(ctx) {
   const rects = Input.touchButtonRects;
@@ -175,38 +246,34 @@ export function drawTouchButtons(ctx) {
   ctx.textBaseline = "middle";
   for (const name of Object.keys(rects)) {
     const r = rects[name];
+    const colors = TOUCH_BUTTON_COLORS[name] || { fill: "rgba(10,14,20,0.6)", stroke: "#546e7a" };
     const armed = name === "operate" && Input.touch.operateArmed;
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
     if (name === "confirm") {
-      const cx = r.x + r.w / 2;
-      const cy = r.y + r.h / 2;
-      ctx.fillStyle = "rgba(38,50,56,0.85)";
+      ctx.fillStyle = colors.fill;
       ctx.beginPath();
-      ctx.arc(cx, cy, r.h / 2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r.w / 2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#80cbc4";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = colors.stroke;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.arc(cx, cy, r.h / 2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, r.w / 2, 0, Math.PI * 2);
       ctx.stroke();
+      drawTouchIcon(ctx, name, cx, cy - 9, "#ffffff");
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.fillText(t(TOUCH_BUTTON_LABELS[name]), cx, cy + 15);
     } else {
-      ctx.fillStyle = armed ? "#37474f" : "rgba(10,14,20,0.6)";
+      ctx.fillStyle = armed ? "#37474f" : colors.fill;
       ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = armed ? "#ffd54f" : "#546e7a";
-      ctx.lineWidth = armed ? 2 : 1;
+      ctx.strokeStyle = armed ? "#ffd54f" : colors.stroke;
+      ctx.lineWidth = armed ? 2.5 : 2;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
+      drawTouchIcon(ctx, name, cx, cy - 9, colors.stroke);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(t(TOUCH_BUTTON_LABELS[name]), cx, cy + 13);
     }
-    ctx.fillStyle = "#ffffff";
-    ctx.font = name === "skillPanel" || name === "pause" ? `bold 15px ${FONT}` : `bold 20px ${FONT}`;
-    ctx.fillText(t(TOUCH_BUTTON_LABELS[name]), r.x + r.w / 2, r.y + r.h / 2);
   }
-}
-
-export function drawOrientationHint(ctx) {
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(0, 0, VIEW_W, 64);
-  ctx.fillStyle = "#ffd54f";
-  ctx.font = `18px ${FONT}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(t("ui.portraitHint"), VIEW_W / 2, 32);
 }

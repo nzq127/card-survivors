@@ -4,7 +4,7 @@ import { Game } from "./game.js";
 import { startLoop } from "./core/loop.js";
 import { Input } from "./core/input.js";
 import { initAudio } from "./systems/audio.js";
-import { drawOrientationHint } from "./ui/hud.js";
+import { drawPortraitGuide, drawTouchKeyHint } from "./ui/touch-ui.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -71,6 +71,7 @@ startLoop(
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(view.dpr * view.scale, 0, 0, view.dpr * view.scale, view.dpr * view.ox, view.dpr * view.oy);
     game.render(ctx);
-    if (Input.touchActive && window.innerHeight > window.innerWidth) drawOrientationHint(ctx);
+    if (game.touchKeyHint) drawTouchKeyHint(ctx);
+    if (game.portraitGuideVisible()) drawPortraitGuide(ctx, game);
   }
 );

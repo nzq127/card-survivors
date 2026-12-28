@@ -5,9 +5,8 @@ import { TOUCH_CONFIG, VIEW_W, VIEW_H } from "../src/config.js";
 import { Game } from "../src/game.js";
 import { SKILLS } from "../src/data/skills.js";
 import { skillPanelLayout, skillConfirmRects } from "../src/ui/skill-ui.js";
-import { touchCardLayout } from "../src/ui/touch-ui.js";
+import { touchCardLayout, drawTouchKeyHint, drawPortraitGuide } from "../src/ui/touch-ui.js";
 import { fxParticleCount, applyShake } from "../src/systems/fx.js";
-import { drawOrientationHint } from "../src/ui/hud.js";
 import { t } from "../src/data/zh-CN.js";
 
 const FILL_IDS = ["knife", "whip", "boots", "vigor", "edge", "magnet"];
@@ -230,30 +229,32 @@ test("requirement 16: joystick still works while a detail card is open", () => {
   resetInput();
 });
 
-test("requirement 9/10: safe insets shift touch buttons; portrait hint and render do not throw", () => {
+test("requirement 9/10: safe insets shift touch buttons; render and guide/hint do not throw", () => {
   resetInput();
   const game = makeGame();
   game.startDungeon();
   Input.touchActive = true;
   Input.applySafeInsets({ left: 44, right: 20, top: 0, bottom: 34 });
   const confirm = Input.touchButtonRects.confirm;
-  assert.equal(confirm.x, VIEW_W - 190);
-  assert.equal(confirm.y, VIEW_H - 134);
+  assert.equal(confirm.x, VIEW_W - 151);
+  assert.equal(confirm.y, VIEW_H - 138);
   const skillPanel = Input.touchButtonRects.skillPanel;
   assert.equal(skillPanel.x, VIEW_W - 168);
-  for (const name of ["confirm", "cancel", "operate", "skillPanel", "pause"]) {
+  for (const name of ["confirm", "cancel", "operate", "activeSkill", "skillPanel", "pause"]) {
     const b = Input.touchButtonRects[name];
     assert.ok(b.w >= 44 && b.h >= 44, `${name} button >= 44px`);
   }
   const ctx = stubCtx();
   game.update(1 / 60);
   game.render(ctx);
-  drawOrientationHint(ctx);
-  assert.notEqual(t("ui.portraitHint"), "ui.portraitHint");
+  drawTouchKeyHint(ctx);
+  drawPortraitGuide(ctx, game);
+  assert.notEqual(t("guide.title"), "guide.title");
+  assert.notEqual(t("hint.gotIt"), "hint.gotIt");
   Input.applySafeInsets(null);
   game.update(1 / 60);
   game.render(ctx);
-  assert.equal(Input.touchButtonRects.confirm.x, VIEW_W - 170);
+  assert.equal(Input.touchButtonRects.confirm.x, VIEW_W - 131);
   resetInput();
 });
 
@@ -274,7 +275,7 @@ test("requirement 11: touch mode degrades particles and shake without disabling 
 test("requirement 3/4: touch buttons route to existing channels; finishDrag tap semantics", () => {
   resetInput();
   const rects = Input.touchButtonRects;
-  assert.ok(rects.confirm && rects.cancel && rects.operate && rects.skillPanel && rects.pause);
+  assert.ok(rects.confirm && rects.cancel && rects.operate && rects.activeSkill && rects.skillPanel && rects.pause);
   Input.handleTouchButton(rects.operate.x + 5, rects.operate.y + 5);
   assert.equal(Input.touch.operateArmed, true);
   Input.handleTouchButton(rects.operate.x + 5, rects.operate.y + 5);
@@ -283,6 +284,11 @@ test("requirement 3/4: touch buttons route to existing channels; finishDrag tap 
   assert.equal(Input.consumeSkillPanel(), true);
   Input.handleTouchButton(rects.pause.x + 5, rects.pause.y + 5);
   assert.equal(Input.consumeCancel(), true);
+  Input.handleTouchButton(rects.activeSkill.x + 5, rects.activeSkill.y + 5);
+  assert.equal(Input.pointer.rightClicked, true);
+  assert.equal(Input.pointer.x, rects.activeSkill.x + 5);
+  Input.pointer.rightClicked = false;
+  Input.flushFrame();
 
   Input.touch.drag = { id: 7, x: 600, y: 300, startX: 600, startY: 300, held: 0.1, moved: false, fired: false, consumed: false };
   Input.finishDrag(7);

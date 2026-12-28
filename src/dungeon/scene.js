@@ -2569,6 +2569,23 @@ export class DungeonScene {
     }
   }
 
+  isChestInteractive(lx, ly) {
+    if (!this.campaign.floorRun) return false;
+    const wp = this.screenToWorld(lx, ly);
+    if (this.chestOptions && this.chestCenter) {
+      const rects = chestOptionLayout(this.chestCenter, this.chestOptions.drops.length);
+      for (const r of rects) {
+        if (pointInRect(r, wp)) return true;
+      }
+      return pointInRect(this.chestRerollRect(), wp);
+    }
+    if (this.chest && !this.chest.opened) {
+      const rect = { x: this.chest.x - 26, y: this.chest.y - 20, w: 52, h: 40 };
+      return rectReach(rect, wp.x, wp.y, 10);
+    }
+    return false;
+  }
+
   updateChest() {
     const fr = this.campaign.floorRun;
     if (!fr) return;
