@@ -13,7 +13,8 @@ let debugUpgradeFlag = false;
 export const Input = {
   move: { x: 0, y: 0 },
   pointer: { x: 0, y: 0, clicked: false, down: false, rightClicked: false },
-  touch: { joystick: null, drag: null, operateArmed: false },
+  touch: { joystick: null, drag: null, operateArmed: false, pressed: null },
+  touchQueue: [],
   touchActive: false,
   touchBlocked: false,
   zoneProbe: null,
@@ -25,6 +26,7 @@ export const Input = {
   debugMove: false,
   wheelDelta: 0,
   touchButtonRects: {},
+  touchHitRects: {},
   toLogical(x, y) {
     return { x, y };
   },
@@ -32,14 +34,27 @@ export const Input = {
   applySafeInsets(insets) {
     const i = { left: 0, right: 0, top: 0, bottom: 0, ...(insets || {}) };
     this.safeInsets = i;
-    this.touchButtonRects = {
+    const defs = {
       confirm: { x: VIEW_W - 131 - i.right, y: VIEW_H - 104 - i.bottom, w: 72, h: 72 },
       cancel: { x: VIEW_W - 132 - i.right, y: VIEW_H - 192 - i.bottom, w: 76, h: 48 },
       activeSkill: { x: VIEW_W - 236 - i.right, y: VIEW_H - 200 - i.bottom, w: 88, h: 60 },
       operate: { x: VIEW_W - 380 - i.right, y: VIEW_H - 200 - i.bottom, w: 128, h: 60 },
-      skillPanel: { x: VIEW_W - 148 - i.right, y: 182 + i.top, w: 124, h: 44 },
-      pause: { x: VIEW_W - 148 - i.right, y: 234 + i.top, w: 124, h: 44 },
+      skillPanel: { x: VIEW_W - 148 - i.right, y: 188 + i.top, w: 124, h: 44 },
+      pause: { x: VIEW_W - 148 - i.right, y: 246 + i.top, w: 124, h: 44 },
     };
+    const pad = TOUCH_CONFIG.hitPad;
+    const minHit = TOUCH_CONFIG.hitMin;
+    this.touchButtonRects = {};
+    this.touchHitRects = {};
+    for (const [name, r] of Object.entries(defs)) {
+      this.touchButtonRects[name] = { x: r.x, y: r.y, w: r.w, h: r.h };
+      this.touchHitRects[name] = {
+        x: r.x - pad,
+        y: r.y - pad,
+        w: Math.max(r.w + pad * 2, minHit),
+        h: Math.max(r.h + pad * 2, minHit),
+      };
+    }
   },
 
   handleKeyDown(code) {
@@ -97,7 +112,7 @@ export const Input = {
   },
 
   touchButtonAt(lx, ly) {
-    const rects = this.touchButtonRects;
+    const rects = this.touchHitRects;
     for (const name of Object.keys(rects)) {
       const r = rects[name];
       if (lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h) return name;
@@ -110,10 +125,23 @@ export const Input = {
     this.touchPressMeasured = false;
   },
 
-  handleTouchButton(lx, ly) {
+  vibrateButton() {
+    const ms = TOUCH_CONFIG.vibrateMs;
+    if (ms > 0 && typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try {
+        navigator.vibrate(ms);
+      } catch {
+        /* ignore */
+      }
+    }
+  },
+
+  handleTouchButton(lx, ly, id) {
     const name = this.touchButtonAt(lx, ly);
     if (!name) return false;
     this.markPress();
+    this.touch.pressed = { name, id: id ?? null };
+    this.vibrateButton();
     if (name === "confirm") {
       confirmFlag = true;
       return true;
@@ -186,98 +214,58 @@ export const Input = {
   },
 
   attachTouch(canvas) {
-    const start = (e) => {
+    const push = (type, e) => {
       for (const touch of e.changedTouches) {
-        this.touchActive = true;
-        const p = this.toLogical(touch.clientX, touch.clientY);
-        if (this.touchBlocked) {
-          this.markPress();
-          this.pointer.x = p.x;
-          this.pointer.y = p.y;
-          this.pointer.clicked = true;
-          continue;
-        }
-        if (this.handleTouchButton(p.x, p.y)) continue;
-        const gz = this.zoneProbe ? this.zoneProbe(p.x, p.y) : null;
-        if (gz === "option") {
-          this.markPress();
-          this.pointer.x = p.x;
-          this.pointer.y = p.y;
-          this.pointer.clicked = true;
-          continue;
-        }
-        const jz = TOUCH_CONFIG.joystickZone;
-        const inJs = touch.clientX < window.innerWidth * jz.xMax && touch.clientY > window.innerHeight * jz.yMin;
-        if (gz !== "rightclick" && inJs && !this.touch.joystick) {
-          this.touch.joystick = { id: touch.identifier, ox: touch.clientX, oy: touch.clientY, x: touch.clientX, y: touch.clientY };
-          continue;
-        }
-        if (!this.touch.drag) {
-          this.touch.drag = {
-            id: touch.identifier,
-            x: p.x,
-            y: p.y,
-            startX: p.x,
-            startY: p.y,
-            held: 0,
-            moved: false,
-            fired: false,
-            consumed: false,
-            longPress: gz === "rightclick",
-          };
-          this.pointer.x = p.x;
-          this.pointer.y = p.y;
-        }
+        this.touchQueue.push({ type, id: touch.identifier, x: touch.clientX, y: touch.clientY });
       }
+    };
+    const start = (e) => {
+      this.touchActive = true;
+      push("start", e);
       e.preventDefault();
     };
     const move = (e) => {
-      const js = this.touch.joystick;
-      if (js) {
-        for (const touch of e.changedTouches) {
-          if (touch.identifier === js.id) {
-            js.x = touch.clientX;
-            js.y = touch.clientY;
-          }
-        }
-      }
-      const d = this.touch.drag;
-      if (d) {
-        for (const touch of e.changedTouches) {
-          if (touch.identifier === d.id) {
-            const p = this.toLogical(touch.clientX, touch.clientY);
-            d.x = p.x;
-            d.y = p.y;
-            if (Math.hypot(p.x - d.startX, p.y - d.startY) > TOUCH_CONFIG.dragThreshold) d.moved = true;
-          }
-        }
-      }
+      push("move", e);
       e.preventDefault();
     };
-    const end = (e) => {
-      const js = this.touch.joystick;
-      if (js) {
-        for (const touch of e.changedTouches) {
-          if (touch.identifier === js.id) this.touch.joystick = null;
-        }
-      }
-      const d = this.touch.drag;
-      if (d) {
-        for (const touch of e.changedTouches) {
-          if (touch.identifier === d.id) this.finishDrag(d.id);
-        }
-      }
+    const release = (e) => {
+      this.releaseTouchEnd(e.changedTouches);
+      if (e.preventDefault) e.preventDefault();
     };
     canvas.addEventListener("touchstart", start, { passive: false });
     canvas.addEventListener("touchmove", move, { passive: false });
-    canvas.addEventListener("touchend", end);
-    canvas.addEventListener("touchcancel", end);
+    canvas.addEventListener("touchend", release);
+    canvas.addEventListener("touchcancel", release);
+    const win = globalThis.window;
+    if (win && typeof win.addEventListener === "function") {
+      win.addEventListener("blur", () => {
+        this.touch.joystick = null;
+        this.touch.drag = null;
+        this.touch.pressed = null;
+        this.touchQueue.length = 0;
+      });
+    }
+  },
+
+  releaseTouchEnd(touches) {
+    for (const touch of touches) {
+      const id = touch.identifier;
+      const js = this.touch.joystick;
+      if (js && js.id === id) this.touch.joystick = null;
+      const d = this.touch.drag;
+      if (d && d.id === id) this.finishDrag(id);
+      const pr = this.touch.pressed;
+      if (pr && pr.id === id) this.touch.pressed = null;
+      for (let i = this.touchQueue.length - 1; i >= 0; i--) {
+        if (this.touchQueue[i].id === id) this.touchQueue.splice(i, 1);
+      }
+    }
   },
 
   finishDrag(id) {
     const d = this.touch.drag;
     if (!d || (id !== undefined && d.id !== id)) return;
-    if (!d.moved && !d.fired && !d.consumed) {
+    if (!d.moved && !d.consumed) {
       this.pointer.x = d.x;
       this.pointer.y = d.y;
       if (this.touch.operateArmed) {
@@ -291,14 +279,63 @@ export const Input = {
   },
 
   updateTouch(dt) {
+    const q = this.touchQueue;
+    if (!q.length) return;
+    const events = q.slice();
+    q.length = 0;
+    for (const ev of events) {
+      if (ev.type === "start") this.processTouchStart(ev);
+      else if (ev.type === "move") this.processTouchMove(ev);
+    }
+  },
+
+  processTouchStart(ev) {
+    this.touchActive = true;
+    const p = this.toLogical(ev.x, ev.y);
+    if (this.touchBlocked) {
+      this.markPress();
+      this.pointer.x = p.x;
+      this.pointer.y = p.y;
+      this.pointer.clicked = true;
+      return;
+    }
+    if (this.handleTouchButton(p.x, p.y, ev.id)) return;
+    const gz = this.zoneProbe ? this.zoneProbe(p.x, p.y) : null;
+    if (gz === "option") {
+      this.markPress();
+      this.pointer.x = p.x;
+      this.pointer.y = p.y;
+      this.pointer.clicked = true;
+      return;
+    }
+    const jz = TOUCH_CONFIG.joystickZone;
+    const win = globalThis.window;
+    const vw = win && win.innerWidth ? win.innerWidth : VIEW_W;
+    const vh = win && win.innerHeight ? win.innerHeight : VIEW_H;
+    const inJs = ev.x < vw * jz.xMax && ev.y > vh * jz.yMin;
+    if (gz !== "rightclick" && inJs && !this.touch.joystick) {
+      this.touch.joystick = { id: ev.id, ox: ev.x, oy: ev.y, x: ev.x, y: ev.y };
+      return;
+    }
+    if (!this.touch.drag) {
+      this.touch.drag = { id: ev.id, x: p.x, y: p.y, startX: p.x, startY: p.y, moved: false, consumed: false };
+      this.pointer.x = p.x;
+      this.pointer.y = p.y;
+    }
+  },
+
+  processTouchMove(ev) {
+    const js = this.touch.joystick;
+    if (js && js.id === ev.id) {
+      js.x = ev.x;
+      js.y = ev.y;
+    }
     const d = this.touch.drag;
-    if (!d || d.moved || d.fired || d.consumed || !d.longPress) return;
-    d.held += dt;
-    if (d.held * 1000 >= TOUCH_CONFIG.longPressMs) {
-      this.pointer.x = d.x;
-      this.pointer.y = d.y;
-      this.pointer.rightClicked = true;
-      d.fired = true;
+    if (d && d.id === ev.id) {
+      const p = this.toLogical(ev.x, ev.y);
+      d.x = p.x;
+      d.y = p.y;
+      if (Math.hypot(p.x - d.startX, p.y - d.startY) > TOUCH_CONFIG.dragThreshold) d.moved = true;
     }
   },
 

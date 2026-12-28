@@ -14,6 +14,8 @@ export const uiRects = {
   retry: { x: VIEW_W / 2 - 180, y: 560, w: 160, h: 52 },
   overMenu: { x: VIEW_W / 2 + 20, y: 560, w: 160, h: 52 },
   switchChar: { x: VIEW_W / 2 - 90, y: 532, w: 180, h: 44 },
+  settings: { x: VIEW_W / 2 - 232, y: 400, w: 120, h: 52 },
+  settingsPause: { x: VIEW_W / 2 + 112, y: 392, w: 120, h: 52 },
 };
 
 export function inRect(r, p) {
@@ -96,6 +98,7 @@ export function drawMenu(ctx, game) {
   ctx.fillText(game.bestTime > 0 ? t("menu.best", { v: formatTime(game.bestTime) }) : t("menu.noBest"), VIEW_W / 2, 320);
   drawButton(ctx, uiRects.start, t("menu.start"));
   drawButton(ctx, uiRects.dungeon, t("menu.dungeon"));
+  drawButton(ctx, uiRects.settings, t("menu.settings"));
   if (game.characterId && CHARACTERS[game.characterId]) {
     ctx.fillStyle = CHARACTERS[game.characterId].color;
     ctx.font = `16px ${FONT}`;
@@ -195,6 +198,7 @@ export function drawPause(ctx, skills) {
   }
   drawButton(ctx, uiRects.resume, t("pause.resume"));
   drawButton(ctx, uiRects.pauseMenu, t("pause.home"));
+  drawButton(ctx, uiRects.settingsPause, t("menu.settings"));
   ctx.fillStyle = "#78909c";
   ctx.font = `15px ${FONT}`;
   ctx.fillText(t("pause.hint"), VIEW_W / 2, 470);

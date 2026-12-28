@@ -1,4 +1,4 @@
-import { STORAGE_KEY, STORAGE_CHARACTER_KEY, CHARACTERS } from "../config.js";
+import { STORAGE_KEY, STORAGE_CHARACTER_KEY, CHARACTERS, GROUND_FILTER_OPTIONS, GROUND_FILTER_DEFAULT } from "../config.js";
 import { equipmentById } from "../data/equipment.js";
 
 const memory = new Map();
@@ -63,6 +63,18 @@ export function cleanLegacySkillData() {
     return false;
   }
   return cleaned;
+}
+
+const GROUND_FILTER_KEY = "cs.groundFilter";
+
+export function loadGroundFilter() {
+  const v = rawGet(GROUND_FILTER_KEY);
+  return GROUND_FILTER_OPTIONS.includes(v) ? v : GROUND_FILTER_DEFAULT;
+}
+
+export function saveGroundFilter(value) {
+  if (!GROUND_FILTER_OPTIONS.includes(value)) return;
+  rawSet(GROUND_FILTER_KEY, value);
 }
 
 const SKILL_MIRROR_KEY = "cs.skillMirror";

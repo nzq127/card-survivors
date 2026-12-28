@@ -96,19 +96,39 @@ test("requirement 15: HUD buttons fire on pointerdown with no delay; hit==visibl
     assert.equal(shifted.y, base.y - 20);
     Input.applySafeInsets(null);
 
-    // pointerdown fires immediately (no 300ms wait), creates no gesture
+    // pointerdown fires on the first per-frame queue drain (no 300ms wait), creates no gesture
     const btn = Input.touchButtonRects.confirm;
     handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: btn.x + btn.w / 2, clientY: btn.y + btn.h / 2 }], preventDefault() {} });
-    assert.equal(Input.consumeConfirm(), true, "confirm fires synchronously on pointerdown");
+    Input.updateTouch(1 / 60);
+    assert.equal(Input.consumeConfirm(), true, "confirm fires on pointerdown drain");
     assert.equal(Input.touch.drag, null, "button press creates no gesture drag");
     assert.equal(Input.touch.joystick, null, "button press does not start joystick");
     Input.updateTouch(0.5);
     assert.equal(Input.pointer.rightClicked, false, "no long-press in button area");
 
-    // 10 rapid clicks, each consumed independently
+    // hit rects extend the visible rects by padding and stay >= 56px (req 24)
+    for (const name of Object.keys(Input.touchHitRects)) {
+      const hv = Input.touchHitRects[name];
+      const vr = Input.touchButtonRects[name];
+      assert.ok(hv.w >= 56 && hv.h >= 56, `${name} hit >= 56px`);
+      assert.ok(hv.x <= vr.x && hv.y <= vr.y && hv.x + hv.w >= vr.x + vr.w && hv.y + hv.h >= vr.y + vr.h, `${name} hit covers visible`);
+    }
+    // hit rects never overlap each other
+    const names = Object.keys(Input.touchHitRects);
+    for (let i = 0; i < names.length; i++) {
+      for (let j = i + 1; j < names.length; j++) {
+        const a = Input.touchHitRects[names[i]];
+        const b = Input.touchHitRects[names[j]];
+        const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+        assert.equal(overlap, false, `${names[i]} vs ${names[j]} hit overlap`);
+      }
+    }
+
+    // 10 rapid clicks, each consumed independently (one frame each)
     let count = 0;
     for (let i = 0; i < 10; i++) {
       handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: btn.x + btn.w / 2, clientY: btn.y + btn.h / 2 }], preventDefault() {} });
+      Input.updateTouch(1 / 60);
       if (Input.consumeConfirm()) count++;
     }
     assert.equal(count, 10, "10 rapid clicks all succeed");
@@ -209,11 +229,13 @@ test("requirement 17: chest option fires on pointerdown same-frame, unaffected b
     assert.equal(game.computeGestureZone(sx, sy), "option", "chest option is an option-zone target");
     Input.touchActive = true;
     handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: sx, clientY: sy }], preventDefault() {} });
+    Input.updateTouch(1 / 60);
     assert.equal(Input.pointer.clicked, true, "option fires on pointerdown");
     assert.equal(Input.touch.drag, null, "no gesture in option area");
     Input.updateTouch(0.5);
     assert.equal(Input.pointer.rightClicked, false, "long-press disabled in option panel");
     handlers.touchmove({ changedTouches: [{ identifier: 1, clientX: sx + 30, clientY: sy }], preventDefault() {} });
+    Input.updateTouch(1 / 60);
     assert.equal(Input.pointer.clicked, true, "move after down does not cancel the down-click");
     scene.updateChestOptions();
     assert.equal(scene.chestOptions, null);
@@ -248,6 +270,7 @@ test("requirement 17: shop item opens detail card on pointerdown; card buy butto
     const cy = r0.y + r0.h / 2;
     assert.equal(game.computeGestureZone(cx, cy), "option", "shop item is an option-zone target");
     handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: cx, clientY: cy }], preventDefault() {} });
+    Input.updateTouch(1 / 60);
     assert.equal(Input.pointer.clicked, true, "shop item fires on pointerdown");
     scene.updateShop();
     assert.ok(game.touchCard);
@@ -259,6 +282,7 @@ test("requirement 17: shop item opens detail card on pointerdown; card buy butto
     Input.zoneProbe = (lx, ly) => game.computeGestureZone(lx, ly);
     Input.touchActive = true;
     handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: buyBtn.rect.x + 10, clientY: buyBtn.rect.y + 10 }], preventDefault() {} });
+    Input.updateTouch(1 / 60);
     assert.equal(Input.pointer.clicked, true, "card buy button fires on pointerdown");
     game.updateTouchCard();
     assert.equal(game.touchCard, null);
@@ -269,26 +293,34 @@ test("requirement 17: shop item opens detail card on pointerdown; card buy butto
   }
 });
 
-test("requirement 17: rightclick areas keep long-press; option areas never long-press", () => {
+test("requirement 36: long-press removed entirely; rightclick areas use tap/operate; option areas fire on pointerdown", () => {
   resetInput();
   const game = makeDungeonGame();
   const scene = game.scene;
-  // equip a skill into slot 0 so the slot is a rightclick target
   game.skills.gainSkill("knife");
   game.skills.tryEquip("knife", 0);
   const savedWindow = globalThis.window;
   globalThis.window = { innerWidth: VIEW_W, innerHeight: VIEW_H };
   try {
     resetInput();
-    // a rightclick-zone drag long-presses
-    Input.touch.drag = { id: 1, x: 100, y: 600, startX: 100, startY: 600, held: 0, moved: false, fired: false, consumed: false, longPress: true };
-    Input.updateTouch(TOUCH_CONFIG.longPressMs / 1000 + 0.01);
-    assert.equal(Input.pointer.rightClicked, true, "rightclick-area long-press fires");
-    // an option-area press (no drag) never long-presses
+    // long-press removed: holding a drag never fires right-click
+    Input.touch.drag = { id: 1, x: 100, y: 600, startX: 100, startY: 600, moved: false, consumed: false };
+    Input.updateTouch(10);
+    assert.equal(Input.pointer.rightClicked, false, "held drag never fires right-click");
+    // rightclick-area tap clicks (detail card / selection)
     resetInput();
-    Input.touch.drag = { id: 2, x: 100, y: 600, startX: 100, startY: 600, held: 0, moved: false, fired: false, consumed: false, longPress: false };
-    Input.updateTouch(TOUCH_CONFIG.longPressMs / 1000 + 0.01);
-    assert.equal(Input.pointer.rightClicked, false, "non-rightclick area does not long-press");
+    Input.touch.drag = { id: 2, x: 100, y: 600, startX: 100, startY: 600, moved: false, consumed: false };
+    Input.finishDrag(2);
+    assert.equal(Input.pointer.clicked, true, "rightclick-area tap clicks");
+    assert.equal(Input.pointer.rightClicked, false);
+    // operate-armed tap fires right-click (the explicit replacement for long-press)
+    resetInput();
+    Input.touch.operateArmed = true;
+    Input.touch.drag = { id: 3, x: 100, y: 600, startX: 100, startY: 600, moved: false, consumed: false };
+    Input.finishDrag(3);
+    assert.equal(Input.pointer.rightClicked, true, "operate-armed tap fires right-click");
+    assert.equal(Input.pointer.clicked, false);
+    assert.equal(Input.touch.operateArmed, false);
   } finally {
     globalThis.window = savedWindow;
     resetInput();

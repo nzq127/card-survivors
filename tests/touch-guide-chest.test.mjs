@@ -227,6 +227,7 @@ test("requirement 20: touch tap on chest option selects it (probe beats joystick
   assert.ok(sx < zoneX && sy > zoneY, "option 0 is inside the joystick zone");
 
   handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: sx, clientY: sy }], preventDefault() {} });
+  Input.updateTouch(1 / 60);
   assert.equal(Input.touch.joystick, null, "zone probe beat the joystick zone");
   assert.equal(Input.touch.drag, null, "option target consumed on pointerdown (no gesture)");
   assert.equal(Input.pointer.clicked, true, "option fires on pointerdown");

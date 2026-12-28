@@ -230,6 +230,53 @@ export function dragonForRound(round) {
   return DRAGON_CONFIG[DRAGON_ORDER[(Math.max(1, Math.round(round)) - 1) % DRAGON_ORDER.length]];
 }
 
+export const TELEGRAPH_FLOOR = 1.2;
+
+export const DRAGON_ROUND_CONFIG = {
+  1: { rateMul: 1.0, densityMul: 1.0, telegraphMul: 1.0 },
+  2: { rateMul: 1.2, densityMul: 1.25, telegraphMul: 0.92 },
+  3: { rateMul: 1.45, densityMul: 1.5, telegraphMul: 0.85 },
+};
+
+export function dragonRoundConfig(round) {
+  const r = Math.min(3, Math.max(1, Math.round(round || 1)));
+  return DRAGON_ROUND_CONFIG[r];
+}
+
+export const PHASE2_ROUND_CONFIG = {
+  dmgBonus: [0.3, 0.45, 0.6],
+  attackCdMul: [0.75, 0.62, 0.5],
+  cdMul: [0.75, 0.65, 0.55],
+};
+
+export function phase2RoundConfig(round) {
+  const i = Math.min(2, Math.max(0, Math.round(round || 1) - 1));
+  return {
+    dmgMul: 1 + PHASE2_ROUND_CONFIG.dmgBonus[i],
+    attackCdMul: PHASE2_ROUND_CONFIG.attackCdMul[i],
+    cdMul: PHASE2_ROUND_CONFIG.cdMul[i],
+  };
+}
+
+export const PHASE_SKILL_THRESHOLDS = [0.5, 0.25];
+
+export const DRAGON_PHASE_SKILL = {
+  ember: { nameKey: "dragon.ember.phaseSkill", telegraph: 1.5, damageMul: 1.1 },
+  frost: { nameKey: "dragon.frost.phaseSkill", telegraph: 1.6, damageMul: 1.0, slowFactor: 0.5, slowTime: 1.5 },
+  shadow: { nameKey: "dragon.shadow.phaseSkill", telegraph: 1.5, damageMul: 1.2 },
+};
+
+export const BOSS_ASSIST_CONFIG = {
+  1: { minions: 4, giants: 0, giantStatMul: null },
+  2: { minions: 5, giants: 1, giantStatMul: { hp: 2.2, dmg: 1.8, speed: 1.1 } },
+  3: { minions: 6, giants: 2, giantStatMul: { hp: 3.0, dmg: 2.6, speed: 1.2 } },
+};
+
+export function bossAssistConfig(round) {
+  const r = Math.min(3, Math.max(1, Math.round(round || 1)));
+  return BOSS_ASSIST_CONFIG[r];
+}
+
 export const BOSS_STATE = {
   stunDuration: 6,
   forceWakeMul: 1.5,
@@ -295,6 +342,16 @@ export const DROP_CONFIG = {
   pickupRadius: 40,
 };
 
+export const GROUND_FILTER_OPTIONS = ["all", "rare", "epic"];
+export const GROUND_FILTER_DEFAULT = "all";
+export const GROUND_FILTER_RANK = { common: 0, rare: 1, epic: 2, legendary: 3 };
+
+export function groundFilterRank(threshold) {
+  if (threshold === "rare") return 1;
+  if (threshold === "epic") return 2;
+  return 0;
+}
+
 export const ROOM_CONFIG = {
   cell: 60,
   normal: { w: 34, h: 20 },
@@ -323,9 +380,9 @@ export const GIANT_CONFIG = {
   equipmentWeightMul: 3,
   dropBonus: 0.15,
   segments: [
-    { from: 1, to: 5, hpMul: 2.2, dmgMul: 1.8, speedMul: 1.1 },
-    { from: 6, to: 10, hpMul: 2.6, dmgMul: 2.2, speedMul: 1.15 },
-    { from: 11, to: 15, hpMul: 3, dmgMul: 2.6, speedMul: 1.2 },
+    { from: 1, to: 5, hpMul: 2.2, dmgMul: 1.8, speedMul: 1.1, cooldownMul: 1, affixCount: 1 },
+    { from: 6, to: 10, hpMul: 2.6, dmgMul: 2.2, speedMul: 1.15, cooldownMul: 0.85, affixCount: 1 },
+    { from: 11, to: 15, hpMul: 3, dmgMul: 2.6, speedMul: 1.2, cooldownMul: 0.7, affixCount: 2 },
   ],
   skills: {
     chargeSmash: { windup: 0.6, cooldown: 4, knockback: 240, knockbackCap: 240, color: "#ff8a65" },
@@ -411,6 +468,18 @@ export const BOSS_CONFIG = {
   hpMulPerRound: 0.5,
   dropCount: 1,
 };
+
+export const BOSS_SKILL_DROPS = {
+  ember: "dragonFlame",
+  frost: "dragonScale",
+};
+
+export function bossSkillDropForRound(round) {
+  const dragonId = DRAGON_ORDER[(Math.max(1, Math.round(round)) - 1) % DRAGON_ORDER.length];
+  return BOSS_SKILL_DROPS[dragonId] || null;
+}
+
+export const BOSS_SKILL_DROPS_ORDER = ["ember", "frost"];
 
 export const ROUND_CONFIG = {
   hpMulPerRound: 0.25,
@@ -824,11 +893,13 @@ export const ACHIEVEMENT_CONFIG = {
 };
 
 export const TOUCH_CONFIG = {
-  longPressMs: 400,
   joystickDeadZone: 8,
   joystickRange: 60,
   dragThreshold: 12,
   joystickZone: { xMax: 0.42, yMin: 0.55 },
+  hitPad: 6,
+  hitMin: 56,
+  vibrateMs: 10,
   touchFx: { particleScale: 0.5, effectsCap: 300, shakeScale: 0.5 },
 };
 

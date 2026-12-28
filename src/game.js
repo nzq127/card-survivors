@@ -1,5 +1,5 @@
 import { VIEW_W, VIEW_H, SKILL_CONFIG, HIT_FEEDBACK, CHARACTER_SKILL_CONFIG, FONT, COMBAT_CONFIG } from "./config.js";
-import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, cleanLegacyEquipmentData, loadSkillMirror } from "./core/storage.js";
+import { loadBest, saveBest, storageDegraded, loadCharacter, saveCharacter, cleanLegacySummonData, cleanLegacySkillData, cleanLegacyEquipmentData, loadSkillMirror, loadGroundFilter, saveGroundFilter } from "./core/storage.js";
 import { t } from "./data/zh-CN.js";
 import { Input } from "./core/input.js";
 import { Camera } from "./core/camera.js";
@@ -20,9 +20,10 @@ import { updateSkillEffects, drawZones } from "./systems/skill-effects.js";
 import { fxDegraded, fxEnabled, fxTier, spawnBurstFx } from "./systems/fx.js";
 import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitchConfirm } from "./ui/charSelect.js";
 import { sfx } from "./systems/audio.js";
-import { drawHud, shakeOffset, equipPanelButtonRect } from "./ui/hud.js";
+import { drawHud, shakeOffset, equipPanelButtonRect, equipPanelButtonHitRect } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
-import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout, skillConfirmRects } from "./ui/skill-ui.js";
+import { skillSlots, skillBarLayout, hitSkillSlot, hitSkillSlotButton, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout, skillConfirmRects } from "./ui/skill-ui.js";
+import { drawSettings, routeSettingsClick } from "./ui/settings-ui.js";
 import { drawMenu, drawPause, drawResult, uiRects, inRect, pauseHomeConfirmRects, drawPauseHomeConfirm } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
 import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction, dungeonRects, hitPause } from "./ui/dungeon-ui.js";
@@ -30,6 +31,7 @@ import {
   equipPanelLayout,
   drawEquipPanel,
   hitEquipPanelItem,
+  hitEquipPanelDelete,
   routeDropConfirm,
   equipBarRects,
   hitEquipSlot,
@@ -68,7 +70,10 @@ export class Game {
     this.equipmentCleanNotice = false;
     this.characterId = loadCharacter();
     this.libraryLossNotice = false;
+    this.bossSkillLostNotice = false;
     this.talentSyncNotice = false;
+    this.groundFilter = loadGroundFilter();
+    this.settingsOpen = false;
     this.talentBanner = null;
     this.libScroll = 0;
     this.portraitGuideDismissed = false;
@@ -95,6 +100,7 @@ export class Game {
         }
         if (this.skills.syncTalentLevel()) this.talentSyncNotice = true;
         if (this.skills.restoreReport && this.skills.restoreReport.lost) this.libraryLossNotice = true;
+        if (this.skills.bossSkillLostReport) this.bossSkillLostNotice = true;
       }
       this.state = "menu";
     } else {
@@ -111,8 +117,9 @@ export class Game {
     this.projectiles = [];
     this.summons = [];
     this.zones = [];
-    this.bossCardsOffered = false;
-    this.bossCardPool = false;
+    this.effects = [];
+    this.particles = [];
+    this.floaters = [];
     this.gems = [];
     this.spawner = new Spawner();
     this.kills = 0;
@@ -230,6 +237,14 @@ export class Game {
       });
       this.libraryLossNotice = false;
     }
+    if (this.bossSkillLostNotice) {
+      makeFloater(this.floaterList(), this.player.x, this.player.y - 84, t("boss.bossSkillLost"), {
+        color: "#ef9a9a",
+        size: 16,
+        life: 2.4,
+      });
+      this.bossSkillLostNotice = false;
+    }
     if (this.talentSyncNotice) {
       makeFloater(this.floaterList(), this.player.x, this.player.y - 60, t("skill.talentSynced"), {
         color: "#81d4fa",
@@ -281,6 +296,11 @@ export class Game {
     this.maybeShowTouchKeyHint();
     this.updateTouchKeyHint();
     this.updateTouchCard();
+    if (this.settingsOpen) {
+      this.updateSettings();
+      Input.flushFrame();
+      return;
+    }
     switch (this.state) {
       case "charSelect":
         this.updateCharSelect();
@@ -356,6 +376,26 @@ export class Game {
         this.charSwitchConfirm = true;
         return;
       }
+      if (inRect(uiRects.settings, Input.pointer)) {
+        this.settingsOpen = true;
+        sfx("click");
+        return;
+      }
+    }
+  }
+
+  updateSettings() {
+    const action = routeSettingsClick(Input, this);
+    if (!action) return;
+    if (action === "close") {
+      this.settingsOpen = false;
+      sfx("click");
+      return;
+    }
+    if (action.startsWith("set:")) {
+      this.groundFilter = action.slice(4);
+      saveGroundFilter(this.groundFilter);
+      sfx("click");
     }
   }
 
@@ -610,6 +650,16 @@ export class Game {
     if (Input.touchActive && Input.lastPressLatency != null) {
       ctx.fillText(`touch->frame ${Input.lastPressLatency.toFixed(1)}ms`, 16, 700);
     }
+    if (this.dungeonMode && this.scene && this.scene.bossDebugInfo) {
+      const di = this.scene.bossDebugInfo();
+      if (di) {
+        ctx.fillText(
+          `dragon r${di.round} ${di.dragonId} dmg×${di.dmgMul.toFixed(2)} rate×${di.rateMul.toFixed(2)} dens×${di.densityMul.toFixed(2)} ph50 ${di.phase50} ph25 ${di.phase25} tfloor ${di.telegraphFloor}`,
+          16,
+          716
+        );
+      }
+    }
   }
 
   handleSkillInput() {
@@ -664,6 +714,16 @@ export class Game {
     }
     const digit = Input.consumeDigit();
     if (digit >= 1 && digit <= SKILL_CONFIG.slotCount) this.skillSelectedIndex = digit - 1;
+    if (Input.touchActive && Input.pointer.clicked) {
+      const btnIdx = hitSkillSlotButton(layout.slotButtons, Input.pointer);
+      if (btnIdx !== -1 && this.skills.slots[btnIdx]) {
+        Input.pointer.clicked = false;
+        this.skillUnequip = btnIdx;
+        this.skillSelectedIndex = btnIdx;
+        this.skillUnequipEntered = false;
+        return;
+      }
+    }
     if (Input.pointer.clicked && slot !== -1 && this.skills.slots[slot]) {
       this.skillSelectedIndex = slot;
     }
@@ -909,6 +969,14 @@ export class Game {
         return;
       }
       if (Input.touchActive) {
+        const delIdx = hitEquipPanelDelete(layout, p);
+        if (delIdx >= 0) {
+          const delId = this.scene.manager.slots.items[delIdx];
+          if (delId) {
+            this.equipPanelConfirm = delId;
+            return;
+          }
+        }
         const idx = hitEquipPanelItem(layout, p);
         if (idx >= 0) {
           const id = this.scene.manager.slots.items[idx];
@@ -1128,7 +1196,7 @@ export class Game {
       this.scene &&
       !this.sceneUiBusy() &&
       Input.pointer.clicked &&
-      inRect(equipPanelButtonRect(), Input.pointer)
+      inRect(equipPanelButtonHitRect(), Input.pointer)
     ) {
       Input.pointer.clicked = false;
       this.openEquipPanel();
@@ -1160,11 +1228,6 @@ export class Game {
       this.summons = [];
       if (this.scene) this.scene.summons = [];
       sfx(this.scene.result === "victory" ? "levelup" : "death");
-      return;
-    }
-    if (this.scene.campaign.state === "roundEnd" && !this.bossCardsOffered) {
-      this.bossCardsOffered = true;
-      this.openBossCardSelect();
       return;
     }
     if (this.scene.pendingLevels > 0) {
@@ -1201,21 +1264,8 @@ export class Game {
     if (this.gems.length > 400) this.gems.splice(0, this.gems.length - 400);
   }
 
-  openBossCardSelect() {
-    this.bossCardPool = true;
-    this.skills.drawOptions(Math.random, { bossPool: true });
-    this.state = "cardSelect";
-    makeFloater(this.floaterList(), this.player.x, this.player.y - 70, t("skill.bossCardHint"), {
-      color: "#ff7043",
-      size: 22,
-      life: 1.6,
-      vy: -20,
-    });
-  }
-
   openCardSelect() {
     this.pendingLevels--;
-    this.bossCardPool = false;
     this.skills.drawOptions();
     this.state = "cardSelect";
     makeFloater(this.floaterList(), this.player.x, this.player.y - 70, t("floater.levelUp"), {
@@ -1267,7 +1317,6 @@ export class Game {
       if (this.dungeonMode && this.scene) this.scene.campaign.recordCard(skillId);
     }
     this.showSkillGainFloater(res);
-    this.bossCardPool = false;
     if (this.pendingLevels > 0) this.openCardSelect();
     else this.state = this.dungeonMode ? "dungeon" : "playing";
   }
@@ -1312,9 +1361,17 @@ export class Game {
         this.startDungeon();
         return;
       }
+      if (action === "settings") {
+        this.settingsOpen = true;
+        return;
+      }
       if (action === "home") {
         this.pauseHomeConfirm = true;
       }
+      return;
+    }
+    if (Input.pointer.clicked && inRect(uiRects.settingsPause, Input.pointer)) {
+      this.settingsOpen = true;
       return;
     }
     if (Input.pointer.clicked && inRect(uiRects.pauseMenu, Input.pointer)) {
@@ -1357,6 +1414,11 @@ export class Game {
   }
 
   render(ctx) {
+    this.renderBase(ctx);
+    if (this.settingsOpen) drawSettings(ctx, this);
+  }
+
+  renderBase(ctx) {
     if (this.state === "charSelect") {
       drawCharSelect(ctx);
       return;

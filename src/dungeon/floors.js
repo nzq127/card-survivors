@@ -229,8 +229,31 @@ export class FloorRun {
           if (a.dmgMul) dmg *= a.dmgMul;
         }
       }
-      const fun = this.rollFunAffixStat();
-      speed *= fun.speedMul;
+      let funAffix = null;
+      let funAffix2 = null;
+      if ((seg.affixCount ?? 1) >= 2) {
+        const picked = [];
+        let attempts = 0;
+        while (picked.length < 2 && attempts++ < 20) {
+          const id = rollFunAffix(this.rng);
+          if (!picked.includes(id)) picked.push(id);
+        }
+        while (picked.length < 2) {
+          const fallback = Object.keys(MONSTER_AFFIX_POOL.pool).find((id) => !picked.includes(id));
+          if (!fallback) break;
+          picked.push(fallback);
+        }
+        funAffix = picked[0] ?? null;
+        funAffix2 = picked[1] ?? null;
+        for (const id of picked) {
+          const def = MONSTER_AFFIX_POOL.pool[id];
+          if (def && def.speedMul) speed *= def.speedMul;
+        }
+      } else {
+        const fun = this.rollFunAffixStat();
+        speed *= fun.speedMul;
+        funAffix = fun.funAffix;
+      }
       this.enemies.push({
         id: this.nextEnemyId++,
         x: pt.x,
@@ -241,9 +264,11 @@ export class FloorRun {
         dmg,
         kind,
         affix,
-        funAffix: fun.funAffix,
+        funAffix,
+        funAffix2,
         giant: true,
         giantSkill: GIANT_CONFIG.skillByKind[kind] || "chargeSmash",
+        skillCdMul: seg.cooldownMul ?? 1,
         sizeMul,
         radius: ENEMY_RADIUS * sizeMul,
         alive: true,

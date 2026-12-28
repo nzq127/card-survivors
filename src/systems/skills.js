@@ -1,5 +1,5 @@
 import { SKILLS, skillById } from "../data/skills.js";
-import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY, talentTierFor } from "../config.js";
+import { SKILL_CONFIG, BASIC_WEAPON, CHARACTERS, ROLE_POOLS, ROLE_POOL_OF_CHARACTER, POOL_SYNERGY, talentTierFor, BOSS_SKILL_DROPS } from "../config.js";
 import { saveSkillMirror, loadSkillMirror } from "../core/storage.js";
 
 const STAT_KEYS = new Set([
@@ -30,6 +30,8 @@ export class SkillSystem {
     this.charId = null;
     this.migrationNotice = false;
     this.restoreReport = { recovered: 0, lost: false };
+    this.bossSkills = {};
+    this.bossSkillLostReport = false;
     this.player.weapons = [{ def: BASIC_WEAPON, timer: 0 }];
     this.migrateLegacy();
     this.migrateDuplicates();
@@ -295,7 +297,22 @@ export class SkillSystem {
       slots: this.slots.slice(),
       levels: { ...this.levels },
       unlocked: this.unlocked.slice(),
+      bossSkills: { ...this.bossSkills },
     });
+  }
+
+  grantBossSkill(skillId) {
+    const sk = skillById(skillId);
+    if (!sk) return { status: "unknown", skillId };
+    this.bossSkills[skillId] = true;
+    if (!this.isUnlocked(skillId)) {
+      this.unlock(skillId);
+      this.persist();
+      return { status: "unlocked", skillId, level: 1 };
+    }
+    const res = this.gainSkill(skillId);
+    this.persist();
+    return res;
   }
 
   restoreSlots(mirror) {
@@ -343,6 +360,20 @@ export class SkillSystem {
     }
     for (const id of lib) levels[id] = Math.max(1, levels[id] ?? 1);
     const lost = !Array.isArray(mirror.unlocked) && !mirrorLevels;
+    const bs = mirror.bossSkills && typeof mirror.bossSkills === "object" ? mirror.bossSkills : null;
+    let bossSkillLost = false;
+    if (!bs) {
+      bossSkillLost = true;
+    } else {
+      for (const sid of Object.values(BOSS_SKILL_DROPS)) {
+        if (bs[sid] === true && !lib.has(sid)) {
+          bossSkillLost = true;
+          break;
+        }
+      }
+    }
+    this.bossSkillLostReport = bossSkillLost;
+    if (bs && typeof bs === "object") this.bossSkills = { ...bs };
     this.unlocked = [...lib];
     this.slots = slots;
     this.levels = levels;

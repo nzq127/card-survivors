@@ -1,4 +1,4 @@
-import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, HP_FEEDBACK, HIT_FEEDBACK, COMBO_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, FONT, SKILL_CONFIG, HP_FEEDBACK, HIT_FEEDBACK, COMBO_CONFIG, TOUCH_CONFIG } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { Input } from "../core/input.js";
 import { drawSkillBar } from "./skill-ui.js";
@@ -18,6 +18,18 @@ export function equipPanelButtonRect() {
   const i = Input.safeInsets;
   const h = Input.touchActive ? 48 : 36;
   return { x: VIEW_W - 148 - i.right, y: 126 + i.top, w: 124, h };
+}
+
+export function equipPanelButtonHitRect() {
+  const i = Input.safeInsets;
+  const pad = TOUCH_CONFIG.hitPad;
+  const r = equipPanelButtonRect();
+  return {
+    x: r.x - pad,
+    y: r.y - pad,
+    w: Math.max(r.w + pad * 2, TOUCH_CONFIG.hitMin),
+    h: Math.max(r.h + pad * 2, TOUCH_CONFIG.hitMin),
+  };
 }
 
 export function drawHud(ctx, game) {
@@ -242,21 +254,29 @@ export function drawTouchIcon(ctx, name, cx, cy, color) {
 
 export function drawTouchButtons(ctx) {
   const rects = Input.touchButtonRects;
+  const pressed = Input.touch.pressed;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (const name of Object.keys(rects)) {
     const r = rects[name];
     const colors = TOUCH_BUTTON_COLORS[name] || { fill: "rgba(10,14,20,0.6)", stroke: "#546e7a" };
     const armed = name === "operate" && Input.touch.operateArmed;
+    const isPressed = !!(pressed && pressed.name === name);
     const cx = r.x + r.w / 2;
     const cy = r.y + r.h / 2;
+    ctx.save();
+    if (isPressed) {
+      ctx.translate(cx, cy);
+      ctx.scale(0.94, 0.94);
+      ctx.translate(-cx, -cy);
+    }
     if (name === "confirm") {
-      ctx.fillStyle = colors.fill;
+      ctx.fillStyle = isPressed ? "rgba(67,160,71,0.95)" : colors.fill;
       ctx.beginPath();
       ctx.arc(cx, cy, r.w / 2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = colors.stroke;
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = isPressed ? "#ffd54f" : colors.stroke;
+      ctx.lineWidth = isPressed ? 3 : 2.5;
       ctx.beginPath();
       ctx.arc(cx, cy, r.w / 2, 0, Math.PI * 2);
       ctx.stroke();
@@ -265,15 +285,16 @@ export function drawTouchButtons(ctx) {
       ctx.font = `bold 14px ${FONT}`;
       ctx.fillText(t(TOUCH_BUTTON_LABELS[name]), cx, cy + 15);
     } else {
-      ctx.fillStyle = armed ? "#37474f" : colors.fill;
+      ctx.fillStyle = isPressed ? "#455a64" : armed ? "#37474f" : colors.fill;
       ctx.fillRect(r.x, r.y, r.w, r.h);
-      ctx.strokeStyle = armed ? "#ffd54f" : colors.stroke;
-      ctx.lineWidth = armed ? 2.5 : 2;
+      ctx.strokeStyle = isPressed || armed ? "#ffd54f" : colors.stroke;
+      ctx.lineWidth = isPressed || armed ? 2.5 : 2;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
       drawTouchIcon(ctx, name, cx, cy - 9, colors.stroke);
       ctx.fillStyle = "#ffffff";
       ctx.font = `bold 13px ${FONT}`;
       ctx.fillText(t(TOUCH_BUTTON_LABELS[name]), cx, cy + 13);
     }
+    ctx.restore();
   }
 }

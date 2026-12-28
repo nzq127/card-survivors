@@ -1,6 +1,6 @@
-import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG, ROOM_EVENT_CONFIG, MONSTER_AFFIX_POOL, COMBO_CONFIG, ACHIEVEMENT_CONFIG, GOLD_CONFIG, CHEST_REROLL_CONFIG, LIGHT_CONFIG, DRAGON_TAUNT_CONFIG, MERCHANT_SHOP_CONFIG } from "../config.js";
+import { VIEW_W, VIEW_H, PLAYER, ENEMY_TYPES, RARITY_COLORS, EQUIP_QUALITY, FONT, DROP_CONFIG, HIT_FEEDBACK, HIT_COLORS, BOND_FX, SERIES, monsterDef, THEME_MONSTERS, BOSS_MINION_COUNT, PLAYER_ART, ELITE_AFFIXES, roundDifficulty, ENEMY_FX, CHEST_CONFIG, FLOOR_CONFIG, FLOOR_ENEMY_CONFIG, OBSTACLE_CONFIG, ENEMY_RADIUS, GIANT_CONFIG, ROOM_CONFIG, CHARACTER_SKILL_CONFIG, DRAGON_CONFIG, DRAGON_ORDER, dragonForRound, BOSS_INTRO_CONFIG, FX_CONFIG, COMBAT_CONFIG, ROOM_EVENT_CONFIG, MONSTER_AFFIX_POOL, COMBO_CONFIG, ACHIEVEMENT_CONFIG, GOLD_CONFIG, CHEST_REROLL_CONFIG, LIGHT_CONFIG, DRAGON_TAUNT_CONFIG, MERCHANT_SHOP_CONFIG, bossSkillDropForRound, dragonRoundConfig, TELEGRAPH_FLOOR, PHASE_SKILL_THRESHOLDS, DRAGON_PHASE_SKILL, bossAssistConfig, groundFilterRank, GROUND_FILTER_RANK } from "../config.js";
 import { LightFx } from "../systems/lightfx.js";
-import { rollRoomEvent, EVENT_META } from "./events.js";
+import { rollRoomEvent, EVENT_META, rollFunAffix } from "./events.js";
 import { addXp } from "../systems/xp.js";
 import { t } from "../data/zh-CN.js";
 import { Input, InputChannels } from "../core/input.js";
@@ -81,6 +81,10 @@ const BOSS_RADIUS = 42;
 const PICKUP_RADIUS = DROP_CONFIG.pickupRadius;
 const BRANCH_REACH = 46;
 const DOOR_REACH = 60;
+
+function safeLife(v, fallback) {
+  return Number.isFinite(v) && v > 0 ? v : fallback;
+}
 function enemyColor(e) {
   const type = monsterDef(e.kind);
   return (type && type.art && type.art.body) || "#8bc34a";
@@ -145,6 +149,10 @@ export class DungeonScene {
       this.bossArena.obstacles = generateObstacles(this.bossArena, "boss", [bc, { x: bc.x + 260, y: bc.y }], 777);
     }
     this.lastFightLabel = "";
+    this.roomInstance = 0;
+    this.bossInstance = 0;
+    this.phaseSkillFired = { 50: false, 25: false };
+    this.phase1MaxHp = 0;
     this.manager = new EquipmentManager(this.player, { slots: this.campaign.equipment });
     this.manager.on((evt) => this.onEquipmentEvent(evt));
     this.skills = opts.skills ?? game.skills;
@@ -194,11 +202,48 @@ export class DungeonScene {
     this.campaign.on(CAMPAIGN_EVENTS.BOSS_WAKE, (p) => this.onBossWake(p));
     this.campaign.on(CAMPAIGN_EVENTS.VICTORY, () => {
       this.result = "victory";
+      this.clearTransientFx();
     });
     this.campaign.on(CAMPAIGN_EVENTS.FAILED, () => {
       this.result = "failed";
+      this.clearTransientFx();
     });
     this.campaign.start();
+  }
+
+  clearTransientFx() {
+    this.effects = [];
+    this.particles = [];
+    this.floaters = [];
+    this.zones = [];
+    this.enemyPools = [];
+    this.enemyShots = [];
+    this.bossAttacks = [];
+    this.bondAnnounce = null;
+    this.bondFx = { flash: 0, flashAlpha: 0, edge: 0, edgeMax: 1, edgeAlpha: 0, edgeColor: "#ffd54f", full: 0, burst: null };
+    this.burn = { time: 0, dps: 0 };
+  }
+
+  validateFxRooms() {
+    const room = this.roomInstance;
+    const sweep = (list, timeKey) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const e = list[i];
+        if (e.room === undefined) e.room = room;
+        else if (e.room !== room) {
+          list.splice(i, 1);
+          continue;
+        }
+        const life = e.life !== undefined ? e.life : e[timeKey];
+        if (life !== undefined && !Number.isFinite(life)) list.splice(i, 1);
+      }
+    };
+    sweep(this.effects, "life");
+    sweep(this.zones, "life");
+    sweep(this.enemyPools, "life");
+    sweep(this.bossAttacks, "t");
+    sweep(this.particles, "life");
+    sweep(this.floaters, "life");
   }
 
   get room() {
@@ -219,6 +264,8 @@ export class DungeonScene {
 
   onRoundStart(p) {
     const room = this.campaign.floorRun.room;
+    this.roomInstance += 1;
+    this.clearTransientFx();
     this.resetPlayerPos(room.floor.x + room.floor.w / 2, room.floor.y + room.floor.h / 2);
     this.lastFloor = this.campaign.floorRun.floor;
     this.player.summonUsesLeft = 2;
@@ -335,6 +382,11 @@ export class DungeonScene {
   onBossEnter(p) {
     const room = this.bossArena;
     const fl = room.floor;
+    this.roomInstance += 1;
+    this.bossInstance += 1;
+    this.clearTransientFx();
+    this.phaseSkillFired = { 50: false, 25: false };
+    this.phase1MaxHp = p.hp;
     this.resetPlayerPos(fl.x + 240, fl.y + fl.h / 2);
     const introDragonId = p.dragonId || DRAGON_ORDER[(p.round - 1) % DRAGON_ORDER.length];
     this.bossIntro = {
@@ -400,7 +452,6 @@ export class DungeonScene {
         b.hp = cb.hp;
         b.maxHp = cb.maxHp;
       }
-      b.dmg *= (DRAGON_CONFIG[b.dragonId] || this.bossDragon).phase2.dmgMul;
       b.skillCd = 1.0;
       b.altSkill = 0;
       b.wakeT = 0.8;
@@ -427,28 +478,68 @@ export class DungeonScene {
     return !!(this.campaign.boss && this.campaign.boss.state === "stunned");
   }
 
+  bossDebugInfo() {
+    const cb = this.campaign.boss;
+    if (!cb || !this.bossEntity) return null;
+    const rc = dragonRoundConfig(this.campaign.round);
+    return {
+      round: this.campaign.round,
+      dragonId: cb.dragonId,
+      dmgMul: this.bossEntity.dmgMul || 1,
+      rateMul: rc.rateMul || 1,
+      densityMul: rc.densityMul || 1,
+      phase50: this.phaseSkillFired[50] ? "Y" : "N",
+      phase25: this.phaseSkillFired[25] ? "Y" : "N",
+      telegraphFloor: TELEGRAPH_FLOOR,
+    };
+  }
+
   spawnBossMinions() {
+    const cfg = bossAssistConfig(this.campaign.round);
     const pool = THEME_MONSTERS[this.lastTheme] || THEME_MONSTERS.grassland;
     const kinds = Object.keys(pool);
     const floorMul = FLOOR_ENEMY_CONFIG.floors[5];
     const diff = roundDifficulty(this.campaign.round);
     const bx = this.bossEntity.x;
     const by = this.bossEntity.y;
-    for (let i = 0; i < BOSS_MINION_COUNT; i++) {
+    const total = cfg.minions + cfg.giants;
+    for (let i = 0; i < total; i++) {
+      const isGiant = i >= cfg.minions;
       const kind = kinds[Math.floor(this.combatRng() * kinds.length)];
       const def = pool[kind];
-      const ang = (i / BOSS_MINION_COUNT) * Math.PI * 2;
-      const hp = def.hp * floorMul.hpMul * diff.hpMul;
+      const ang = (i / Math.max(1, total)) * Math.PI * 2;
+      const ring = isGiant ? 230 : 150;
+      const sizeMul = isGiant ? GIANT_CONFIG.sizeMin + this.combatRng() * (GIANT_CONFIG.sizeMax - GIANT_CONFIG.sizeMin) : 1;
+      const gm = (isGiant && cfg.giantStatMul) || { hp: 1, dmg: 1, speed: 1 };
+      const hp = def.hp * floorMul.hpMul * diff.hpMul * (isGiant ? gm.hp : 1);
+      let funAffix = null;
+      let funAffix2 = null;
+      if (isGiant) {
+        funAffix = rollFunAffix(this.combatRng);
+        let second = rollFunAffix(this.combatRng);
+        if (second === funAffix) second = rollFunAffix(this.combatRng);
+        funAffix2 = second === funAffix ? null : second;
+      }
+      const affixDef = funAffix ? MONSTER_AFFIX_POOL.pool[funAffix] : null;
+      const affixDef2 = funAffix2 ? MONSTER_AFFIX_POOL.pool[funAffix2] : null;
+      const speedMul = (affixDef && affixDef.speedMul ? affixDef.speedMul : 1) * (affixDef2 && affixDef2.speedMul ? affixDef2.speedMul : 1);
       this.bossMinions.push({
         id: 900000 + i,
-        x: bx + Math.cos(ang) * 150,
-        y: by + Math.sin(ang) * 150,
+        x: bx + Math.cos(ang) * ring,
+        y: by + Math.sin(ang) * ring,
         hp,
         maxHp: hp,
-        speed: def.speed * floorMul.speedMul * diff.speedMul,
-        dmg: def.dmg * floorMul.dmgMul * diff.dmgMul,
+        speed: def.speed * floorMul.speedMul * diff.speedMul * (isGiant ? gm.speed : 1) * speedMul,
+        dmg: def.dmg * floorMul.dmgMul * diff.dmgMul * (isGiant ? gm.dmg : 1),
         kind,
         affix: null,
+        funAffix,
+        funAffix2,
+        giant: isGiant,
+        giantSkill: isGiant ? GIANT_CONFIG.skillByKind[kind] || "chargeSmash" : null,
+        skillCdMul: 1,
+        sizeMul,
+        radius: isGiant ? ENEMY_RADIUS * sizeMul : undefined,
         alive: true,
       });
     }
@@ -485,6 +576,37 @@ export class DungeonScene {
       }
     }
     this.manager.syncFromSlots();
+    const skillId = bossSkillDropForRound(p.round);
+    if (skillId) this.grantBossSkillDrop(skillId);
+  }
+
+  grantBossSkillDrop(skillId) {
+    const res = this.skills.grantBossSkill(skillId);
+    const name = t(`skill.${skillId}.name`);
+    if (res.status === "unlocked") {
+      makeFloater(this.floaters, this.player.x, this.player.y - 64, t("skill.bossUnlock", { name }), {
+        color: "#ffd54f",
+        size: 22,
+        life: 2.2,
+      });
+      if (fxEnabled()) {
+        spawnBurst(this.particles, this.player.x, this.player.y - 20, "#ffd54f", fxParticleCount(16), {
+          speedMax: 180,
+          life: 0.7,
+          rMax: 3.5,
+        });
+      }
+      sfx("levelup");
+      return;
+    }
+    const spec = skillGainFloaterSpec(res);
+    if (spec) {
+      makeFloater(this.floaters, this.player.x, this.player.y - 64, spec.text, {
+        color: spec.color,
+        size: 18,
+        life: 1.8,
+      });
+    }
   }
 
   onEquipmentEvent(evt) {
@@ -810,6 +932,8 @@ export class DungeonScene {
       this.updateBranchConfirm();
       if (this.campaign.floorRun && this.lastFloor !== this.campaign.floorRun.floor) {
         this.lastFloor = this.campaign.floorRun.floor;
+        this.roomInstance += 1;
+        this.clearTransientFx();
         this.player.summonUsesLeft = 2;
         this.floorDamageTaken = 0;
         this.clearCheckedFloor = -1;
@@ -848,6 +972,7 @@ export class DungeonScene {
     updateParticles(this.particles, dt);
     this.updateEffects(dt);
     this.updateBondFx(dt);
+    this.validateFxRooms();
   }
 
   screenToWorld(px, py) {
@@ -964,7 +1089,7 @@ export class DungeonScene {
         } else if (e.skillCd <= 0 && Math.hypot(this.player.x - e.x, this.player.y - e.y) < 480) {
           e.swindup = sk.windup;
           e.skillPending = true;
-          e.skillCd = sk.cooldown;
+          e.skillCd = safeLife(sk.cooldown * (e.skillCdMul || 1), sk.cooldown);
           makeFloater(this.floaters, e.x, e.y - e.radius - 20, t(`giant.skill.${e.giantSkill}.name`), {
             color: sk.color,
             size: 16,
@@ -1175,8 +1300,20 @@ export class DungeonScene {
     compact(this.enemyShots);
   }
 
+  isFilteredDrop(d) {
+    const threshold = (this.game && this.game.groundFilter) || "all";
+    const rank = groundFilterRank(threshold);
+    if (rank <= 0) return false;
+    const eq = equipmentById(d.equipmentId);
+    if (!eq) return false;
+    if ((GROUND_FILTER_RANK[eq.quality] ?? 0) >= rank) return false;
+    if ((d.cd ?? 0) > 0) return false;
+    if (this.pickupConfirm && this.pickupConfirm.dropId === d.id) return false;
+    return true;
+  }
+
   spawnPoisonPool(x, y, poison, color) {
-    const life = poison.life || 4;
+    const life = safeLife(poison.life, 4);
     this.enemyPools.push({
       x,
       y,
@@ -1460,7 +1597,7 @@ export class DungeonScene {
     }
     makeFloater(this.floaters, this.player.x, this.player.y - 30, t("floater.hurt", { v: final }), { color: HIT_COLORS.hurt, size: 18 });
     sfx("hurt");
-    if (attacker && attacker.alive && attacker.funAffix === "frost") {
+    if (attacker && attacker.alive && (attacker.funAffix === "frost" || attacker.funAffix2 === "frost")) {
       const fa = MONSTER_AFFIX_POOL.pool.frost;
       if (fa) {
         this.playerSlow = { factor: fa.slowFactor, until: this.time + fa.slowDuration };
@@ -1482,7 +1619,7 @@ export class DungeonScene {
   damageEnemyRecord(e, dmg, crit, fxLevel = 1, skillId = null) {
     if (!e.alive) return;
     this.markCombatAttack();
-    if (e.funAffix === "shield" && !e.shieldUsed) {
+    if ((e.funAffix === "shield" || e.funAffix2 === "shield") && !e.shieldUsed) {
       e.shieldUsed = true;
       makeFloater(this.floaters, e.x, e.y - (e.radius ?? ENEMY_RADIUS), t("enemy.shieldBreak"), {
         color: "#4fc3f7",
@@ -1527,7 +1664,7 @@ export class DungeonScene {
       return;
     }
     onKill(this.skillHost(), e);
-    const enhanced = e.isBoss || !!e.affix || !!e.funAffix;
+    const enhanced = e.isBoss || !!e.affix || !!e.funAffix || !!e.funAffix2;
     const n = fxEnabled() ? fxParticleCount(enhanced ? 24 : 8) : 6;
     spawnBurst(this.particles, e.x, e.y, enemyColor(e), n, { speedMax: 210, life: 0.5, rMax: 3.5 });
     sfx("kill");
@@ -1554,11 +1691,11 @@ export class DungeonScene {
 
   grantKillReward(e) {
     let goldGain = GOLD_CONFIG.base;
-    if (e.affix || e.funAffix) goldGain += GOLD_CONFIG.eliteBonus;
+    if (e.affix || e.funAffix || e.funAffix2) goldGain += GOLD_CONFIG.eliteBonus;
     if (e.giant) goldGain += GOLD_CONFIG.giantBonus;
     this.gold += goldGain;
     if (e.giant && !this.ach.firstGiant) this.unlockAchievement("firstGiant");
-    if (e.funAffix === "burn") {
+    if (e.funAffix === "burn" || e.funAffix2 === "burn") {
       const fz = MONSTER_AFFIX_POOL.pool.burn.fireZone;
       if (fz) this.spawnPoisonPool(e.x, e.y, { radius: fz.radius, dps: fz.dps, life: fz.life }, "#ff7043");
     }
@@ -1980,6 +2117,7 @@ export class DungeonScene {
       b.hp = cb.hp;
       b.maxHp = cb.maxHp;
     }
+    this.checkPhaseSkill(b);
     this.updateBossAttacks(dt);
     for (const m of this.bossMinions) {
       if (m.phantom && m.alive) {
@@ -2005,7 +2143,7 @@ export class DungeonScene {
         const d2 = Math.hypot(this.player.x - b.x, this.player.y - b.y) || 1;
         if (d2 < b.radius + this.player.radius + ENEMY_FX.windup.strikeGrace && this.player.invuln <= 0) {
           b.hitCd = 0.8 * (b.attackCdMul || 1);
-          this.damagePlayer(b.dmg, b);
+          this.damagePlayer(b.dmg * (b.dmgMul || 1), b);
         } else {
           b.hitCd = ENEMY_FX.windup.whiffCd * (b.attackCdMul || 1);
         }
@@ -2027,66 +2165,111 @@ export class DungeonScene {
     b.y = Math.min(Math.max(b.y, fl.y + margin), fl.y + fl.h - margin);
   }
 
+  checkPhaseSkill(b) {
+    const cb = this.campaign.boss;
+    if (!cb || cb.state !== "active" || b.phase !== 1) return;
+    const maxHp = this.phase1MaxHp || b.maxHp;
+    if (maxHp <= 0) return;
+    for (const th of PHASE_SKILL_THRESHOLDS) {
+      const key = Math.round(th * 100);
+      if (this.phaseSkillFired[key]) continue;
+      if (b.hp <= maxHp * th) {
+        this.phaseSkillFired[key] = true;
+        this.spawnPhaseSkill(b);
+      }
+    }
+  }
+
+  spawnPhaseSkill(b) {
+    const cfg = DRAGON_PHASE_SKILL[b.dragonId] || DRAGON_PHASE_SKILL.ember;
+    const telegraph = safeLife(Math.max(cfg.telegraph, TELEGRAPH_FLOOR), TELEGRAPH_FLOOR);
+    this.bossAttacks.push({
+      kind: "phaseSkill",
+      dragonId: b.dragonId,
+      t: telegraph,
+      maxT: telegraph,
+      data: cfg,
+      done: false,
+      alive: true,
+      room: this.roomInstance,
+      boss: this.bossInstance,
+    });
+    const dragonName = t(`dragon.${b.dragonId}.name`);
+    makeFloater(this.floaters, this.player.x, this.player.y - 96, t("boss.phaseSkill", { name: dragonName, skill: t(cfg.nameKey) }), {
+      color: "#ff7043",
+      size: 24,
+      life: 2.0,
+    });
+    sfx("boss");
+  }
+
   startDragonAttack(b) {
     const dragon = DRAGON_CONFIG[b.dragonId] || this.bossDragon;
     if (!dragon) return;
-    const mul = b.cdMul || 1;
-    const tMul = b.telegraphMul || 1;
+    const rc = dragonRoundConfig(this.campaign.round);
+    const mul = (b.cdMul || 1) / (rc.rateMul || 1);
+    const tMul = (b.telegraphMul || 1) * (rc.telegraphMul || 1);
+    const density = rc.densityMul || 1;
+    const tele = (s) => safeLife(Math.max(s.telegraph * tMul, TELEGRAPH_FLOOR), TELEGRAPH_FLOOR);
     if (b.dragonId === "ember") {
       const s = dragon.skills.fireRain;
-      b.skillCd = s.cooldown * mul;
+      b.skillCd = safeLife(s.cooldown * mul, s.cooldown);
       const marks = [];
       const afl = this.bossArena.floor;
-      for (let i = 0; i < s.marks; i++) {
+      const markCount = Math.max(1, Math.round(s.marks * density));
+      for (let i = 0; i < markCount; i++) {
         marks.push({
           x: afl.x + 80 + this.combatRng() * (afl.w - 160),
           y: afl.y + 80 + this.combatRng() * (afl.h - 160),
           r: s.markRadius,
         });
       }
-      this.bossAttacks.push({ kind: "fireRain", t: s.telegraph * tMul, maxT: s.telegraph * tMul, marks, data: s, done: false, alive: true });
+      this.bossAttacks.push({ kind: "fireRain", t: tele(s), maxT: tele(s), marks, data: s, done: false, alive: true, room: this.roomInstance, boss: this.bossInstance });
     } else if (b.dragonId === "frost") {
       if (b.altSkill === 0) {
         const s = dragon.skills.iceRing;
-        b.skillCd = s.cooldown * mul;
+        b.skillCd = safeLife(s.cooldown * mul, s.cooldown);
         b.altSkill = 1;
         const fl = this.bossArena.floor;
         this.bossAttacks.push({
           kind: "iceRing",
-          t: s.telegraph * tMul,
-          maxT: s.telegraph * tMul,
+          t: tele(s),
+          maxT: tele(s),
           center: { x: fl.x + fl.w / 2, y: fl.y + fl.h / 2 },
           startRadius: Math.hypot(fl.w, fl.h) / 2 + 60,
           data: s,
           done: false,
           alive: true,
+          room: this.roomInstance,
+          boss: this.bossInstance,
         });
       } else {
         const s = dragon.skills.lightning;
-        b.skillCd = s.cooldown * mul;
+        b.skillCd = safeLife(s.cooldown * mul, s.cooldown);
         b.altSkill = 0;
-        this.bossAttacks.push({ kind: "lightning", t: s.telegraph * tMul, maxT: s.telegraph * tMul, x: this.player.x, y: this.player.y, data: s, done: false, alive: true });
+        this.bossAttacks.push({ kind: "lightning", t: tele(s), maxT: tele(s), x: this.player.x, y: this.player.y, data: s, done: false, alive: true, room: this.roomInstance, boss: this.bossInstance });
       }
     } else {
       if (b.altSkill === 0) {
         const s = dragon.skills.shadowBurst;
-        b.skillCd = s.cooldown * mul;
+        b.skillCd = safeLife(s.cooldown * mul, s.cooldown);
         b.altSkill = 1;
-        this.bossAttacks.push({ kind: "shadowBurst", t: s.telegraph * tMul, maxT: s.telegraph * tMul, x: this.player.x, y: this.player.y, data: s, done: false, alive: true });
+        this.bossAttacks.push({ kind: "shadowBurst", t: tele(s), maxT: tele(s), x: this.player.x, y: this.player.y, data: s, done: false, alive: true, room: this.roomInstance, boss: this.bossInstance });
       } else {
         const s = dragon.skills.phantoms;
-        b.skillCd = s.cooldown * mul;
+        b.skillCd = safeLife(s.cooldown * mul, s.cooldown);
         b.altSkill = 0;
-        this.spawnPhantoms(b, s);
+        this.spawnPhantoms(b, s, Math.max(1, Math.round(s.count * density)));
       }
     }
   }
 
-  spawnPhantoms(b, s) {
-    for (let i = 0; i < s.count; i++) {
+  spawnPhantoms(b, s, count) {
+    const n = count ?? s.count;
+    for (let i = 0; i < n; i++) {
       this.bossMinions.push({
         id: 910000 + i + Math.floor(this.time * 1000),
-        x: b.x + (i === 0 ? -70 : 70),
+        x: b.x + (i % 2 === 0 ? -70 : 70),
         y: b.y + 40,
         hp: b.maxHp * s.hpMul,
         maxHp: b.maxHp * s.hpMul,
@@ -2096,12 +2279,14 @@ export class DungeonScene {
         affix: null,
         alive: true,
         phantom: true,
-        ttl: s.life,
+        ttl: safeLife(s.life, 6),
+        room: this.roomInstance,
       });
     }
   }
 
   pushEffect(e) {
+    if (e.life !== undefined) e.life = safeLife(e.life, 0.5);
     pushEffectBounded(this.effects, e, this.fxPoolCap || 600);
   }
 
@@ -2184,6 +2369,18 @@ export class DungeonScene {
       if (Math.hypot(this.player.x - a.x, this.player.y - a.y) < a.data.radius) {
         this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
       }
+    } else if (a.kind === "phaseSkill") {
+      const dragon = DRAGON_CONFIG[a.dragonId] || this.bossDragon;
+      const pc = dragon ? dragon.colors : { telegraph: "#ffffff", accent: "#ffffff" };
+      if (fxEnabled()) {
+        spawnBurst(this.particles, this.player.x, this.player.y, pc.telegraph, fxParticleCount(26), { speedMax: 280, life: 0.8, rMax: 4 });
+        spawnBurst(this.particles, b.x, b.y, pc.accent, fxParticleCount(20), { speedMax: 240, life: 0.7, rMax: 4 });
+        this.pushEffect({ kind: "shockwave", x: b.x, y: b.y, radius: 520, life: 0.55, maxLife: 0.55, color: pc.telegraph });
+      }
+      this.damagePlayer(b.dmg * a.data.damageMul * (b.dmgMul || 1), b);
+      if (a.data.slowFactor) {
+        this.playerSlow = { factor: a.data.slowFactor, until: this.time + safeLife(a.data.slowTime, 1.5) };
+      }
     }
   }
 
@@ -2231,6 +2428,13 @@ export class DungeonScene {
         const dx = this.player.x - d.x;
         const dy = this.player.y - d.y;
         if (dx * dx + dy * dy <= PICKUP_RADIUS * PICKUP_RADIUS) {
+          if (this.isFilteredDrop(d)) {
+            field.collect(d.id);
+            const eq = equipmentById(d.equipmentId);
+            const name = eq ? t(`equipment.${eq.id}.name`) : "?";
+            this.light.notify(t("equipment.filtered", { name }));
+            continue;
+          }
           if (this.combatActive) {
             if (this.combatPickupHintCd <= 0) {
               makeFloater(this.floaters, this.player.x, this.player.y - 46, t("combat.pickupBlocked"), {
@@ -3090,7 +3294,7 @@ export class DungeonScene {
     let best = null;
     let bd = 220 * 220;
     for (const e of list) {
-      if (!e.alive || (!e.affix && !e.funAffix)) continue;
+      if (!e.alive || (!e.affix && !e.funAffix && !e.funAffix2)) continue;
       const d = dist2(e, this.player);
       if (d < bd) {
         bd = d;
@@ -3101,6 +3305,7 @@ export class DungeonScene {
     const parts = [];
     if (best.affix) parts.push(t(`enemy.affix.${best.affix}.name`));
     if (best.funAffix) parts.push(t(`enemy.funAffix.${best.funAffix}.name`));
+    if (best.funAffix2) parts.push(t(`enemy.funAffix.${best.funAffix2}.name`));
     if (best.chestMonster) parts.push(t("event.chestMonster.name"));
     return parts.length ? parts.join("+") : null;
   }
@@ -3475,10 +3680,25 @@ export class DungeonScene {
         ctx.strokeRect(x - 6, y - 8, 12, 16);
       } else {
         const eq = equipmentById(d.equipmentId);
-        ctx.fillStyle = eq ? RARITY_COLORS[eq.quality] : "#bdbdbd";
-        ctx.beginPath();
-        ctx.arc(x, y, 8, 0, Math.PI * 2);
-        ctx.fill();
+        const qColor = eq && EQUIP_QUALITY[eq.quality] ? EQUIP_QUALITY[eq.quality].color : "#bdbdbd";
+        if (this.isFilteredDrop(d)) {
+          ctx.globalAlpha = 0.45;
+          ctx.fillStyle = qColor;
+          ctx.beginPath();
+          ctx.arc(x, y, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.55)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, 13, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fillStyle = qColor;
+          ctx.beginPath();
+          ctx.arc(x, y, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }
@@ -3824,8 +4044,10 @@ export class DungeonScene {
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
       }
-      if (e.funAffix) {
-        const fa = MONSTER_AFFIX_POOL.pool[e.funAffix];
+      let funLabelY = e.affix ? 18 : 6;
+      for (const faId of [e.funAffix, e.funAffix2]) {
+        if (!faId) continue;
+        const fa = MONSTER_AFFIX_POOL.pool[faId];
         if (fa) {
           ctx.strokeStyle = fa.color;
           ctx.lineWidth = 2;
@@ -3836,9 +4058,10 @@ export class DungeonScene {
           ctx.font = `11px ${FONT}`;
           ctx.textAlign = "center";
           ctx.textBaseline = "bottom";
-          ctx.fillText(t(fa.nameKey), cx, cy - r - (e.affix ? 18 : 6));
+          ctx.fillText(t(fa.nameKey), cx, cy - r - funLabelY);
           ctx.textAlign = "left";
           ctx.textBaseline = "top";
+          funLabelY += 12;
         }
       }
       if (winding && fxEnabled()) {
@@ -3926,6 +4149,27 @@ export class DungeonScene {
         ctx.beginPath();
         ctx.arc(this.camera.sx(a.x), this.camera.sy(a.y), a.data.radius * 0.8, 0, Math.PI * 2);
         ctx.fill();
+      } else if (a.kind === "phaseSkill") {
+        const b = this.bossEntity;
+        ctx.globalAlpha = 0.06 + 0.12 * prog;
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+        ctx.globalAlpha = 0.4 + 0.5 * prog;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4;
+        if (b) {
+          const r = 60 + 460 * prog;
+          ctx.beginPath();
+          ctx.arc(this.camera.sx(b.x), this.camera.sy(b.y), r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = color;
+        ctx.font = `bold 18px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(t(a.data.nameKey), VIEW_W / 2, 40);
+        ctx.textAlign = "left";
       }
       ctx.globalAlpha = 1;
     }

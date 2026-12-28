@@ -71,17 +71,15 @@ test("pool synergy activates at 2 and 4 and deactivates on unequip", () => {
   assert.ok(!skills.player.skillStats.critRate);
 });
 
-test("boss-exclusive skills only appear in post-boss draws", () => {
+test("boss-pool skills only appear in bossPool draws", () => {
   stubStore();
   const game = new Game();
   game.characterId = "mage";
   game.resetRun();
   game.skills.setCharacter("mage");
-  game.openBossCardSelect();
-  assert.equal(game.bossCardPool, true);
-  assert.equal(game.skills.options.length, 3);
-  for (const id of game.skills.options) assert.ok(ROLE_POOLS.boss.includes(id));
-  game.bossCardPool = false;
+  const bossOpts = game.skills.drawOptions(() => 0.2, { bossPool: true });
+  assert.equal(bossOpts.length, 3);
+  for (const id of bossOpts) assert.ok(ROLE_POOLS.boss.includes(id));
   const normal = game.skills.drawOptions(() => 0.2);
   for (const id of normal) assert.ok(!ROLE_POOLS.boss.includes(id));
 });

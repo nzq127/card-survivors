@@ -595,14 +595,24 @@ export function equipPanelLayout(manager) {
   const gridX = box.x + 30;
   const gridY = box.y + 96;
   const items = [];
+  const deleteButtons = [];
   for (let i = 0; i < cap; i++) {
     const col = i % cols;
     const row = Math.floor(i / cols);
-    items.push({ x: gridX + col * (cellW + gapX), y: gridY + row * (cellH + gapY), w: cellW, h: cellH });
+    const r = { x: gridX + col * (cellW + gapX), y: gridY + row * (cellH + gapY), w: cellW, h: cellH };
+    items.push(r);
+    deleteButtons.push({ x: r.x + r.w - 50, y: r.y + 11, w: 44, h: 44 });
   }
   const rows = Math.ceil(cap / cols);
   const bondY = gridY + rows * (cellH + gapY) + 16;
-  return { box, closeBtn, items, cap, bondY };
+  return { box, closeBtn, items, deleteButtons, cap, bondY };
+}
+
+export function hitEquipPanelDelete(layout, p) {
+  for (let i = 0; i < layout.deleteButtons.length; i++) {
+    if (inRect(layout.deleteButtons[i], p)) return i;
+  }
+  return -1;
 }
 
 export function hitEquipPanelItem(layout, p) {
@@ -697,6 +707,21 @@ export function drawEquipPanel(ctx, manager, ui) {
         ctx.fillText(t(`equipment.quality.${eq ? eq.quality : "common"}`), r.x + 56, r.y + 34);
       }
       if (hovered && !ui.confirmId) hoverId = id;
+      if (Input.touchActive && !ui.confirmId) {
+        const db = layout.deleteButtons[i];
+        ctx.fillStyle = "rgba(10,14,20,0.85)";
+        ctx.fillRect(db.x, db.y, db.w, db.h);
+        ctx.strokeStyle = "#ef5350";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(db.x, db.y, db.w, db.h);
+        ctx.fillStyle = "#ef9a9a";
+        ctx.font = `14px ${FONT}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(t("equipment.deleteLabel"), db.x + db.w / 2, db.y + db.h / 2);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
     } else {
       ctx.strokeStyle = "#2c3a47";
       ctx.lineWidth = 1;

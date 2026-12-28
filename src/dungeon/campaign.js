@@ -1,4 +1,4 @@
-import { FLOOR_CONFIG, BOSS_CONFIG, roundDifficulty, DROP_RARITY_BOSS, DRAGON_ORDER, dragonForRound, BOSS_STATE } from "../config.js";
+import { FLOOR_CONFIG, BOSS_CONFIG, roundDifficulty, DROP_RARITY_BOSS, DRAGON_ORDER, dragonForRound, BOSS_STATE, phase2RoundConfig } from "../config.js";
 import { t } from "../data/zh-CN.js";
 import { equipmentById, equipmentAllowedFor } from "../data/equipment.js";
 import { FloorRun, LEVEL_EVENTS } from "./floors.js";
@@ -148,13 +148,14 @@ export class CampaignRun {
   _wakeBoss(forced) {
     const b = this.boss;
     const dragon = dragonForRound(this.round);
+    const p2 = phase2RoundConfig(this.round);
     this._bossTransition("stunned", "active");
     b.state = "active";
     b.hp = b.phase2Hp;
     b.maxHp = b.phase2Hp;
-    b.dmgMul = dragon.phase2.dmgMul;
-    b.attackCdMul = dragon.phase2.attackCdMul;
-    b.cdMul = dragon.phase2.cdMul;
+    b.dmgMul = p2.dmgMul;
+    b.attackCdMul = p2.attackCdMul;
+    b.cdMul = p2.cdMul;
     b.telegraphMul = dragon.phase2.telegraphMul;
     if (forced) {
       console.warn(`[boss] force wake after ${b.stunElapsed.toFixed(1)}s downed round ${this.round}`);
@@ -214,6 +215,7 @@ export class CampaignRun {
       bossKillNumber: this.bossKills,
       fightLabel: t("campaign.bossFight", { n: this.bossKills }),
       round: this.round,
+      dragonId: this.boss ? this.boss.dragonId : null,
       drops,
     });
     if (this.bossKills >= this.roundsToWin) this._victory();

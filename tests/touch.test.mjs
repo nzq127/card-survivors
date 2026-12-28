@@ -86,30 +86,23 @@ test("requirement 16: joystick drag produces normalized MoveInput with dead zone
   resetInput();
 });
 
-test("requirement 16: long press fires right-click and the unequip flow matches the mouse path", () => {
+test("requirement 16/36: long-press removed; explicit touch button opens the same unequip confirm; mouse path unchanged", () => {
   resetInput();
   const game = makeGame();
   const skills = game.skills;
   for (const id of FILL_IDS) skills.gainSkill(id);
   game.state = "skillPanel";
   const layout = skillPanelLayout(skills, 0);
-  const r = layout.slots[2];
   Input.touchActive = true;
-  Input.touch.drag = {
-    id: 1,
-    x: r.x + 10,
-    y: r.y + 10,
-    startX: r.x + 10,
-    startY: r.y + 10,
-    held: 0,
-    moved: false,
-    fired: false,
-    consumed: false,
-    longPress: true,
-  };
-  Input.updateTouch(TOUCH_CONFIG.longPressMs / 1000 + 0.01);
-  assert.equal(Input.pointer.rightClicked, true);
-  assert.equal(Input.pointer.x, r.x + 10);
+  // long-press removed: holding a drag never fires right-click
+  Input.touch.drag = { id: 1, x: layout.slots[2].x + 10, y: layout.slots[2].y + 10, startX: layout.slots[2].x + 10, startY: layout.slots[2].y + 10, moved: false, consumed: false };
+  Input.updateTouch(10);
+  assert.equal(Input.pointer.rightClicked, false, "long-press removed");
+  // explicit button opens the existing unequip confirm
+  const btn = layout.slotButtons[2];
+  Input.pointer.x = btn.x + 10;
+  Input.pointer.y = btn.y + 10;
+  Input.pointer.clicked = true;
   game.updateSkillPanel();
   assert.equal(game.skillUnequip, 2);
   const btns = skillConfirmRects();
@@ -312,7 +305,7 @@ test("requirement 3/4: touch buttons route to existing channels; finishDrag tap 
   assert.equal(Input.pointer.rightClicked, false);
   Input.flushFrame();
 
-  Input.touch.drag = { id: 10, x: 900, y: 300, startX: 900, startY: 300, held: 0.5, moved: false, fired: true, consumed: false };
+  Input.touch.drag = { id: 10, x: 900, y: 300, startX: 900, startY: 300, moved: false, consumed: true };
   Input.finishDrag(10);
   assert.equal(Input.pointer.clicked, false);
   Input.flushFrame();

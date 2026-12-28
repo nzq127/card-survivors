@@ -30,7 +30,14 @@ function boot(withStorage) {
   }
   const counts = [];
   const ctx = makeCtx(counts);
-  const canvas = { width: 0, height: 0, style: {}, getContext: () => ctx, addEventListener() {} };
+  const canvas = {
+    width: 0,
+    height: 0,
+    style: {},
+    getContext: () => ctx,
+    addEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
+  };
   globalThis.window = {
     innerWidth: 1280,
     innerHeight: 720,

@@ -15,11 +15,22 @@ export function skillBarLayout() {
   const y0 = VIEW_H - h - 16;
   const talent = { x: x0, y: y0, w: chipW, h };
   const slots = [];
+  const slotButtons = [];
   for (let i = 0; i < SKILL_CONFIG.slotCount; i++) {
-    slots.push({ x: x0 + chipW + 12 + i * (w + gap), y: y0, w, h });
+    const r = { x: x0 + chipW + 12 + i * (w + gap), y: y0, w, h };
+    slots.push(r);
+    slotButtons.push({ x: r.x + r.w - 44, y: r.y, w: 44, h: 44 });
   }
   const active = { x: x0 + chipW + 12 + slotsW + 12, y: y0, w: chipW, h };
-  return { talent, slots, active };
+  return { talent, slots, slotButtons, active };
+}
+
+export function hitSkillSlotButton(rects, p) {
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) return i;
+  }
+  return -1;
 }
 
 export function skillSlots() {
@@ -375,6 +386,21 @@ export function drawSkillBar(ctx, skills, ui) {
       ctx.fillText(t("skill.levelLabel", { level, max }), r.x + r.w / 2, r.y + 78);
       ctx.textAlign = "left";
     }
+    if (Input.touchActive && skillId) {
+      const btn = layout.slotButtons[i];
+      ctx.fillStyle = "rgba(10,14,20,0.85)";
+      ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+      ctx.strokeStyle = "#78909c";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
+      ctx.fillStyle = "#cfd8dc";
+      ctx.font = `bold 20px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⋯", btn.x + btn.w / 2, btn.y + btn.h / 2 + 2);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+    }
   }
   drawActiveChip(ctx, skills, layout.active, ui.hoverIndex === -3);
   if (!ui.suppressTooltip) {
@@ -398,8 +424,11 @@ export function skillPanelLayout(skills, scroll = 0) {
   const talentRect = { x: x0, y: 92, w: total, h: 62 };
   const slotsY = talentRect.y + talentRect.h + 34;
   const slots = [];
+  const slotButtons = [];
   for (let i = 0; i < SKILL_CONFIG.slotCount; i++) {
-    slots.push({ x: x0 + i * (slotW + gap), y: slotsY, w: slotW, h: slotH });
+    const r = { x: x0 + i * (slotW + gap), y: slotsY, w: slotW, h: slotH };
+    slots.push(r);
+    slotButtons.push({ x: r.x + r.w - 44, y: r.y + r.h - 44, w: 44, h: 44 });
   }
   const activeRect = { x: x0, y: slotsY + slotH + 14, w: total, h: 56 };
   const chipW = 470;
@@ -436,7 +465,7 @@ export function skillPanelLayout(skills, scroll = 0) {
     const thumbY = trackY + (s / maxScroll) * (trackH - thumbH);
     scrollThumb = { x: trackX, y: thumbY, w: 10, h: thumbH };
   }
-  return { talentRect, slots, activeRect, library, libViewport, libHeader: { x: libX0, y: headerY }, maxScroll, scroll: s, scrollTrack, scrollThumb };
+  return { talentRect, slots, slotButtons, activeRect, library, libViewport, libHeader: { x: libX0, y: headerY }, maxScroll, scroll: s, scrollTrack, scrollThumb };
 }
 
 function chipLine(ctx, text, x, y, maxW) {
@@ -517,6 +546,21 @@ export function drawSkillPanel(ctx, skills, ui) {
       ctx.fillStyle = "#90a4ae";
       ctx.font = `12px ${FONT}`;
       chipLine(ctx, t(`skill.${skillId}.levels.${level}`), r.x + 10, r.y + 62, r.w - 20);
+    }
+    if (Input.touchActive && skillId) {
+      const btn = layout.slotButtons[i];
+      ctx.fillStyle = "rgba(10,14,20,0.85)";
+      ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+      ctx.strokeStyle = "#78909c";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
+      ctx.fillStyle = "#cfd8dc";
+      ctx.font = `bold 20px ${FONT}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("⋯", btn.x + btn.w / 2, btn.y + btn.h / 2 + 2);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
     }
   }
 
@@ -642,6 +686,10 @@ export function routeSkillPanelAction(input, skills, scroll = 0) {
   }
   if (input.consumeCancel()) return { type: "close" };
   if (input.consumeClick()) {
+    for (let i = 0; i < layout.slots.length; i++) {
+      const btn = layout.slotButtons[i];
+      if (btn && skills.slots[i] && inRect(btn, input.pointer)) return { type: "unequip", slotIndex: i };
+    }
     for (let i = 0; i < layout.slots.length; i++) {
       if (inRect(layout.slots[i], input.pointer)) return { type: "slotClick", slotIndex: i };
     }

@@ -10,7 +10,7 @@ const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 document.title = t("app.title");
 
-const view = { scale: 1, ox: 0, oy: 0, dpr: 1 };
+const view = { scale: 1, ox: 0, oy: 0, dpr: 1, rectLeft: 0, rectTop: 0 };
 
 function resize() {
   view.dpr = window.devicePixelRatio || 1;
@@ -18,6 +18,9 @@ function resize() {
   canvas.height = Math.floor(window.innerHeight * view.dpr);
   canvas.style.width = `${window.innerWidth}px`;
   canvas.style.height = `${window.innerHeight}px`;
+  const rect = canvas.getBoundingClientRect();
+  view.rectLeft = rect.left || 0;
+  view.rectTop = rect.top || 0;
   const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
   view.scale = scale;
   view.ox = (window.innerWidth - VIEW_W * scale) / 2;
@@ -52,7 +55,10 @@ onResize();
 
 if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) Input.touchActive = true;
 
-Input.toLogical = (x, y) => ({ x: (x - view.ox) / view.scale, y: (y - view.oy) / view.scale });
+Input.toLogical = (x, y) => ({
+  x: (x - view.rectLeft - view.ox) / view.scale,
+  y: (y - view.rectTop - view.oy) / view.scale,
+});
 Input.attachKeyboard();
 Input.attachMouse(canvas);
 Input.attachTouch(canvas);

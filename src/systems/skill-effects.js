@@ -7,6 +7,11 @@ function floater(host, x, y, key, color, params) {
   makeFloater(host.floaters, x, y, t(key, params || {}), { color, size: 15, life: 1.2 });
 }
 
+function zoneLifeOf(s) {
+  const v = s.zoneLife;
+  return Number.isFinite(v) && v > 0 ? v : 3;
+}
+
 function displacementAllowed(host) {
   return host.isInCombat ? host.isInCombat() : true;
 }
@@ -100,7 +105,7 @@ export function updateSkillEffects(host, dt) {
       if (alive.length) {
         const e = alive[Math.floor(host.rng() * alive.length)];
         host.damageEnemy(e, s.damage, false, 1, "natureWrath");
-        host.zones.push({ x: e.x, y: e.y, radius: s.radius, dps: s.dps, life: s.zoneLife, maxLife: s.zoneLife, color: "#9ccc65" });
+        host.zones.push({ x: e.x, y: e.y, radius: s.radius, dps: s.dps, life: zoneLifeOf(s), maxLife: zoneLifeOf(s), color: "#9ccc65" });
         if (fxEnabled()) floater(host, e.x, e.y - 30, "skill.trigger.nature", "#9ccc65");
       }
     }
@@ -114,7 +119,7 @@ export function updateSkillEffects(host, dt) {
       const alive = host.enemies.filter((e) => e.alive);
       if (alive.length) {
         const e = alive[Math.floor(host.rng() * alive.length)];
-        host.zones.push({ x: e.x, y: e.y, radius: 60, dps: s.dps, life: s.zoneLife, maxLife: s.zoneLife, color: "#43a047", slow: s.slow });
+        host.zones.push({ x: e.x, y: e.y, radius: 60, dps: s.dps, life: zoneLifeOf(s), maxLife: zoneLifeOf(s), color: "#43a047", slow: s.slow });
         if (fxEnabled()) floater(host, e.x, e.y - 30, "skill.trigger.vine", "#43a047");
       }
     }
@@ -126,7 +131,7 @@ export function updateSkillEffects(host, dt) {
     if (T.collapse <= 0) {
       T.collapse = s.tick;
       const m = host.mouseWorld();
-      host.zones.push({ x: m.x, y: m.y, radius: s.radius, dps: s.dps, life: s.zoneLife, maxLife: s.zoneLife, color: "#5e35b1", pull: 0.8 });
+      host.zones.push({ x: m.x, y: m.y, radius: s.radius, dps: s.dps, life: zoneLifeOf(s), maxLife: zoneLifeOf(s), color: "#5e35b1", pull: 0.8 });
       if (fxEnabled()) floater(host, m.x, m.y - 30, "skill.trigger.collapse", "#b39ddb");
     }
   }
