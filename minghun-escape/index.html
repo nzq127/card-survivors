@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>冥婚·深宅</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a10; }
+      body {
+        font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+        color: #e8dcc8;
+        user-select: none;
+      }
+      #app { position: fixed; inset: 0; }
+      #app canvas { display: block; }
+      #ui-root { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+      .overlay {
+        position: absolute; inset: 0; pointer-events: auto;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 20px;
+        background: radial-gradient(ellipse at center, rgba(34,8,10,0.94) 0%, rgba(4,3,6,0.98) 100%);
+      }
+      .overlay h1 {
+        font-size: 58px; letter-spacing: 16px; color: #c9303a;
+        text-shadow: 0 0 22px rgba(200,40,50,0.55); font-weight: 700;
+      }
+      .overlay .sub { color: #b8a888; letter-spacing: 5px; font-size: 15px; }
+      .keys {
+        display: grid; grid-template-columns: auto auto; gap: 9px 20px;
+        background: rgba(0,0,0,0.4); border: 1px solid #5a3a3a;
+        padding: 20px 30px; border-radius: 6px; font-size: 15px;
+      }
+      .keys .k { color: #e0cfa8; font-weight: 700; letter-spacing: 1px; }
+      .keys .d { color: #cfc2a8; }
+      .note { color: #9a8a72; max-width: 620px; text-align: center; line-height: 1.8; font-size: 14px; }
+      button.cn {
+        font-family: inherit; font-size: 20px; letter-spacing: 8px;
+        padding: 11px 46px; background: #7a1f24; color: #f0e2c8;
+        border: 1px solid #a84a4a; border-radius: 4px; cursor: pointer;
+      }
+      button.cn:hover { background: #93262c; }
+      button.cn.ghost { background: transparent; border-color: #6a5a44; color: #cfc2a8; font-size: 16px; letter-spacing: 4px; padding: 8px 30px; }
+      button.cn.ghost:hover { background: rgba(120,90,60,0.15); }
+      .hud { position: absolute; top: 18px; left: 20px; }
+      .hud-stamina { display: flex; align-items: center; gap: 10px; }
+      .hud-label { color: #d8c8a8; font-size: 14px; letter-spacing: 3px; }
+      .hud-bar {
+        width: 190px; height: 9px; background: rgba(0,0,0,0.55);
+        border: 1px solid #6a5a44; border-radius: 5px; overflow: hidden;
+      }
+      .hud-bar-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #b89a5a, #e0c070); }
+      .hud-hint { margin-top: 10px; color: rgba(216,200,168,0.5); font-size: 12px; letter-spacing: 2px; }
+      .zone {
+        position: absolute; left: 20px; bottom: 18px;
+        color: rgba(216,200,168,0.65); font-size: 13px; letter-spacing: 3px;
+      }
+      .day { position: absolute; top: 18px; right: 22px; color: #d8c8a8; font-size: 15px; letter-spacing: 3px; }
+      .toast {
+        position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+        background: rgba(10,8,12,0.85); border: 1px solid #5a3a3a; border-radius: 6px;
+        padding: 10px 22px; color: #e8dcc8; font-size: 15px; letter-spacing: 1px;
+        max-width: 660px; text-align: center; line-height: 1.6;
+      }
+      .prompt {
+        position: absolute; left: 50%; top: calc(50% + 32px); transform: translateX(-50%);
+        color: #f0e2c8; font-size: 22px; font-weight: 600; letter-spacing: 2px;
+        background: rgba(8,6,10,0.72); border: 1px solid rgba(120,80,50,0.55);
+        padding: 8px 20px; border-radius: 6px; white-space: nowrap;
+        text-shadow: 0 0 8px rgba(255,170,80,0.45), 0 1px 2px #000;
+        pointer-events: none;
+      }
+      .crosshair {
+        position: absolute; left: 50%; top: 50%; width: 6px; height: 6px;
+        margin: -3px 0 0 -3px; border-radius: 50%;
+        background: rgba(240,226,200,0.85);
+        box-shadow: 0 0 4px rgba(0,0,0,0.8);
+        pointer-events: none;
+      }
+      .heart {
+        position: absolute; bottom: 132px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: center; gap: 10px; pointer-events: none;
+      }
+      .heart-label { color: #e0b0a0; font-size: 14px; letter-spacing: 3px; }
+      .heart-bar {
+        width: 220px; height: 10px; background: rgba(0,0,0,0.55);
+        border: 1px solid #6a3a3a; border-radius: 5px; overflow: hidden;
+      }
+      .heart-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #a03030, #e05a3a); }
+      .hide-hint {
+        position: absolute; bottom: 108px; left: 50%; transform: translateX(-50%);
+        color: rgba(224,200,168,0.75); font-size: 13px; letter-spacing: 2px; pointer-events: none;
+      }
+      .threat-overlay {
+        position: absolute; inset: 0; pointer-events: none; opacity: 0;
+        background: radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(60,140,160,0.4) 100%);
+      }
+      .fade-overlay {
+        position: absolute; inset: 0; pointer-events: none; background: #000; opacity: 0;
+      }
+      .minimap {
+        position: absolute; top: 48px; right: 22px;
+        border: 1px solid #5a3a3a; border-radius: 6px;
+        background: rgba(6,5,9,0.82);
+        pointer-events: none;
+      }
+      .clues {
+        position: absolute; top: 70px; left: 20px; width: 380px; max-height: 60vh; overflow-y: auto;
+        background: rgba(8,6,10,0.88); border: 1px solid #5a3a3a; border-radius: 8px;
+        padding: 18px 20px; pointer-events: none;
+      }
+      .clues-title { color: #c9303a; font-size: 18px; letter-spacing: 6px; margin-bottom: 10px; }
+      .clues-goal { color: #e0cfa8; font-size: 14px; line-height: 1.6; margin-bottom: 12px; border-bottom: 1px solid #4a3434; padding-bottom: 10px; }
+      .clues-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+      .clue-item { color: #cfc2a8; font-size: 13px; line-height: 1.65; background: rgba(60,40,30,0.25); padding: 8px 10px; border-radius: 4px; }
+      .clue-item.empty { color: #8a7a62; }
+      .clues-inv-title { color: #b8a888; font-size: 13px; letter-spacing: 2px; margin-bottom: 8px; }
+      .clues-inv-hint { color: #7a6a52; font-size: 11px; }
+      .inv-item { color: #cfc2a8; font-size: 13px; padding: 4px 2px; }
+      .inv-item.empty { color: #8a7a62; }
+      .clues-hint { margin-top: 12px; color: #7a6a52; font-size: 12px; letter-spacing: 2px; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="ui-root"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
