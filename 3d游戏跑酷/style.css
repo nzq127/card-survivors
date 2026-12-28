@@ -2,6 +2,7 @@
   margin: 0;
   padding: 0;
   box-sizing: border-box;
+  touch-action: none;
 }
 
 html,
@@ -9,6 +10,10 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 canvas {
@@ -309,7 +314,7 @@ canvas {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 0 24px;
+  padding: calc(20px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-right));
 }
 
 .home-title {
@@ -408,10 +413,19 @@ canvas {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
+.home-muted-hint {
+  display: none;
+  margin-top: 14px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #77839a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
 .home-mute-btn {
   position: absolute;
-  top: 18px;
-  right: 22px;
+  top: calc(18px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
   z-index: 3;
   font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
   font-size: 14px;
@@ -467,8 +481,8 @@ canvas {
 }
 
 #hud-score {
-  top: 16px;
-  left: 16px;
+  top: calc(16px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
   font-size: 22px;
   letter-spacing: 0.08em;
   color: #cfc3a2;
@@ -476,8 +490,8 @@ canvas {
 }
 
 #hud-danger {
-  top: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
 }
 
 /* 煤气表：旧式刻度 + 玻璃裂纹 */
@@ -523,10 +537,61 @@ canvas {
     linear-gradient(60deg, transparent 72%, rgba(220, 225, 235, 0.12) 73%, transparent 74.5%);
 }
 
+/* 甩开杰克连击条：旧铜色刻度，与 500 米擦撞清除同步 */
+#hud-combo {
+  top: calc(76px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
+}
+
+.hud-combo-meter {
+  position: relative;
+  width: 180px;
+  height: 14px;
+  background: linear-gradient(180deg, #14181f 0%, #0c0f14 100%);
+  border: 1px solid #8a6d3b;
+  border-radius: 2px;
+  overflow: hidden;
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.7);
+}
+
+.hud-combo-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #8a6d3b, #ffd27d);
+  box-shadow: 0 0 8px rgba(255, 210, 125, 0.5);
+}
+
+.hud-combo-ticks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg,
+    rgba(201, 168, 106, 0.5) 0 1px,
+    transparent 1px 18px);
+}
+
+/* 清除正反馈：短促铜色辉光脉冲（0.7s，与 comboFlashTimer 同步） */
+.hud-combo-meter.combo-clear {
+  border-color: #ffd27d;
+  animation: combo-clear-flash 0.7s ease-out;
+}
+
+@keyframes combo-clear-flash {
+  0% {
+    box-shadow: 0 0 16px rgba(255, 214, 130, 0.95), inset 0 0 6px rgba(0, 0, 0, 0.7);
+  }
+  100% {
+    box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.7);
+  }
+}
+
 /* 擦撞槽：裂开的信封 */
 #hud-graze {
-  top: 96px;
-  left: 16px;
+  top: calc(96px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
 }
 
 .hud-graze-slots {
@@ -610,7 +675,7 @@ canvas {
 /* 关卡：旧铜色刻度 */
 .hud-level {
   position: fixed;
-  top: 12px;
+  top: calc(12px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -659,7 +724,7 @@ canvas {
 /* 滑铲指示条：同套铜色刻度 */
 .hud-slide {
   position: fixed;
-  bottom: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
@@ -709,8 +774,8 @@ canvas {
 /* 信件提示：同套衬线字体 */
 .hud-letter-toast {
   position: fixed;
-  top: 64px;
-  left: 16px;
+  top: calc(64px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
   font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
   font-size: 19px;
   letter-spacing: 0.12em;
@@ -763,4 +828,125 @@ canvas {
   background: #ffffff;
   opacity: 0;
   pointer-events: none;
+}
+
+/* ============ 触控按钮（移动端）：墨蓝底 + 旧铜色 + 褪色墨色衬线 ============ */
+
+.touch-btn {
+  position: fixed;
+  z-index: 15;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
+  color: #cfc3a2;
+  background: rgba(16, 22, 34, 0.55);
+  border: 1px solid rgba(138, 109, 59, 0.65);
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  padding: 0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.touch-btn:active {
+  background: rgba(38, 52, 78, 0.75);
+  border-color: #c9a86a;
+}
+
+.touch-btn:focus-visible {
+  outline: 2px solid #c9a86a;
+  outline-offset: 2px;
+}
+
+.touch-lane-btn {
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  width: 76px;
+  height: 58px;
+  font-size: 27px;
+}
+
+#touch-lane-left {
+  left: calc(18px + env(safe-area-inset-left));
+}
+
+#touch-lane-right {
+  right: calc(18px + env(safe-area-inset-right));
+}
+
+/* 暂停按钮：右上角煤气表与连击条之下，避开 HUD 既有布局 */
+.touch-pause-btn {
+  top: calc(134px + env(safe-area-inset-top));
+  right: calc(16px + env(safe-area-inset-right));
+  min-width: 64px;
+  height: 42px;
+  font-size: 15px;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+}
+
+/* ============ 竖屏提示：雾夜伦敦复古质感，横屏自动消失 ============ */
+
+#portrait-hint {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 30;
+  pointer-events: none;
+  background: rgba(8, 12, 18, 0.55);
+  font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
+  user-select: none;
+}
+
+.portrait-hint-card {
+  text-align: center;
+  padding: 24px 38px;
+  background: rgba(14, 17, 23, 0.88);
+  border: 1px solid rgba(138, 109, 59, 0.65);
+  border-radius: 4px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5), inset 0 0 12px rgba(0, 0, 0, 0.35);
+}
+
+.portrait-hint-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  text-indent: 0.28em;
+  color: #d8c49a;
+  text-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.85),
+    0 0 18px rgba(216, 196, 154, 0.22);
+}
+
+.portrait-hint-sub {
+  margin-top: 10px;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  color: #8b95a6;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+@media (orientation: portrait) and (pointer: coarse) {
+  #portrait-hint {
+    display: flex;
+  }
+}
+
+/* ============ 小屏（横屏手机）HUD 适配：避免顶部三块重叠 ============ */
+
+@media (max-width: 720px) {
+  .hud-progress-track { width: 150px; }
+  .hud-meter { width: 120px; }
+  .hud-combo-meter { width: 120px; }
+  .hud-level-label { font-size: 12px; letter-spacing: 0.2em; }
+  #hud-score { font-size: 18px; }
+  .hud-panel-label { font-size: 11px; letter-spacing: 0.18em; }
 }

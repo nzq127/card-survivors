@@ -18,6 +18,10 @@ const SLIDE_CROUCH_Y = -0.02;
 const SLIDE_NUDGE_STEP = 0.5;
 const SLIDE_NUDGE_MAX = 1.6;
 const SWIPE_THRESHOLD = 40;
+// 触控手势：横滑变道 / 上滑跳跃 / 下滑滑铲 / 短按点击跳跃
+const TOUCH_SWIPE_THRESHOLD = 30;
+const TOUCH_TAP_MOVE = 15;
+const TOUCH_MIN_DURATION = 20;
 
 const SEGMENT_LENGTH = 20;
 const SEGMENT_COUNT = 6;
@@ -27,6 +31,25 @@ const PLATFORM_WIDTH = 12;
 const BASE_FOV = 60;
 const CAMERA_BASE_Y = 3.2;
 const CAMERA_BASE_Z = 6.2;
+// 竖屏相机参数：单独一组 FOV 与距离，保证三条车道仍清晰可见（横屏沿用已校准视角）
+const PORTRAIT_FOV = 80;
+const PORTRAIT_CAM_Y = 4.0;
+const PORTRAIT_CAM_Z = 11.0;
+const IS_MOBILE_UA = typeof navigator !== 'undefined' &&
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+
+function isPortraitView() {
+  return window.innerHeight > window.innerWidth;
+}
+function viewFovBase() {
+  return isPortraitView() ? PORTRAIT_FOV : BASE_FOV;
+}
+function viewCamY() {
+  return isPortraitView() ? PORTRAIT_CAM_Y : CAMERA_BASE_Y;
+}
+function viewCamZ() {
+  return isPortraitView() ? PORTRAIT_CAM_Z : CAMERA_BASE_Z;
+}
 const CAMERA_Y_FOLLOW = 0.4;
 const CAMERA_LERP_X = 4.5;
 const CAMERA_LERP_Y = 3.5;
@@ -52,6 +75,32 @@ const CHASE_LERP = 1.5;
 const CHASE_DRIFT = 0.25;
 const CHASE_RECOVER_RATE = 0.15;
 const BLADE_FLASH_SPEED = 2.2;
+
+// 杰克三模式表现（潜伏/追逐/扑击）：只改变视觉距离与危险度爬升节奏，
+// 不做碰撞盒检测、不新增失败方式（沿用逻辑距离而非物理碰撞）
+const JACK_LURK_MARGIN = 0.5;
+const LUNGE_DURATION = 1.0;
+const LUNGE_COOLDOWN_MIN = 7;
+const LUNGE_COOLDOWN_MAX = 14;
+const LUNGE_CHANCE_PER_SEC = 0.3;
+const LUNGE_CLOSE_OFFSET = 0.9;
+const LUNGE_MIN_DISTANCE = 1.0;
+const LUNGE_DIVE_RATE = 5;
+const LUNGE_RECOVER_BOOST = 5;
+const LUNGE_RECOVER_BOOST_TIME = 2.5;
+const LURK_BLEND_RATE = 3;
+const LUNGE_LEAN = 0.42;
+
+// 塞信准度窗口：INSERTING 塞信瞬间约 0.3 秒按键判定，未命中不惩罚
+const INSERT_WINDOW_START = 0.95;
+const INSERT_WINDOW_DURATION = 0.3;
+const PERFECT_GLOW_TIME = 0.55;
+
+// 街边彩蛋：极低频、不可碰撞、不参与生成规则、不影响难度
+const EGG_CHANCE_PER_SEGMENT = 0.12;
+const EGG_DISCOVER_RANGE = 8;
+const EGG_TYPES = ['sherlock', 'doorplate', 'newspaper'];
+const EGG_KEY = 'wuyePostmanEggs';
 
 const GRAZE_DEPTH_THRESHOLD = 0.45;
 const GRAZE_INVULN = 0.8;
@@ -119,6 +168,60 @@ const LEVEL_CONFIG = {
   chaseCloseMin: 1.2
 };
 
+const RATING_CONFIG = {
+  sLetters: 12,
+  sMaxGrazes: 0,
+  aLetters: 7,
+  aMaxGrazes: 1,
+  bLetters: 3,
+  perfectLetterBonus: 0
+};
+
+const RATING_START_ADJUST = {
+  S: { speed: -0.4, jack: 0.5, fog: 4 },
+  A: { speed: -0.2, jack: 0.25, fog: 2 },
+  B: { speed: 0, jack: 0, fog: 0 },
+  C: { speed: 0, jack: 0, fog: 0 }
+};
+
+const RATING_ADJUST_LIMIT = { speed: 0.5, jack: 0.6, fog: 5 };
+
+// 节奏段编排：紧张段 → 喘息段 循环（每段一个 SEGMENT_LENGTH）
+const RHYTHM_PATTERN = ['tension', 'breather'];
+const RHYTHM = {
+  tensionCount: 2,
+  tensionZHalf: 7,
+  tensionZJitter: 1.2,
+  gapChance: 0.3,
+  gapZJitter: 2.0,
+  breatherLetterMin: 4,
+  breatherLetterMax: 6,
+  breatherRange: 12,
+  breatherComfortWeight: 0.75
+};
+// 连击/喘息 comfort：雾变淡、路灯暖黄略强、杰克略微拉远（沿用既有危险度→音乐链路）
+const COMFORT = {
+  comboWeight: 1.0,
+  fogBonus: 10,
+  jackPush: 1.6,
+  lampGlowBoost: 0.5,
+  haloBoost: 0.22,
+  smoothRate: 2.2
+};
+// 障碍类型 → 所需动作（跳 / 铲 / 绕），用于紧张段交替编排
+const OBSTACLE_ACTION = {
+  barrel: 'jump', coal: 'jump',
+  board: 'slide',
+  cart: 'dodge', barrier: 'dodge', drunk: 'dodge', cat: 'dodge'
+};
+const ACTION_ORDER = ['jump', 'slide', 'dodge'];
+const LAMP_BASE_COLOR = new THREE.Color(0xffd27d);
+const LAMP_WARM_COLOR = new THREE.Color(0xffe9b0);
+const _lampTmpColor = new THREE.Color();
+const _jackCoatBase = new THREE.Color(0x0d0d12);
+const _jackSkinBase = new THREE.Color(0xd9d2c7);
+const _jackFogDark = new THREE.Color(0x0a0f16);
+
 const PARTICLE_GRAVITY = 12;
 const COIN_BURST_COUNT = 8;
 const COIN_BURST_LIFE = 0.45;
@@ -140,10 +243,25 @@ const camera = new THREE.PerspectiveCamera(
 camera.position.set(0, CAMERA_BASE_Y, CAMERA_BASE_Z);
 camera.lookAt(0, CAMERA_LOOK_Y, CAMERA_LOOK_AHEAD_Z);
 
+// 画质档位：仅在 localStorage 无记录时按 UA 默认（移动端「低」）；已有记录一律尊重。
+// 档位只影响渲染参数（像素比 / 雨丝 / 粒子 / 光晕），不改任何玩法数值
+const QUALITY_KEY = 'wuyePostmanQuality';
+let qualityTier = null;
+try {
+  const savedTier = localStorage.getItem(QUALITY_KEY);
+  if (savedTier === 'low' || savedTier === 'high') qualityTier = savedTier;
+} catch (e) {}
+if (!qualityTier) qualityTier = IS_MOBILE_UA ? 'low' : 'high';
+try {
+  localStorage.setItem(QUALITY_KEY, qualityTier);
+} catch (e) {}
+const QUALITY_LOW = qualityTier === 'low';
+let rendererPixelRatioCap = QUALITY_LOW ? 1.5 : 2;
 const renderer = new THREE.WebGLRenderer({
   canvas: canvas,
   antialias: true
 });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, rendererPixelRatioCap));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -165,12 +283,23 @@ let stumbleTimer = 0;
 let flashTimer = 0;
 let shakeTimer = 0;
 let cleanRunDistance = 0;
+let rhythmCursor = 0;
+let actionCursor = 0;
+let comfort = 0;
+let breatherPulse = 0;
+let comboFlashTimer = 0;
 let fovKick = 0;
 let runBobPhase = 0;
 let toastTimer = 0;
 let chaseDistance = LEVEL_CONFIG.jackBaseStart;
 let chaseTarget = LEVEL_CONFIG.jackBaseStart;
 let chasePhase = 0;
+let jackMode = 'chase';
+let lungeTimer = 0;
+let lungeCooldown = 8;
+let lungeLane = 1;
+let lungeRecoverBoost = 0;
+let jackLurkBlend = 0;
 let sliding = false;
 let slideTimer = 0;
 let slideCooldown = 0;
@@ -183,6 +312,12 @@ let slideReleaseOnKeyup = false;
 let slideNudge = 0;
 let pointerStartY = 0;
 let swipeConsumed = true;
+let touchActive = false;
+let touchGestureDone = false;
+let touchStartX = 0;
+let touchStartY = 0;
+let touchStartTime = 0;
+let touchButtonsVisible = null;
 let gameState = 'HOME';
 let cutsceneState = 'NONE';
 let cutsceneTimer = 0;
@@ -194,6 +329,10 @@ let levelTarget = LEVEL_CONFIG.targetBase;
 let levelStartScroll = 0;
 let levelTime = 0;
 let lettersCollected = 0;
+let lastLevelRating = '';
+let perfectDeliveryPending = false;
+let insertWindowOpen = false;
+let perfectGlowTimer = 0;
 let levelSpeedStart = LEVEL_CONFIG.speedStartBase;
 let levelSpeedCap = LEVEL_CONFIG.speedCapBase;
 let jackBaseDistance = LEVEL_CONFIG.jackBaseStart;
@@ -543,6 +682,69 @@ function createPosterTexture() {
   return texture;
 }
 
+function createDoorplateTexture() {
+  const plateCanvas = document.createElement('canvas');
+  plateCanvas.width = 128;
+  plateCanvas.height = 64;
+  const ctx = plateCanvas.getContext('2d');
+  ctx.fillStyle = '#2e2417';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.strokeStyle = '#8a6d3b';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(4, 4, 120, 56);
+  ctx.strokeStyle = '#5d4a2a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(8, 8, 112, 48);
+  ctx.fillStyle = '#e8d9b0';
+  ctx.font = 'bold 17px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BAKER', 64, 24);
+  ctx.fillText('STREET', 64, 44);
+  const texture = new THREE.CanvasTexture(plateCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createNewspaperTexture() {
+  const paperCanvas = document.createElement('canvas');
+  paperCanvas.width = 128;
+  paperCanvas.height = 170;
+  const ctx = paperCanvas.getContext('2d');
+  ctx.fillStyle = '#ddd6c2';
+  ctx.fillRect(0, 0, 128, 170);
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, 128, 22);
+  ctx.fillStyle = '#e8e0c8';
+  ctx.font = 'bold 11px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('THE WHITECHAPEL GAZETTE', 64, 12);
+  ctx.fillStyle = '#1a1a1a';
+  ctx.font = 'bold 21px Georgia, serif';
+  ctx.fillText('JACK THE', 64, 44);
+  ctx.fillText('RIPPER', 64, 68);
+  ctx.font = '9px Georgia, serif';
+  ctx.fillText('WHITECHAPEL MURDERS CONTINUE', 64, 86);
+  ctx.strokeStyle = '#8a7f66';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(10, 96);
+  ctx.lineTo(118, 96);
+  ctx.stroke();
+  ctx.fillStyle = '#6b6250';
+  for (let i = 0; i < 6; i++) {
+    ctx.fillRect(12, 104 + i * 9, 60 + Math.random() * 44, 3);
+  }
+  ctx.fillStyle = '#2a2118';
+  ctx.font = '8px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('EXTRA · 1888', 12, 162);
+  const texture = new THREE.CanvasTexture(paperCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 const platformGeometry = new THREE.BoxGeometry(PLATFORM_WIDTH, 0.5, SEGMENT_LENGTH);
 const platformMaterial = new THREE.MeshPhongMaterial({
   map: createCobbleTexture(),
@@ -790,6 +992,74 @@ const silhouetteMaterial = new THREE.MeshBasicMaterial({
   opacity: 0.85
 });
 
+// 彩蛋材质与几何体：全部程序化，不可碰撞、不参与生成规则
+const sherlockFigureMaterial = new THREE.MeshLambertMaterial({ color: 0x0a0e14 });
+const pipeEmberMaterial = new THREE.MeshBasicMaterial({ color: 0xff8844, fog: false });
+const doorplateFrameMaterial = new THREE.MeshLambertMaterial({ color: 0x171310 });
+const doorplateFaceMaterial = new THREE.MeshLambertMaterial({ map: createDoorplateTexture() });
+const newspaperMaterial = new THREE.MeshLambertMaterial({
+  map: createNewspaperTexture(),
+  side: THREE.DoubleSide
+});
+const eggBodyGeometry = new THREE.BoxGeometry(0.5, 1.35, 0.05);
+const eggHeadGeometry = new THREE.BoxGeometry(0.22, 0.24, 0.05);
+const eggHatCrownGeometry = new THREE.BoxGeometry(0.26, 0.16, 0.05);
+const eggHatBrimGeometry = new THREE.BoxGeometry(0.4, 0.04, 0.05);
+const eggEarFlapGeometry = new THREE.BoxGeometry(0.05, 0.12, 0.05);
+const eggPipeGeometry = new THREE.BoxGeometry(0.14, 0.03, 0.04);
+const eggEmberGeometry = new THREE.SphereGeometry(0.022, 6, 6);
+const doorplateGeometry = new THREE.BoxGeometry(0.04, 0.34, 0.56);
+const newspaperGeometry = new THREE.PlaneGeometry(0.4, 0.55);
+
+function createSherlockEgg(side) {
+  const g = new THREE.Group();
+  const cape = new THREE.Mesh(eggBodyGeometry, sherlockFigureMaterial);
+  cape.position.y = 0.675;
+  g.add(cape);
+  const head = new THREE.Mesh(eggHeadGeometry, sherlockFigureMaterial);
+  head.position.y = 1.47;
+  g.add(head);
+  const hatCrown = new THREE.Mesh(eggHatCrownGeometry, sherlockFigureMaterial);
+  hatCrown.position.y = 1.66;
+  g.add(hatCrown);
+  const hatBrim = new THREE.Mesh(eggHatBrimGeometry, sherlockFigureMaterial);
+  hatBrim.position.y = 1.575;
+  g.add(hatBrim);
+  const earL = new THREE.Mesh(eggEarFlapGeometry, sherlockFigureMaterial);
+  earL.position.set(-0.15, 1.6, 0);
+  g.add(earL);
+  const earR = new THREE.Mesh(eggEarFlapGeometry, sherlockFigureMaterial);
+  earR.position.set(0.15, 1.6, 0);
+  g.add(earR);
+  const pipe = new THREE.Mesh(eggPipeGeometry, sherlockFigureMaterial);
+  pipe.position.set(0.17, 1.42, 0.045);
+  g.add(pipe);
+  const ember = new THREE.Mesh(eggEmberGeometry, pipeEmberMaterial);
+  ember.position.set(0.25, 1.42, 0.05);
+  g.add(ember);
+  g.position.set(side * 6.55, -0.5, (Math.random() * 2 - 1) * 3.5);
+  g.rotation.y = -side * Math.PI / 2;
+  return g;
+}
+
+function createDoorplateEgg(side) {
+  const plate = new THREE.Mesh(doorplateGeometry, [
+    doorplateFaceMaterial, doorplateFaceMaterial,
+    doorplateFrameMaterial, doorplateFrameMaterial,
+    doorplateFrameMaterial, doorplateFrameMaterial
+  ]);
+  plate.position.set(side * 6.9, 1.25, 7.95);
+  return plate;
+}
+
+function createNewspaperEgg(side) {
+  const paper = new THREE.Mesh(newspaperGeometry, newspaperMaterial);
+  paper.position.set(side * 6.88, 1.35, (Math.random() * 2 - 1) * 4);
+  paper.rotation.y = -side * Math.PI / 2;
+  paper.rotation.z = (Math.random() - 0.5) * 0.12;
+  return paper;
+}
+
 const barrelBodyGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1.1, 12);
 const barrelHoopGeometry = new THREE.CylinderGeometry(0.52, 0.52, 0.08, 12);
 const barrelCapGeometry = new THREE.CylinderGeometry(0.48, 0.48, 0.05, 12);
@@ -826,6 +1096,7 @@ const posterGeometry = new THREE.PlaneGeometry(0.42, 0.6);
 
 const lamps = [];
 const segments = [];
+let lampOrdinal = 0;
 for (let i = 0; i < SEGMENT_COUNT; i++) {
   const segment = new THREE.Group();
 
@@ -893,24 +1164,30 @@ for (let i = 0; i < SEGMENT_COUNT; i++) {
     -6.55, 0, (flip ? -6 : 6) + (Math.random() - 0.5) * 3
   );
   segment.add(lampLeft.group);
+  if (QUALITY_LOW && lampOrdinal % 2 === 0) lampLeft.group.remove(lampLeft.halo);
+  lampOrdinal++;
   lamps.push({
     group: lampLeft.group,
     bulb: lampLeft.bulb,
     halo: lampLeft.halo,
     segment: segment,
-    on: true
+    on: true,
+    baseHaloOpacity: 0.3
   });
   const lampRight = createLamp();
   lampRight.group.position.set(
     6.55, 0, (flip ? 6 : -6) + (Math.random() - 0.5) * 3
   );
   segment.add(lampRight.group);
+  if (QUALITY_LOW && lampOrdinal % 2 === 0) lampRight.group.remove(lampRight.halo);
+  lampOrdinal++;
   lamps.push({
     group: lampRight.group,
     bulb: lampRight.bulb,
     halo: lampRight.halo,
     segment: segment,
-    on: true
+    on: true,
+    baseHaloOpacity: 0.3
   });
 
   const houseLeft = createHouse(-1, i % 2 === 0 ? houseBodyMaterialA : houseBodyMaterialB);
@@ -1008,6 +1285,9 @@ const rainMaterial = new THREE.PointsMaterial({
   sizeAttenuation: true
 });
 const rainMesh = new THREE.Points(rainGeometry, rainMaterial);
+if (QUALITY_LOW) {
+  rainGeometry.setDrawRange(0, Math.floor(RAIN_COUNT / 2));
+}
 scene.add(rainMesh);
 
 function updateRain(delta) {
@@ -1303,6 +1583,7 @@ const obstaclePool = [];
 const coinPool = [];
 const activeObstacles = [];
 const activeCoins = [];
+const activeEggs = [];
 
 const PLAYER_HALF = { x: 0.4, y: 0.45, z: 0.4 };
 const OBSTACLE_VISUAL_HALF = { x: 0.6, y: 0.8, z: 0.6 };
@@ -1326,6 +1607,7 @@ const dustParticlePool = [];
 const activeParticles = [];
 
 function spawnBurst(pool, material, x, y, z, count, life, spread, up) {
+  if (QUALITY_LOW) count = Math.max(1, Math.ceil(count * 0.5));
   for (let i = 0; i < count; i++) {
     let particle = pool.pop();
     if (!particle) {
@@ -1383,6 +1665,112 @@ function releaseToPool(mesh, pool) {
   pool.push(mesh);
 }
 
+function pickAdjacentLane(laneIndex) {
+  const options = [];
+  if (laneIndex > 0) options.push(laneIndex - 1);
+  if (laneIndex < 2) options.push(laneIndex + 1);
+  return options[Math.floor(Math.random() * options.length)];
+}
+
+function nextRhythmPhase() {
+  const phase = RHYTHM_PATTERN[rhythmCursor % RHYTHM_PATTERN.length];
+  rhythmCursor++;
+  return phase;
+}
+
+function isTypeUnlocked(type) {
+  if (type === 'board') return levelNumber >= LEVEL_CONFIG.boardUnlockLevel;
+  for (let u = 0; u < LEVEL_CONFIG.obstacleUnlocks.length; u++) {
+    const unlock = LEVEL_CONFIG.obstacleUnlocks[u];
+    if (unlock.types.indexOf(type) >= 0) return levelNumber >= unlock.level;
+  }
+  return false;
+}
+
+function pickActionType(action) {
+  const candidates = [];
+  for (const type in OBSTACLE_ACTION) {
+    if (OBSTACLE_ACTION[type] === action && isTypeUnlocked(type)) candidates.push(type);
+  }
+  if (!candidates.length) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+function pickGapBlockerType() {
+  const dodges = [];
+  const others = [];
+  for (const type in OBSTACLE_ACTION) {
+    if (type === 'board') continue;
+    if (!isTypeUnlocked(type)) continue;
+    if (OBSTACLE_ACTION[type] === 'dodge') dodges.push(type);
+    else others.push(type);
+  }
+  if (dodges.length && Math.random() < 0.7) return dodges[Math.floor(Math.random() * dodges.length)];
+  if (others.length) return others[Math.floor(Math.random() * others.length)];
+  return null;
+}
+
+function shuffleLaneOrder() {
+  const arr = [0, 1, 2];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function placeTensionObstacle(segment, type, laneIndex, z) {
+  const mesh = acquireObstacleMesh(type);
+  mesh.userData.baseX = LANE_X[laneIndex];
+  if (type === 'cat') {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    mesh.position.set(side * LEVEL_CONFIG.catSideX, 0.3, z);
+    mesh.userData.catState = 'waiting';
+  } else {
+    mesh.position.set(LANE_X[laneIndex], 0.3, z);
+    if (type === 'board') playBoardCue();
+  }
+  segment.add(mesh);
+  activeObstacles.push(mesh);
+  return { x: LANE_X[laneIndex], z: z, laneIndex: laneIndex };
+}
+
+// 紧张段编排：跳→铲→绕 交替（actionCursor 跨段延续）或「三道留缝」；始终保证可跑通
+function orchestrateTension(segment) {
+  const slots = [];
+  let boardSlot = null;
+
+  if (Math.random() < RHYTHM.gapChance) {
+    // 连续三道只留一条缝：同一 z 封两条车道、留一条，逼玩家对准空道（含滑铲中变道）
+    const z = (Math.random() * 2 - 1) * RHYTHM.gapZJitter;
+    const freeLane = Math.floor(Math.random() * 3);
+    for (let li = 0; li < 3; li++) {
+      if (li === freeLane) continue;
+      const type = pickGapBlockerType();
+      if (!type) continue;
+      slots.push(placeTensionObstacle(segment, type, li, z));
+    }
+  } else {
+    // 错开编排：两道障碍按 跳→铲→绕 交替，间距足以在跳跃落地后完成下一动作
+    const laneOrder = shuffleLaneOrder();
+    for (let i = 0; i < RHYTHM.tensionCount; i++) {
+      const t = RHYTHM.tensionCount === 1 ? 0.5 : i / (RHYTHM.tensionCount - 1);
+      const z = -RHYTHM.tensionZHalf + t * 2 * RHYTHM.tensionZHalf +
+        (Math.random() * 2 - 1) * RHYTHM.tensionZJitter;
+      const laneIndex = laneOrder[i % laneOrder.length];
+      const action = ACTION_ORDER[actionCursor % ACTION_ORDER.length];
+      actionCursor++;
+      const type = pickActionType(action) || pickObstacleType();
+      const slot = placeTensionObstacle(segment, type, laneIndex, z);
+      slots.push(slot);
+      if (type === 'board') boardSlot = { laneIndex: laneIndex, z: z };
+    }
+  }
+  return { slots: slots, boardSlot: boardSlot };
+}
+
 function populateSegment(segment, allowObstacles) {
   for (let i = activeObstacles.length - 1; i >= 0; i--) {
     if (activeObstacles[i].parent === segment) {
@@ -1396,80 +1784,99 @@ function populateSegment(segment, allowObstacles) {
       activeCoins.splice(i, 1);
     }
   }
-
-  const obstacleSlots = [];
-
-  if (allowObstacles) {
-    const laneOrder = [0, 1, 2];
-    for (let i = laneOrder.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = laneOrder[i];
-      laneOrder[i] = laneOrder[j];
-      laneOrder[j] = tmp;
-    }
-
-    let nextLaneIndex = 0;
-    let hasBoard = false;
-    const boardChance =
-      levelNumber < LEVEL_CONFIG.boardUnlockLevel ? 0
-      : levelNumber < LEVEL_CONFIG.boardChanceHighFrom
-        ? LEVEL_CONFIG.boardChanceLow +
-          (levelNumber - LEVEL_CONFIG.boardUnlockLevel) * LEVEL_CONFIG.boardChanceStep
-        : LEVEL_CONFIG.boardChanceHigh;
-    if (Math.random() < boardChance) {
-      hasBoard = true;
-      const boardLane = LANE_X[laneOrder[nextLaneIndex]];
-      const boardZ = -8 + Math.random() * 16;
-      const boardMesh = acquireObstacleMesh('board');
-      boardMesh.userData.baseX = boardLane;
-      boardMesh.position.set(boardLane, 0.3, boardZ);
-      segment.add(boardMesh);
-      activeObstacles.push(boardMesh);
-      playBoardCue();
-      nextLaneIndex++;
-    }
-
-    const doubleChance = Math.min(
-      LEVEL_CONFIG.doubleChanceMax,
-      LEVEL_CONFIG.doubleChanceBase + (levelNumber - 1) * LEVEL_CONFIG.doubleChanceStep
-    );
-    let obstacleCount = Math.random() < doubleChance ? 2 : 1;
-    if (hasBoard) obstacleCount = Math.min(obstacleCount, 1);
-    for (let i = 0; i < obstacleCount; i++) {
-      const lane = LANE_X[laneOrder[nextLaneIndex + i]];
-      const z = -8 + Math.random() * 16;
-      const mesh = acquireObstacleMesh(pickObstacleType());
-      mesh.userData.baseX = lane;
-      if (mesh.userData.type === 'cat') {
-        const side = Math.random() < 0.5 ? -1 : 1;
-        mesh.position.set(side * LEVEL_CONFIG.catSideX, 0.3, z);
-        mesh.userData.catState = 'waiting';
-      } else {
-        mesh.position.set(lane, 0.3, z);
-      }
-      segment.add(mesh);
-      activeObstacles.push(mesh);
-      obstacleSlots.push({ x: lane, z: z });
+  for (let i = activeEggs.length - 1; i >= 0; i--) {
+    if (activeEggs[i].mesh.parent === segment) {
+      segment.remove(activeEggs[i].mesh);
+      activeEggs.splice(i, 1);
     }
   }
 
-  const coinCount = 2 + Math.floor(Math.random() * 3);
-  for (let i = 0; i < coinCount; i++) {
-    const lane = LANE_X[Math.floor(Math.random() * LANE_X.length)];
-    const z = -8 + Math.random() * 16;
-    let blocked = false;
+  const obstacleSlots = [];
+  let boardSlot = null;
+
+  let rhythmPhase = 'breather';
+  if (allowObstacles) {
+    rhythmPhase = nextRhythmPhase();
+  }
+  segment.userData.rhythmPhase = rhythmPhase;
+
+  if (allowObstacles && Math.random() < EGG_CHANCE_PER_SEGMENT) {
+    spawnEgg(segment);
+  }
+
+  if (allowObstacles && rhythmPhase === 'tension') {
+    const result = orchestrateTension(segment);
+    for (let s = 0; s < result.slots.length; s++) obstacleSlots.push(result.slots[s]);
+    boardSlot = result.boardSlot;
+  }
+
+  const placedLetters = [];
+  function placeLetterAt(laneIndex, z) {
+    const lane = LANE_X[laneIndex];
+    if (boardSlot && boardSlot.laneIndex === laneIndex && Math.abs(boardSlot.z - z) < 1.4) {
+      return false;
+    }
     for (let s = 0; s < obstacleSlots.length; s++) {
       const slot = obstacleSlots[s];
-      if (slot.x === lane && Math.abs(slot.z - z) < 2.5) {
-        blocked = true;
-        break;
+      if (slot.laneIndex === laneIndex && Math.abs(slot.z - z) < 2.5) {
+        return false;
       }
     }
-    if (blocked) continue;
+    for (let p = 0; p < placedLetters.length; p++) {
+      if (placedLetters[p].laneIndex === laneIndex && Math.abs(placedLetters[p].z - z) < 1.2) {
+        return false;
+      }
+    }
     const mesh = coinPool.pop() || createLetter();
     mesh.position.set(lane, 0.2, z);
     segment.add(mesh);
     activeCoins.push(mesh);
+    placedLetters.push({ laneIndex: laneIndex, z: z });
+    return true;
+  }
+
+  let letterBudget = rhythmPhase === 'breather'
+    ? RHYTHM.breatherLetterMin +
+      Math.floor(Math.random() * (RHYTHM.breatherLetterMax - RHYTHM.breatherLetterMin + 1))
+    : 2 + Math.floor(Math.random() * 3);
+  const riskAnchors = [];
+  for (let s = 0; s < obstacleSlots.length; s++) {
+    riskAnchors.push({ laneIndex: obstacleSlots[s].laneIndex, z: obstacleSlots[s].z, board: false });
+  }
+  if (boardSlot) {
+    riskAnchors.push({ laneIndex: boardSlot.laneIndex, z: boardSlot.z, board: true });
+  }
+  for (let a = 0; a < riskAnchors.length && letterBudget > 0; a++) {
+    const anchor = riskAnchors[a];
+    const roll = Math.random();
+    if (anchor.board) {
+      if (roll < 0.45) {
+        const adj = pickAdjacentLane(anchor.laneIndex);
+        if (placeLetterAt(adj, anchor.z + (Math.random() * 3 - 1.5))) letterBudget--;
+      } else if (roll < 0.7) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        if (placeLetterAt(anchor.laneIndex, anchor.z + side * (1.6 + Math.random()))) letterBudget--;
+      }
+    } else if (roll < 0.5) {
+      const adj = pickAdjacentLane(anchor.laneIndex);
+      if (placeLetterAt(adj, anchor.z + (Math.random() * 4 - 2))) letterBudget--;
+    }
+  }
+  const clusterChance = rhythmPhase === 'breather' ? 0.35 : 0.12;
+  if (Math.random() < clusterChance) {
+    const clusterLane = Math.floor(Math.random() * 3);
+    const clusterZ = (Math.random() - 0.5) * 6;
+    for (let c = 0; c < 3 && letterBudget > 0; c++) {
+      if (placeLetterAt(clusterLane, clusterZ + c * 1.3)) letterBudget--;
+    }
+  }
+  const maxFillAttempts = rhythmPhase === 'breather' ? 26 : 12;
+  let fillAttempts = 0;
+  while (letterBudget > 0 && fillAttempts < maxFillAttempts) {
+    fillAttempts++;
+    const laneIndex = Math.floor(Math.random() * 3);
+    const z = -8 + Math.random() * 16;
+    if (placeLetterAt(laneIndex, z)) letterBudget--;
   }
 }
 
@@ -1529,6 +1936,8 @@ window.addEventListener('keydown', (event) => {
   if (gameState === 'CLEARING') {
     if (cutsceneState === 'RESULT') {
       nextLevel();
+    } else if (cutsceneState === 'INSERTING' && insertWindowOpen) {
+      hitPerfectDelivery();
     }
     return;
   }
@@ -1569,9 +1978,12 @@ window.addEventListener('keyup', (event) => {
 });
 
 window.addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'touch') return;
   if (gameState === 'CLEARING') {
     if (cutsceneState === 'RESULT') {
       nextLevel();
+    } else if (cutsceneState === 'INSERTING' && insertWindowOpen) {
+      hitPerfectDelivery();
     }
     return;
   }
@@ -1581,6 +1993,7 @@ window.addEventListener('pointerdown', (event) => {
 });
 
 window.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch') return;
   if (gameState !== 'RUNNING') return;
   if (!swipeConsumed && event.clientY - pointerStartY > SWIPE_THRESHOLD) {
     swipeConsumed = true;
@@ -1589,12 +2002,120 @@ window.addEventListener('pointermove', (event) => {
   }
 });
 
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (event) => {
+  if (event.pointerType === 'touch') return;
   if (gameState !== 'RUNNING') return;
   if (swipeConsumed) return;
   if (cutsceneState !== 'NONE' || failing || caught) return;
   jump();
 });
+
+// 触控手势层：横滑变道 / 上滑跳跃 / 下滑滑铲 / 短按点击跳跃；
+// 按钮与主页/暂停面板等 UI 元素上的触控不进入手势层，避免点按钮顺带跳一下
+const touchLaneLeft = document.getElementById('touch-lane-left');
+const touchLaneRight = document.getElementById('touch-lane-right');
+const touchPauseBtn = document.getElementById('touch-pause-btn');
+
+function isUiTouchTarget(target) {
+  if (!target) return false;
+  if (target.closest && target.closest('button')) return true;
+  if (homeOverlay.contains(target)) return true;
+  if (pauseOverlay.contains(target)) return true;
+  return false;
+}
+
+function touchLaneChange(dir) {
+  if (gameState !== 'RUNNING' || failing || caught || cutsceneState !== 'NONE') return;
+  if (sliding) {
+    slideNudge = dir < 0
+      ? Math.max(-SLIDE_NUDGE_MAX, slideNudge - SLIDE_NUDGE_STEP)
+      : Math.min(SLIDE_NUDGE_MAX, slideNudge + SLIDE_NUDGE_STEP);
+  } else if (dir < 0) {
+    if (laneIndex > 0) laneIndex--;
+  } else {
+    if (laneIndex < LANE_X.length - 1) laneIndex++;
+  }
+}
+
+touchLaneLeft.addEventListener('click', () => touchLaneChange(-1));
+touchLaneRight.addEventListener('click', () => touchLaneChange(1));
+touchPauseBtn.addEventListener('click', () => pauseGame());
+
+function syncTouchButtons() {
+  const show = gameState === 'RUNNING' && !failing && !caught;
+  if (touchButtonsVisible === show) return;
+  touchButtonsVisible = show;
+  const display = show ? 'flex' : 'none';
+  touchLaneLeft.style.display = display;
+  touchLaneRight.style.display = display;
+  touchPauseBtn.style.display = display;
+}
+
+window.addEventListener('touchstart', (event) => {
+  if (isUiTouchTarget(event.target)) return;
+  if (event.touches.length !== 1) {
+    touchActive = false;
+    return;
+  }
+  const t = event.touches[0];
+  touchActive = true;
+  touchGestureDone = false;
+  touchStartX = t.clientX;
+  touchStartY = t.clientY;
+  touchStartTime = Date.now();
+}, { passive: true });
+
+window.addEventListener('touchmove', (event) => {
+  if (!touchActive || touchGestureDone) return;
+  if (event.touches.length !== 1) return;
+  const t = event.touches[0];
+  const dx = t.clientX - touchStartX;
+  const dy = t.clientY - touchStartY;
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  if (adx > TOUCH_SWIPE_THRESHOLD && adx > ady) {
+    touchGestureDone = true;
+    touchLaneChange(dx < 0 ? -1 : 1);
+  } else if (ady > TOUCH_SWIPE_THRESHOLD && ady > adx) {
+    touchGestureDone = true;
+    if (gameState === 'RUNNING' && cutsceneState === 'NONE' && !failing && !caught) {
+      if (dy < 0) {
+        jump();
+      } else {
+        slideReleaseOnKeyup = false;
+        trySlide();
+      }
+    }
+  }
+}, { passive: true });
+
+window.addEventListener('touchend', (event) => {
+  if (!touchActive) return;
+  touchActive = false;
+  const t = event.changedTouches && event.changedTouches[0];
+  if (!t) return;
+  if (gameState === 'CLEARING') {
+    if (cutsceneState === 'RESULT') {
+      nextLevel();
+    } else if (cutsceneState === 'INSERTING' && insertWindowOpen) {
+      hitPerfectDelivery();
+    }
+    return;
+  }
+  if (gameState !== 'RUNNING' || touchGestureDone) return;
+  const dx = t.clientX - touchStartX;
+  const dy = t.clientY - touchStartY;
+  const moved = Math.max(Math.abs(dx), Math.abs(dy));
+  const elapsed = Date.now() - touchStartTime;
+  if (moved <= TOUCH_TAP_MOVE && elapsed >= TOUCH_MIN_DURATION &&
+      cutsceneState === 'NONE' && !failing && !caught) {
+    jump();
+  }
+}, { passive: true });
+
+window.addEventListener('touchcancel', () => {
+  touchActive = false;
+}, { passive: true });
 
 const scoreElement = document.getElementById('hud-score');
 const letterToast = document.getElementById('hud-letter-toast');
@@ -1608,6 +2129,8 @@ const fadeElement = document.getElementById('hud-fade');
 const levelLabelElement = document.getElementById('hud-level-label');
 const progressFill = document.getElementById('hud-progress-fill');
 const whiteFadeElement = document.getElementById('hud-white-fade');
+const comboFill = document.getElementById('hud-combo-fill');
+const comboMeter = document.getElementById('hud-combo-meter');
 
 const resultElement = document.createElement('div');
 resultElement.style.position = 'fixed';
@@ -1619,6 +2142,8 @@ resultElement.style.display = 'none';
 resultElement.style.flexDirection = 'column';
 resultElement.style.alignItems = 'center';
 resultElement.style.justifyContent = 'center';
+resultElement.style.padding =
+  'calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))';
 resultElement.style.fontFamily = 'monospace';
 resultElement.style.color = '#2a2118';
 resultElement.style.userSelect = 'none';
@@ -1632,13 +2157,39 @@ const resultStatsElement = document.createElement('div');
 resultStatsElement.style.fontSize = '20px';
 resultStatsElement.style.marginTop = '14px';
 
+const perfectLineElement = document.createElement('div');
+perfectLineElement.style.fontSize = '18px';
+perfectLineElement.style.marginTop = '8px';
+perfectLineElement.style.color = '#8a6d3b';
+perfectLineElement.style.letterSpacing = '4px';
+perfectLineElement.style.textIndent = '4px';
+perfectLineElement.textContent = '完美投递';
+perfectLineElement.style.display = 'none';
+
+const ratingElement = document.createElement('div');
+ratingElement.style.fontSize = '46px';
+ratingElement.style.fontWeight = '700';
+ratingElement.style.fontFamily = 'Georgia, "Times New Roman", serif';
+ratingElement.style.color = '#8a6d3b';
+ratingElement.style.letterSpacing = '6px';
+ratingElement.style.textIndent = '6px';
+ratingElement.style.marginTop = '12px';
+ratingElement.style.padding = '2px 28px';
+ratingElement.style.border = '3px double #8a6d3b';
+ratingElement.style.borderRadius = '4px';
+ratingElement.style.transform = 'rotate(-5deg)';
+ratingElement.style.boxShadow = '0 2px 10px rgba(42, 33, 24, 0.25)';
+ratingElement.textContent = 'B';
+
 const resultHint = document.createElement('div');
 resultHint.style.fontSize = '16px';
 resultHint.style.marginTop = '18px';
 resultHint.textContent = '按任意键进入下一关';
 
 resultElement.appendChild(resultTitle);
+resultElement.appendChild(ratingElement);
 resultElement.appendChild(resultStatsElement);
+resultElement.appendChild(perfectLineElement);
 resultElement.appendChild(resultHint);
 document.body.appendChild(resultElement);
 
@@ -1652,7 +2203,8 @@ gameOverElement.style.display = 'none';
 gameOverElement.style.flexDirection = 'column';
 gameOverElement.style.alignItems = 'center';
 gameOverElement.style.justifyContent = 'center';
-gameOverElement.style.background = 'rgba(0, 0, 0, 0.55)';
+gameOverElement.style.padding =
+  'calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))';
 gameOverElement.style.color = '#ffffff';
 gameOverElement.style.fontFamily = 'monospace';
 gameOverElement.style.userSelect = 'none';
@@ -1675,10 +2227,15 @@ restartHint.style.fontSize = '18px';
 restartHint.style.marginTop = '16px';
 restartHint.textContent = '按 R 键重开';
 
+const gameOverRestartButton = createPanelButton('重新开始', () => {
+  if (failing || caught) restart();
+});
+
 gameOverElement.appendChild(gameOverTitle);
 gameOverElement.appendChild(failureReasonElement);
 gameOverElement.appendChild(finalScoreElement);
 gameOverElement.appendChild(restartHint);
+gameOverElement.appendChild(gameOverRestartButton);
 document.body.appendChild(gameOverElement);
 
 const slideBarLabel = document.getElementById('hud-slide-label');
@@ -1695,6 +2252,19 @@ try {
 const MUTE_KEY = 'wuyePostmanMuted';
 try {
   sfxMuted = localStorage.getItem(MUTE_KEY) === '1';
+} catch (e) {}
+
+let discoveredEggs = new Set();
+try {
+  const rawEggs = localStorage.getItem(EGG_KEY);
+  if (rawEggs) {
+    const parsedEggs = JSON.parse(rawEggs);
+    if (Array.isArray(parsedEggs)) {
+      for (let i = 0; i < parsedEggs.length; i++) {
+        if (EGG_TYPES.indexOf(parsedEggs[i]) >= 0) discoveredEggs.add(parsedEggs[i]);
+      }
+    }
+  }
 } catch (e) {}
 
 function createPanelButton(text, onClick) {
@@ -1737,6 +2307,8 @@ homeMuteButton.addEventListener('click', () => {
   homeMuteButton.blur();
   toggleMute();
 });
+const homeMutedHint = document.getElementById('home-muted-hint');
+if (IS_MOBILE_UA) homeMutedHint.style.display = 'block';
 
 const pauseOverlay = document.createElement('div');
 pauseOverlay.style.position = 'fixed';
@@ -1748,6 +2320,8 @@ pauseOverlay.style.display = 'none';
 pauseOverlay.style.flexDirection = 'column';
 pauseOverlay.style.alignItems = 'center';
 pauseOverlay.style.justifyContent = 'center';
+pauseOverlay.style.padding =
+  'calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))';
 pauseOverlay.style.background = 'rgba(0, 0, 0, 0.55)';
 pauseOverlay.style.fontFamily = 'monospace';
 pauseOverlay.style.userSelect = 'none';
@@ -1770,16 +2344,19 @@ pauseTitle.textContent = '游戏暂停';
 
 const pauseResumeButton = createPanelButton('继续游戏', resumeGame);
 const pauseHomeButton = createPanelButton('回到主页', goHome);
+const pauseMuteButton = createPanelButton('静音', toggleMute);
 
 pausePanel.appendChild(pauseTitle);
 pausePanel.appendChild(pauseResumeButton);
 pausePanel.appendChild(pauseHomeButton);
+pausePanel.appendChild(pauseMuteButton);
 pauseOverlay.appendChild(pausePanel);
 document.body.appendChild(pauseOverlay);
 
 function updateHomeStats() {
   homeStats.textContent =
-    '当前关卡：第 ' + levelNumber + ' 关 · 历史最高分：' + bestScore;
+    '当前关卡：第 ' + levelNumber + ' 关 · 历史最高分：' + bestScore +
+    ' · 彩蛋已发现：' + discoveredEggs.size + '/' + EGG_TYPES.length;
 }
 
 function recordBestScore() {
@@ -1807,11 +2384,25 @@ function clearFieldObjects() {
   }
 }
 
+// 全屏：仅在「开始游戏」用户手势里尝试；不支持（如 iOS Safari）静默降级，不阻塞游戏
+function tryEnterFullscreen() {
+  if (!IS_MOBILE_UA) return;
+  try {
+    const el = document.documentElement;
+    if (el && el.requestFullscreen) {
+      const p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (e) {}
+}
+
 function startGame() {
+  tryEnterFullscreen();
   startAudio();
   homeOverlay.style.display = 'none';
   pauseOverlay.style.display = 'none';
   restart();
+  ensureBackStack();
 }
 
 function pauseGame() {
@@ -1827,6 +2418,7 @@ function resumeGame() {
   gameState = 'RUNNING';
   clock.getDelta();
   resumeAudio();
+  ensureBackStack();
 }
 
 function goHome() {
@@ -1843,11 +2435,14 @@ function goHome() {
 
 const clock = new THREE.Clock();
 
-window.addEventListener('resize', () => {
+function onViewportResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, rendererPixelRatioCap));
+}
+window.addEventListener('resize', onViewportResize);
+window.addEventListener('orientationchange', onViewportResize);
 
 function currentScore() {
   return Math.floor(scrollDistance) + bonusScore;
@@ -1859,12 +2454,54 @@ function updateGrazeHud() {
   }
 }
 
+function updateComboHud() {
+  const ratio = Math.min(1, cleanRunDistance / CLEAN_RUN_RESET);
+  comboFill.style.width = (ratio * 100).toFixed(1) + '%';
+}
+
+function triggerComboClearFeedback() {
+  playComboChime();
+  comboFlashTimer = 0.7;
+  comboMeter.classList.add('combo-clear');
+}
+
 function updateGrazeRecovery(move) {
   cleanRunDistance += move;
   if (grazeCount > 0 && cleanRunDistance >= CLEAN_RUN_RESET) {
     grazeCount--;
     cleanRunDistance = 0;
     updateGrazeHud();
+    triggerComboClearFeedback();
+  }
+}
+
+// 连击/喘息 comfort：雾变淡、路灯暖黄略强、杰克略微拉远（杰克拉远经既有 dangerRatio→threat→音乐链路自然降层）
+function updateComfort(delta) {
+  let pulse = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (segment.userData.rhythmPhase !== 'breather') continue;
+    const dist = Math.abs(segment.position.z);
+    const g = clamp01(1 - dist / RHYTHM.breatherRange);
+    if (g > pulse) pulse = g;
+  }
+  breatherPulse += (pulse - breatherPulse) * (1 - Math.exp(-6 * delta));
+
+  const comboProgress = Math.min(1, cleanRunDistance / CLEAN_RUN_RESET);
+  const target = clamp01(
+    comboProgress * COMFORT.comboWeight + breatherPulse * RHYTHM.breatherComfortWeight
+  );
+  comfort += (target - comfort) * (1 - Math.exp(-COMFORT.smoothRate * delta));
+
+  scene.fog.far = levelFogFar + comfort * COMFORT.fogBonus;
+  lampGlowLight.intensity = 0.9 + comfort * COMFORT.lampGlowBoost;
+
+  for (let i = 0; i < lamps.length; i++) {
+    const lamp = lamps[i];
+    if (!lamp.on) continue;
+    _lampTmpColor.copy(LAMP_BASE_COLOR).lerp(LAMP_WARM_COLOR, comfort);
+    lamp.bulb.material.color.copy(_lampTmpColor);
+    lamp.halo.material.opacity = lamp.baseHaloOpacity + comfort * COMFORT.haloBoost;
   }
 }
 
@@ -1926,10 +2563,37 @@ function suspendAudio() {
 }
 
 window.addEventListener('pagehide', () => {
+  if (gameState === 'RUNNING') pauseGame();
   if (audioCtx && audioCtx.state !== 'closed') {
     try {
       audioCtx.close();
     } catch (e) {}
+  }
+});
+
+// 前后台切换：切 App / 锁屏 / 来电走同一条暂停链路（visibilitychange），不重复触发
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && gameState === 'RUNNING') {
+    pauseGame();
+  }
+});
+
+// Android 返回键：RUNNING 时压入一条历史记录，popstate 触发暂停面板而非直接退出；
+// HOME 状态不拦截；浏览器不支持时静默降级
+let backGuardPushed = false;
+function ensureBackStack() {
+  try {
+    if (!backGuardPushed && window.history &&
+        typeof window.history.pushState === 'function') {
+      window.history.pushState({ wuyePauseGuard: true }, '');
+      backGuardPushed = true;
+    }
+  } catch (e) {}
+}
+window.addEventListener('popstate', () => {
+  backGuardPushed = false;
+  if (gameState === 'RUNNING') {
+    pauseGame();
   }
 });
 
@@ -2569,6 +3233,147 @@ function updateAmbientAudio(delta) {
   }
 }
 
+// 甩开杰克正反馈：复用 relief bell 的正弦+泛音音色，单音短促，不新增音色
+function playComboChime() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime + 0.02;
+  const f = 659.25;
+  const fund = audioCtx.createOscillator();
+  fund.type = 'sine';
+  fund.frequency.value = f;
+  const partial = audioCtx.createOscillator();
+  partial.type = 'sine';
+  partial.frequency.value = f * 2.003;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.16, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+  const pg = audioCtx.createGain();
+  pg.gain.value = 0.3;
+  fund.connect(g);
+  partial.connect(pg);
+  pg.connect(g);
+  g.connect(masterGain);
+  fund.start(t);
+  fund.stop(t + 0.55);
+  partial.start(t);
+  partial.stop(t + 0.55);
+  registerOneShot(fund, [fund, partial, g, pg]);
+}
+
+// 彩蛋发现：极轻单音（正弦+泛音，接既有 one-shot 音效链路，不触碰分层规则）
+function playEggChime() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime + 0.03;
+  const f = 1046.5;
+  const fund = audioCtx.createOscillator();
+  fund.type = 'sine';
+  fund.frequency.value = f;
+  const partial = audioCtx.createOscillator();
+  partial.type = 'sine';
+  partial.frequency.value = f * 2.001;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.07, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  const pg = audioCtx.createGain();
+  pg.gain.value = 0.25;
+  fund.connect(g);
+  partial.connect(pg);
+  pg.connect(g);
+  g.connect(masterGain);
+  fund.start(t);
+  fund.stop(t + 0.65);
+  partial.start(t);
+  partial.stop(t + 0.65);
+  registerOneShot(fund, [fund, partial, g, pg]);
+}
+
+// 完美投递反馈音：两音温暖短钟（复用 relief bell 音色家族）
+function playPerfectChime() {
+  if (!sfxCanPlay()) return;
+  const t = audioCtx.currentTime + 0.02;
+  const notes = [659.25, 987.77];
+  for (let i = 0; i < notes.length; i++) {
+    const nt = t + i * 0.12;
+    const f = notes[i];
+    const fund = audioCtx.createOscillator();
+    fund.type = 'sine';
+    fund.frequency.value = f;
+    const partial = audioCtx.createOscillator();
+    partial.type = 'sine';
+    partial.frequency.value = f * 2.002;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, nt);
+    g.gain.exponentialRampToValueAtTime(0.11 - i * 0.03, nt + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, nt + 0.8);
+    const pg = audioCtx.createGain();
+    pg.gain.value = 0.3;
+    fund.connect(g);
+    partial.connect(pg);
+    pg.connect(g);
+    g.connect(masterGain);
+    fund.start(nt);
+    fund.stop(nt + 0.85);
+    partial.start(nt);
+    partial.stop(nt + 0.85);
+    registerOneShot(fund, [fund, partial, g, pg]);
+  }
+}
+
+function hitPerfectDelivery() {
+  if (perfectDeliveryPending) return;
+  perfectDeliveryPending = true;
+  insertWindowOpen = false;
+  perfectGlowTimer = PERFECT_GLOW_TIME;
+  playPerfectChime();
+}
+
+function pickEggType() {
+  const undiscovered = [];
+  for (let i = 0; i < EGG_TYPES.length; i++) {
+    if (!discoveredEggs.has(EGG_TYPES[i])) undiscovered.push(EGG_TYPES[i]);
+  }
+  const pool = undiscovered.length > 0 ? undiscovered : EGG_TYPES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function spawnEgg(segment) {
+  const type = pickEggType();
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const mesh = type === 'sherlock' ? createSherlockEgg(side)
+    : type === 'doorplate' ? createDoorplateEgg(side)
+    : createNewspaperEgg(side);
+  mesh.userData.eggType = type;
+  segment.add(mesh);
+  activeEggs.push({ mesh: mesh, type: type, discovered: false });
+}
+
+function discoverEgg(type) {
+  if (discoveredEggs.has(type)) return;
+  discoveredEggs.add(type);
+  try {
+    localStorage.setItem(
+      EGG_KEY,
+      JSON.stringify(EGG_TYPES.filter((t) => discoveredEggs.has(t)))
+    );
+  } catch (e) {}
+  playEggChime();
+  updateHomeStats();
+}
+
+function updateEggs() {
+  for (let i = 0; i < activeEggs.length; i++) {
+    const egg = activeEggs[i];
+    if (egg.discovered) continue;
+    const worldZ = egg.mesh.position.z + egg.mesh.parent.position.z;
+    if (Math.abs(worldZ) < EGG_DISCOVER_RANGE) {
+      egg.discovered = true;
+      discoverEgg(egg.type);
+    }
+  }
+}
+
 function playReliefBell() {
   if (!sfxCanPlay()) return;
   const t = audioCtx.currentTime + 0.05;
@@ -2659,6 +3464,7 @@ function toggleMute() {
 function updateMuteButton() {
   homeMuteButton.textContent = sfxMuted ? '取消静音' : '静音';
   homeMuteButton.setAttribute('aria-pressed', sfxMuted ? 'true' : 'false');
+  pauseMuteButton.textContent = sfxMuted ? '取消静音' : '静音';
 }
 
 function setBgmMood(calm) {
@@ -2727,10 +3533,12 @@ function applyLevelLampLayout() {
     if (off) {
       lamp.bulb.material.color.setHex(0x3a3f47);
       lamp.halo.visible = false;
+      lamp.baseHaloOpacity = 0;
     } else {
       lamp.bulb.material.color.setHex(0xffd27d);
       lamp.halo.visible = true;
       lamp.halo.material.opacity = 0.3;
+      lamp.baseHaloOpacity = 0.3;
     }
   }
 }
@@ -2746,16 +3554,40 @@ function currentSpeed() {
   return levelSpeedStart + (levelSpeedCap - levelSpeedStart) * ratio;
 }
 
+function computeLevelRating(letters, grazes, perfectDelivery) {
+  const total = letters + (perfectDelivery ? RATING_CONFIG.perfectLetterBonus : 0);
+  if (total >= RATING_CONFIG.sLetters && grazes <= RATING_CONFIG.sMaxGrazes) return 'S';
+  if (total >= RATING_CONFIG.aLetters && grazes <= RATING_CONFIG.aMaxGrazes) return 'A';
+  if (total >= RATING_CONFIG.bLetters) return 'B';
+  return 'C';
+}
+
 function applyLevelSettings() {
   levelTarget = computeLevelTarget(levelNumber);
-  levelSpeedStart =
-    LEVEL_CONFIG.speedStartBase + (levelNumber - 1) * LEVEL_CONFIG.speedStartStep;
+  const ratingAdjust = RATING_START_ADJUST[lastLevelRating] || RATING_START_ADJUST.B;
+  const speedAdj = Math.max(
+    -RATING_ADJUST_LIMIT.speed,
+    Math.min(RATING_ADJUST_LIMIT.speed, ratingAdjust.speed)
+  );
+  const jackAdj = Math.max(
+    -RATING_ADJUST_LIMIT.jack,
+    Math.min(RATING_ADJUST_LIMIT.jack, ratingAdjust.jack)
+  );
+  const fogAdj = Math.max(
+    -RATING_ADJUST_LIMIT.fog,
+    Math.min(RATING_ADJUST_LIMIT.fog, ratingAdjust.fog)
+  );
+  levelSpeedStart = Math.max(
+    LEVEL_CONFIG.speedStartBase,
+    LEVEL_CONFIG.speedStartBase + (levelNumber - 1) * LEVEL_CONFIG.speedStartStep + speedAdj
+  );
   levelSpeedCap =
     LEVEL_CONFIG.speedCapBase + (levelNumber - 1) * LEVEL_CONFIG.speedCapStep;
   let far = Math.max(
     LEVEL_CONFIG.fogFarMin,
-    LEVEL_CONFIG.fogFarBase - (levelNumber - 1) * LEVEL_CONFIG.fogFarStep
+    LEVEL_CONFIG.fogFarBase - (levelNumber - 1) * LEVEL_CONFIG.fogFarStep + fogAdj
   );
+  far = Math.min(far, LEVEL_CONFIG.fogFarBase);
   if (levelNumber % LEVEL_CONFIG.fogNightEvery === 0) {
     far = Math.max(LEVEL_CONFIG.fogNightFarMin, far - LEVEL_CONFIG.fogNightReduction);
   }
@@ -2763,7 +3595,10 @@ function applyLevelSettings() {
   scene.fog.far = far;
   jackBaseDistance = Math.max(
     LEVEL_CONFIG.jackBaseMin,
-    LEVEL_CONFIG.jackBaseStart - (levelNumber - 1) * LEVEL_CONFIG.jackBaseStep
+    Math.min(
+      LEVEL_CONFIG.jackBaseStart,
+      LEVEL_CONFIG.jackBaseStart - (levelNumber - 1) * LEVEL_CONFIG.jackBaseStep + jackAdj
+    )
   );
   chaseCloseDistance = Math.max(
     LEVEL_CONFIG.chaseCloseMin,
@@ -2827,6 +3662,8 @@ function startClearCutscene() {
   cutsceneState = 'BREATHING';
   cutsceneTimer = 0;
   clickPlayed = false;
+  insertWindowOpen = false;
+  perfectGlowTimer = 0;
   stumbleTimer = 0;
   playerBody.rotation.z = 0;
   sliding = false;
@@ -2912,21 +3749,38 @@ function updateCutscene(delta) {
       clickPlayed = true;
       playClearRelief();
     }
+    // 塞信准度窗口：与"咔哒"同刻开启，约 0.3 秒，命中与否都不阻断演出
+    insertWindowOpen = cutsceneTimer >= INSERT_WINDOW_START &&
+      cutsceneTimer < INSERT_WINDOW_START + INSERT_WINDOW_DURATION;
+    if (perfectGlowTimer > 0) {
+      perfectGlowTimer -= delta;
+      const gt = clamp01(1 - Math.max(0, perfectGlowTimer) / PERFECT_GLOW_TIME);
+      postboxRedMaterial.emissiveIntensity = Math.sin(gt * Math.PI) * 1.1;
+    }
     if (cutsceneTimer >= INSERTING_TIME) {
       cutsceneState = 'FREEZE';
       cutsceneTimer = 0;
     }
   } else if (cutsceneState === 'FREEZE') {
     const glowT = clamp01(cutsceneTimer / 0.8);
-    postboxRedMaterial.emissiveIntensity = Math.sin(glowT * Math.PI) * 0.9;
+    let glow = Math.sin(glowT * Math.PI) * 0.9;
+    if (perfectGlowTimer > 0) {
+      perfectGlowTimer -= delta;
+      const gt = clamp01(1 - Math.max(0, perfectGlowTimer) / PERFECT_GLOW_TIME);
+      glow = Math.max(glow, Math.sin(gt * Math.PI) * 1.1);
+    }
+    postboxRedMaterial.emissiveIntensity = glow;
     if (cutsceneTimer >= 0.8) {
       whiteFadeElement.style.opacity = String(clamp01((cutsceneTimer - 0.8) / 1.0));
     }
     if (cutsceneTimer >= FREEZE_TIME) {
       cutsceneState = 'RESULT';
+      lastLevelRating = computeLevelRating(lettersCollected, grazeCount, perfectDeliveryPending);
+      ratingElement.textContent = lastLevelRating;
       resultStatsElement.textContent =
         '用时 ' + levelTime.toFixed(1) + ' 秒 · 擦撞 ' + grazeCount +
         ' 次 · 信件 ' + lettersCollected + ' 封';
+      perfectLineElement.style.display = perfectDeliveryPending ? 'block' : 'none';
       resultElement.style.display = 'flex';
     }
   }
@@ -2943,7 +3797,7 @@ function updateCutscene(delta) {
   camera.position.z +=
     (frameZ + 8.6 - camera.position.z) * (1 - Math.exp(-2.5 * delta));
   camera.lookAt(frameX, 1.0, frameZ);
-  camera.fov += (BASE_FOV - camera.fov) * (1 - Math.exp(-3 * delta));
+  camera.fov += (viewFovBase() - camera.fov) * (1 - Math.exp(-3 * delta));
   camera.updateProjectionMatrix();
 }
 
@@ -2954,6 +3808,13 @@ function updateProgressHud() {
 }
 
 function resetRunState() {
+  rhythmCursor = 0;
+  actionCursor = 0;
+  comfort = 0;
+  breatherPulse = 0;
+  comboFlashTimer = 0;
+  comboMeter.classList.remove('combo-clear');
+  comboFill.style.width = '0%';
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     segment.position.z = GROUND_FRONT_Z - SEGMENT_LENGTH / 2 - i * SEGMENT_LENGTH;
@@ -2982,6 +3843,10 @@ function resetRunState() {
   cutsceneState = 'NONE';
   cutsceneTimer = 0;
   clickPlayed = false;
+  insertWindowOpen = false;
+  perfectDeliveryPending = false;
+  perfectGlowTimer = 0;
+  perfectLineElement.style.display = 'none';
   walkPhase = 0;
   fovKick = 0;
   runBobPhase = 0;
@@ -3005,6 +3870,12 @@ function resetRunState() {
   chaseDistance = jackBaseDistance;
   chaseTarget = jackBaseDistance;
   chasePhase = 0;
+  jackMode = 'chase';
+  lungeTimer = 0;
+  lungeCooldown = 8;
+  lungeLane = 1;
+  lungeRecoverBoost = 0;
+  jackLurkBlend = 0;
   jack.position.set(0, 0, jackBaseDistance);
   jackBody.position.y = 0;
   jackBody.rotation.set(0, 0, 0);
@@ -3024,9 +3895,9 @@ function resetRunState() {
   postboxRedMaterial.emissiveIntensity = 0;
   whiteFadeElement.style.opacity = '0';
   resultElement.style.display = 'none';
-  camera.position.set(0, CAMERA_BASE_Y, CAMERA_BASE_Z);
+  camera.position.set(0, viewCamY(), viewCamZ());
   camera.lookAt(0, CAMERA_LOOK_Y, CAMERA_LOOK_AHEAD_Z);
-  camera.fov = BASE_FOV;
+  camera.fov = viewFovBase();
   camera.updateProjectionMatrix();
   updateGrazeHud();
   updateProgressHud();
@@ -3036,6 +3907,7 @@ function restart() {
   gameState = 'RUNNING';
   killAllSfx();
   restoreBgmAudio();
+  lastLevelRating = '';
   scrollDistance = 0;
   bonusScore = 0;
   levelNumber = 1;
@@ -3055,6 +3927,7 @@ function restart() {
 
 function nextLevel() {
   gameState = 'RUNNING';
+  ensureBackStack();
   killAllSfx();
   levelNumber++;
   levelStartScroll = scrollDistance;
@@ -3136,17 +4009,66 @@ function checkCollisions() {
 
 function updateJack(delta) {
   if (!failing && !caught) {
-    chaseTarget += (chaseFarDistance - chaseTarget) * (1 - Math.exp(-CHASE_RECOVER_RATE * delta));
+    // 模式判定：距离远 → 潜伏（雾中礼帽剪影）；距离近 → 追逐；扑击为短暂状态
+    jackMode = chaseDistance > jackBaseDistance + JACK_LURK_MARGIN ? 'lurk' : 'chase';
+    if (lungeTimer > 0) {
+      lungeTimer -= delta;
+      jackMode = 'lunge';
+      // 扑击锁定起扑车道，变道即可甩掉；否则约 1 秒后自动结束
+      if (laneIndex !== lungeLane || lungeTimer <= 0) {
+        lungeTimer = 0;
+        lungeRecoverBoost = LUNGE_RECOVER_BOOST_TIME;
+        jackMode = 'chase';
+      }
+    } else {
+      if (lungeCooldown > 0) lungeCooldown -= delta;
+      if (jackMode === 'chase' && lungeCooldown <= 0 &&
+          Math.random() < LUNGE_CHANCE_PER_SEC * delta) {
+        lungeTimer = LUNGE_DURATION;
+        lungeLane = laneIndex;
+        lungeCooldown = LUNGE_COOLDOWN_MIN +
+          Math.random() * (LUNGE_COOLDOWN_MAX - LUNGE_COOLDOWN_MIN);
+        jackMode = 'lunge';
+      }
+    }
+
+    if (jackMode === 'lunge') {
+      const lungeDistance = Math.max(
+        LUNGE_MIN_DISTANCE,
+        chaseCloseDistance - LUNGE_CLOSE_OFFSET
+      );
+      chaseTarget += (lungeDistance - chaseTarget) *
+        (1 - Math.exp(-LUNGE_DIVE_RATE * delta));
+    } else {
+      const pushTarget = chaseFarDistance + comfort * COMFORT.jackPush;
+      const rate = lungeRecoverBoost > 0
+        ? CHASE_RECOVER_RATE * LUNGE_RECOVER_BOOST
+        : CHASE_RECOVER_RATE;
+      if (lungeRecoverBoost > 0) lungeRecoverBoost -= delta;
+      chaseTarget += (pushTarget - chaseTarget) * (1 - Math.exp(-rate * delta));
+    }
   }
   chaseDistance += (chaseTarget - chaseDistance) * (1 - Math.exp(-CHASE_LERP * delta));
   chasePhase += delta;
 
+  // 潜伏表现：外套/面色沉入雾色，只余深色礼帽剪影；刀光偶现
+  const lurkTargetBlend = jackMode === 'lurk' ? 1 : 0;
+  jackLurkBlend += (lurkTargetBlend - jackLurkBlend) *
+    (1 - Math.exp(-LURK_BLEND_RATE * delta));
+  jackCoatMaterial.color.copy(_jackCoatBase).lerp(_jackFogDark, 0.8 * jackLurkBlend);
+  jackSkinMaterial.color.copy(_jackSkinBase).lerp(_jackFogDark, 0.85 * jackLurkBlend);
+
+  const jackX = jackMode === 'lunge' ? LANE_X[lungeLane] : player.position.x;
   const jackZ = chaseDistance + Math.sin(chasePhase * 1.4) * CHASE_DRIFT;
-  jack.position.set(player.position.x, 0, jackZ);
+  jack.position.set(jackX, 0, jackZ);
   jackBody.position.y = Math.abs(Math.sin(chasePhase * 3.2)) * 0.06;
   jackBody.rotation.z = Math.sin(chasePhase * 1.6) * 0.05;
+  jackBody.rotation.x += ((jackMode === 'lunge' ? -LUNGE_LEAN : 0) - jackBody.rotation.x) *
+    (1 - Math.exp(-8 * delta));
+  const bladeScale = jackMode === 'lunge' ? 1.7 : 1 - 0.5 * jackLurkBlend;
   bladeMaterial.emissiveIntensity =
-    Math.pow(Math.max(0, Math.sin(chasePhase * BLADE_FLASH_SPEED)), 10) * 0.9;
+    Math.pow(Math.max(0, Math.sin(chasePhase * BLADE_FLASH_SPEED *
+      (jackMode === 'lunge' ? 1.6 : 1))), 10) * 0.9 * bladeScale;
 
   const dangerRatio =
     1 - (chaseDistance - chaseCloseDistance) /
@@ -3253,6 +4175,7 @@ function update(delta) {
     }
   }
 
+  updateComfort(delta);
   updateJack(delta);
   updateChaseAudio(delta);
   updateGrazeWarningAudio(delta);
@@ -3275,9 +4198,11 @@ function update(delta) {
 
   camera.position.x +=
     (player.position.x - camera.position.x) * (1 - Math.exp(-CAMERA_LERP_X * delta));
-  const desiredCamY = CAMERA_BASE_Y + player.position.y * CAMERA_Y_FOLLOW;
+  const desiredCamY = viewCamY() + player.position.y * CAMERA_Y_FOLLOW;
   camera.position.y +=
     (desiredCamY - camera.position.y) * (1 - Math.exp(-CAMERA_LERP_Y * delta));
+  camera.position.z +=
+    (viewCamZ() - camera.position.z) * (1 - Math.exp(-CAMERA_LERP_Y * delta));
 
   if (shakeTimer > 0) {
     shakeTimer -= delta;
@@ -3291,7 +4216,7 @@ function update(delta) {
   lampGlowLight.position.set(player.position.x, 2.6, player.position.z + 0.5);
 
   fovKick *= Math.exp(-FOV_KICK_DECAY * delta);
-  const targetFov = BASE_FOV + (onGround ? 0 : JUMP_FOV_BONUS) + fovKick;
+  const targetFov = viewFovBase() + (onGround ? 0 : JUMP_FOV_BONUS) + fovKick;
   camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-FOV_LERP * delta));
   camera.updateProjectionMatrix();
 
@@ -3302,6 +4227,7 @@ function update(delta) {
   checkCollisions();
 
   updateParticles(delta);
+  updateEggs();
 
   if (grazeInvulnTimer > 0) grazeInvulnTimer -= delta;
   if (stumbleTimer > 0) {
@@ -3325,6 +4251,12 @@ function update(delta) {
 
   scoreElement.textContent = '得分: ' + currentScore();
   updateProgressHud();
+  updateComboHud();
+
+  if (comboFlashTimer > 0) {
+    comboFlashTimer -= delta;
+    if (comboFlashTimer <= 0) comboMeter.classList.remove('combo-clear');
+  }
 
   if (sliding) {
     slideBarLabel.textContent = '滑铲中';
@@ -3357,6 +4289,7 @@ function animate() {
     updateCutscene(delta);
   }
 
+  syncTouchButtons();
   renderer.render(scene, camera);
 }
 
