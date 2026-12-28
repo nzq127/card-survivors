@@ -888,58 +888,6 @@ canvas {
   text-indent: 0.18em;
 }
 
-/* ============ 竖屏提示：雾夜伦敦复古质感，横屏自动消失 ============ */
-
-#portrait-hint {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  z-index: 30;
-  pointer-events: none;
-  background: rgba(8, 12, 18, 0.55);
-  font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
-  user-select: none;
-}
-
-.portrait-hint-card {
-  text-align: center;
-  padding: 24px 38px;
-  background: rgba(14, 17, 23, 0.88);
-  border: 1px solid rgba(138, 109, 59, 0.65);
-  border-radius: 4px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.5), inset 0 0 12px rgba(0, 0, 0, 0.35);
-}
-
-.portrait-hint-title {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.28em;
-  text-indent: 0.28em;
-  color: #d8c49a;
-  text-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.85),
-    0 0 18px rgba(216, 196, 154, 0.22);
-}
-
-.portrait-hint-sub {
-  margin-top: 10px;
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  color: #8b95a6;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-}
-
-@media (orientation: portrait) and (pointer: coarse) {
-  #portrait-hint {
-    display: flex;
-  }
-}
-
 /* ============ 小屏（横屏手机）HUD 适配：避免顶部三块重叠 ============ */
 
 @media (max-width: 720px) {
