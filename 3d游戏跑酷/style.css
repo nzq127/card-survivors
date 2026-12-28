@@ -473,32 +473,37 @@ canvas {
 }
 
 .hud-panel-label {
-  font-size: 13px;
-  letter-spacing: 0.25em;
+  font-size: 10px;
+  letter-spacing: 0.18em;
   color: #a89a78;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
+/* 第二行左列：得分 */
 #hud-score {
-  top: calc(16px + env(safe-area-inset-top));
-  left: calc(16px + env(safe-area-inset-left));
-  font-size: 22px;
-  letter-spacing: 0.08em;
+  top: calc(48px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  padding: 4px 8px;
+  font-size: 14px;
+  letter-spacing: 0.06em;
   color: #cfc3a2;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
+/* 第二行中列：危险度（居中） */
 #hud-danger {
-  top: calc(16px + env(safe-area-inset-top));
-  right: calc(16px + env(safe-area-inset-right));
+  top: calc(48px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 7px;
 }
 
-/* 煤气表：旧式刻度 + 玻璃裂纹 */
+/* 煤气表：旧式刻度 + 玻璃裂纹（竖屏窄列） */
 .hud-meter {
   position: relative;
-  width: 180px;
-  height: 16px;
+  width: 84px;
+  height: 13px;
   background: linear-gradient(180deg, #14181f 0%, #0c0f14 100%);
   border: 1px solid #8a6d3b;
   border-radius: 2px;
@@ -537,16 +542,17 @@ canvas {
     linear-gradient(60deg, transparent 72%, rgba(220, 225, 235, 0.12) 73%, transparent 74.5%);
 }
 
-/* 甩开杰克连击条：旧铜色刻度，与 500 米擦撞清除同步 */
+/* 第二行右列：甩开杰克连击条（旧铜色刻度，与 500 米擦撞清除同步） */
 #hud-combo {
-  top: calc(76px + env(safe-area-inset-top));
-  right: calc(16px + env(safe-area-inset-right));
+  top: calc(48px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+  padding: 4px 7px;
 }
 
 .hud-combo-meter {
   position: relative;
-  width: 180px;
-  height: 14px;
+  width: 84px;
+  height: 12px;
   background: linear-gradient(180deg, #14181f 0%, #0c0f14 100%);
   border: 1px solid #8a6d3b;
   border-radius: 2px;
@@ -588,10 +594,11 @@ canvas {
   }
 }
 
-/* 擦撞槽：裂开的信封 */
+/* 左侧独立区域：擦撞槽（裂开的信封） */
 #hud-graze {
-  top: calc(96px + env(safe-area-inset-top));
-  left: calc(16px + env(safe-area-inset-left));
+  top: calc(92px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  padding: 5px 8px;
 }
 
 .hud-graze-slots {
@@ -672,29 +679,29 @@ canvas {
   display: block;
 }
 
-/* 关卡：旧铜色刻度 */
+/* 第一行独立一行：关卡号 + 关卡进度条（不横穿得分；右侧让位暂停按钮） */
 .hud-level {
   position: fixed;
-  top: calc(12px + env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
+  top: calc(8px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  right: calc(86px + env(safe-area-inset-right));
   text-align: center;
   user-select: none;
   font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
 }
 
 .hud-level-label {
-  font-size: 14px;
-  letter-spacing: 0.3em;
+  font-size: 12px;
+  letter-spacing: 0.2em;
   color: #c9a86a;
-  margin-bottom: 5px;
+  margin-bottom: 3px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .hud-progress-track {
   position: relative;
-  width: 280px;
-  height: 12px;
+  width: 100%;
+  height: 10px;
   background: linear-gradient(180deg, #14181f 0%, #0c0f14 100%);
   border: 1px solid #8a6d3b;
   border-radius: 6px;
@@ -721,30 +728,32 @@ canvas {
     transparent 1px 28px);
 }
 
-/* 滑铲指示条：同套铜色刻度 */
+/* 底部居中一组：滑铲文字 + 冷却指示条合并（左右让位变道按钮） */
 .hud-slide {
   position: fixed;
-  bottom: calc(18px + env(safe-area-inset-bottom));
+  bottom: calc(22px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  text-align: center;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   user-select: none;
   pointer-events: none;
   font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
 }
 
 .hud-slide-label {
-  font-size: 12px;
-  letter-spacing: 0.2em;
+  font-size: 11px;
+  letter-spacing: 0.16em;
   color: #a89a78;
-  margin-bottom: 5px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .hud-slide-track {
-  width: 130px;
+  width: 84px;
   height: 8px;
-  margin: 0 auto;
+  margin: 0;
   background: linear-gradient(180deg, #14181f 0%, #0c0f14 100%);
   border: 1px solid #8a6d3b;
   border-radius: 4px;
@@ -771,13 +780,13 @@ canvas {
   background: linear-gradient(90deg, #4a4f57, #6b7280);
 }
 
-/* 信件提示：同套衬线字体 */
+/* 信件提示：同套衬线字体（擦撞槽下方，避开第二行） */
 .hud-letter-toast {
   position: fixed;
-  top: calc(64px + env(safe-area-inset-top));
-  left: calc(16px + env(safe-area-inset-left));
+  top: calc(146px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
   font-family: Georgia, 'Times New Roman', 'Songti SC', 'STSong', 'SimSun', serif;
-  font-size: 19px;
+  font-size: 16px;
   letter-spacing: 0.12em;
   color: #e0c07a;
   opacity: 0;
@@ -863,38 +872,27 @@ canvas {
 }
 
 .touch-lane-btn {
-  bottom: calc(26px + env(safe-area-inset-bottom));
-  width: 76px;
-  height: 58px;
-  font-size: 27px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  width: 64px;
+  height: 50px;
+  font-size: 24px;
 }
 
 #touch-lane-left {
-  left: calc(18px + env(safe-area-inset-left));
+  left: calc(12px + env(safe-area-inset-left));
 }
 
 #touch-lane-right {
-  right: calc(18px + env(safe-area-inset-right));
+  right: calc(12px + env(safe-area-inset-right));
 }
 
-/* 暂停按钮：右上角煤气表与连击条之下，避开 HUD 既有布局 */
+/* 暂停按钮：右上角独立区域（第一行右端），避开刘海与挖孔 */
 .touch-pause-btn {
-  top: calc(134px + env(safe-area-inset-top));
-  right: calc(16px + env(safe-area-inset-right));
+  top: calc(8px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
   min-width: 64px;
-  height: 42px;
-  font-size: 15px;
+  height: 38px;
+  font-size: 13px;
   letter-spacing: 0.18em;
   text-indent: 0.18em;
-}
-
-/* ============ 小屏（横屏手机）HUD 适配：避免顶部三块重叠 ============ */
-
-@media (max-width: 720px) {
-  .hud-progress-track { width: 150px; }
-  .hud-meter { width: 120px; }
-  .hud-combo-meter { width: 120px; }
-  .hud-level-label { font-size: 12px; letter-spacing: 0.2em; }
-  #hud-score { font-size: 18px; }
-  .hud-panel-label { font-size: 11px; letter-spacing: 0.18em; }
 }

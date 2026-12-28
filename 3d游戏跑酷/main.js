@@ -28,28 +28,14 @@ const SEGMENT_COUNT = 6;
 const GROUND_FRONT_Z = 15;
 const PLATFORM_WIDTH = 12;
 
-const BASE_FOV = 60;
-const CAMERA_BASE_Y = 3.2;
-const CAMERA_BASE_Z = 6.2;
-// 竖屏相机参数：单独一组 FOV 与距离，保证三条车道仍清晰可见（横屏沿用已校准视角）
-const PORTRAIT_FOV = 80;
-const PORTRAIT_CAM_Y = 4.0;
-const PORTRAIT_CAM_Z = 11.0;
+// 纯竖屏单组相机参数（横竖屏不再切换）：FOV 86 + 机位高 4.2 + 距离 11.5。
+// 校准：三条车道在窄屏（宽高比 ≥0.45）完整收进画面；身后杰克始终在画框内；
+// 雾夜可见窗 ≥6.5 米、非雾夜 ≥14.5 米（反应距离充足）；高挡板荧光门洞不被裁切
+const BASE_FOV = 86;
+const CAMERA_BASE_Y = 4.2;
+const CAMERA_BASE_Z = 11.5;
 const IS_MOBILE_UA = typeof navigator !== 'undefined' &&
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-
-function isPortraitView() {
-  return window.innerHeight > window.innerWidth;
-}
-function viewFovBase() {
-  return isPortraitView() ? PORTRAIT_FOV : BASE_FOV;
-}
-function viewCamY() {
-  return isPortraitView() ? PORTRAIT_CAM_Y : CAMERA_BASE_Y;
-}
-function viewCamZ() {
-  return isPortraitView() ? PORTRAIT_CAM_Z : CAMERA_BASE_Z;
-}
 const CAMERA_Y_FOLLOW = 0.4;
 const CAMERA_LERP_X = 4.5;
 const CAMERA_LERP_Y = 3.5;
@@ -3825,7 +3811,7 @@ function updateCutscene(delta) {
   camera.position.z +=
     (frameZ + 8.6 - camera.position.z) * (1 - Math.exp(-2.5 * delta));
   camera.lookAt(frameX, 1.0, frameZ);
-  camera.fov += (viewFovBase() - camera.fov) * (1 - Math.exp(-3 * delta));
+  camera.fov += (BASE_FOV - camera.fov) * (1 - Math.exp(-3 * delta));
   camera.updateProjectionMatrix();
 }
 
@@ -3923,9 +3909,9 @@ function resetRunState() {
   postboxRedMaterial.emissiveIntensity = 0;
   whiteFadeElement.style.opacity = '0';
   resultElement.style.display = 'none';
-  camera.position.set(0, viewCamY(), viewCamZ());
+  camera.position.set(0, CAMERA_BASE_Y, CAMERA_BASE_Z);
   camera.lookAt(0, CAMERA_LOOK_Y, CAMERA_LOOK_AHEAD_Z);
-  camera.fov = viewFovBase();
+  camera.fov = BASE_FOV;
   camera.updateProjectionMatrix();
   updateGrazeHud();
   updateProgressHud();
@@ -4226,11 +4212,9 @@ function update(delta) {
 
   camera.position.x +=
     (player.position.x - camera.position.x) * (1 - Math.exp(-CAMERA_LERP_X * delta));
-  const desiredCamY = viewCamY() + player.position.y * CAMERA_Y_FOLLOW;
+  const desiredCamY = CAMERA_BASE_Y + player.position.y * CAMERA_Y_FOLLOW;
   camera.position.y +=
     (desiredCamY - camera.position.y) * (1 - Math.exp(-CAMERA_LERP_Y * delta));
-  camera.position.z +=
-    (viewCamZ() - camera.position.z) * (1 - Math.exp(-CAMERA_LERP_Y * delta));
 
   if (shakeTimer > 0) {
     shakeTimer -= delta;
@@ -4244,7 +4228,7 @@ function update(delta) {
   lampGlowLight.position.set(player.position.x, 2.6, player.position.z + 0.5);
 
   fovKick *= Math.exp(-FOV_KICK_DECAY * delta);
-  const targetFov = viewFovBase() + (onGround ? 0 : JUMP_FOV_BONUS) + fovKick;
+  const targetFov = BASE_FOV + (onGround ? 0 : JUMP_FOV_BONUS) + fovKick;
   camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-FOV_LERP * delta));
   camera.updateProjectionMatrix();
 
