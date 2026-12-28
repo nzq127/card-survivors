@@ -1977,7 +1977,8 @@ const drunkCapMaterial = new THREE.MeshLambertMaterial({ color: 0x263238 });
 const catMaterial = new THREE.MeshLambertMaterial({ color: 0x2f3b47 });
 const boardFrameMaterial = new THREE.MeshLambertMaterial({ color: 0x14181f });
 const boardPanelMaterial = new THREE.MeshLambertMaterial({ color: 0x3a2c1e });
-const boardWarnMaterial = new THREE.MeshBasicMaterial({ color: 0xffd27d });
+// 荧光黄标记：不受雾衰减（同烟斗火星材质做法），浓雾夜里门洞轮廓依然醒目
+const boardWarnMaterial = new THREE.MeshBasicMaterial({ color: 0xd8ff30, fog: false });
 const boardShadowMaterial = new THREE.MeshBasicMaterial({ color: 0x0a0d12 });
 const signPostMaterial = new THREE.MeshLambertMaterial({ color: 0x101a16 });
 const signPlateMaterial = new THREE.MeshLambertMaterial({ color: 0x101a16 });
@@ -2469,26 +2470,53 @@ function createCat() {
   return cat;
 }
 
+// 高挡板可读性改造（纯视觉）：上块黑色密实封死 + 中间横梁 + 下块荧光镂空门洞 + 地面光带。
+// 碰撞盒仍由 OBSTACLE_COL.board 决定（centerY 1.125 / halfY 1.275），判定函数与阈值零改动：
+// 站立/跳跃撞块 = 正面撞击，滑铲状态从门洞安全通过，侧边缘 = 擦撞。
 function createBoard() {
   const board = new THREE.Group();
+  // 两侧立柱：黑色铸铁，与煤气灯、铁栅栏同套材质
   const postLeft = new THREE.Mesh(boardPostGeometry, boardFrameMaterial);
   postLeft.position.set(-1.1, 0.65, 0);
   board.add(postLeft);
   const postRight = new THREE.Mesh(boardPostGeometry, boardFrameMaterial);
   postRight.position.set(1.1, 0.65, 0);
   board.add(postRight);
+  // 上块：黑色密实封死、无缝隙，纵向放大后延伸进雾里（跳不过去）
+  const topPanel = new THREE.Mesh(boardPanelGeometry, boardFrameMaterial);
+  topPanel.scale.y = 1.5;
+  topPanel.position.set(0, 2.9125, 0);
+  board.add(topPanel);
+  // 中间横梁：分隔上下两块的可见铁框
   const beam = new THREE.Mesh(boardBeamGeometry, boardFrameMaterial);
-  beam.position.set(0, 2.1, 0);
+  beam.position.set(0, 1.0, 0);
   board.add(beam);
-  const panel = new THREE.Mesh(boardPanelGeometry, boardPanelMaterial);
-  panel.position.set(0, 0.825, 0);
-  board.add(panel);
-  const warn = new THREE.Mesh(boardWarnGeometry, boardWarnMaterial);
-  warn.position.set(0, -0.42, 0.02);
-  board.add(warn);
-  const shadow = new THREE.Mesh(boardShadowGeometry, boardShadowMaterial);
-  shadow.position.set(0, -0.79, 0);
-  board.add(shadow);
+  // 下块：真正的空框（左右荧光边框 + 顶沿），直接透出后面的街景与雾
+  const edgeLeft = new THREE.Mesh(boardPostGeometry, boardWarnMaterial);
+  edgeLeft.scale.set(0.6, 0.62, 0.6);
+  edgeLeft.position.set(-1.07, 0.1, 0);
+  board.add(edgeLeft);
+  const edgeRight = new THREE.Mesh(boardPostGeometry, boardWarnMaterial);
+  edgeRight.scale.set(0.6, 0.62, 0.6);
+  edgeRight.position.set(1.07, 0.1, 0);
+  board.add(edgeRight);
+  const edgeTop = new THREE.Mesh(boardWarnGeometry, boardWarnMaterial);
+  edgeTop.position.set(0, 0.9, 0.02);
+  board.add(edgeTop);
+  // 向下箭头斜纹
+  const chevLeft = new THREE.Mesh(barrierWarnPlankGeometry, boardWarnMaterial);
+  chevLeft.position.set(-0.14, 0.32, 0.03);
+  chevLeft.rotation.z = -0.7;
+  board.add(chevLeft);
+  const chevRight = new THREE.Mesh(barrierWarnPlankGeometry, boardWarnMaterial);
+  chevRight.position.set(0.14, 0.32, 0.03);
+  chevRight.rotation.z = 0.7;
+  board.add(chevRight);
+  // 地面同色光带：远处就能看到「这里能钻」
+  const glowBand = new THREE.Mesh(boardShadowGeometry, boardWarnMaterial);
+  glowBand.scale.x = 1.15;
+  glowBand.position.set(0, -0.78, 0.1);
+  board.add(glowBand);
   return board;
 }
 
