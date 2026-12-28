@@ -16,7 +16,10 @@ export const Input = {
   touch: { joystick: null, drag: null, operateArmed: false },
   touchActive: false,
   touchBlocked: false,
-  worldTargetProbe: null,
+  zoneProbe: null,
+  touchPressAt: 0,
+  touchPressMeasured: true,
+  lastPressLatency: null,
   safeInsets: { left: 0, right: 0, top: 0, bottom: 0 },
   muted: false,
   debugMove: false,
@@ -102,8 +105,15 @@ export const Input = {
     return null;
   },
 
+  markPress() {
+    this.touchPressAt = performance.now();
+    this.touchPressMeasured = false;
+  },
+
   handleTouchButton(lx, ly) {
     const name = this.touchButtonAt(lx, ly);
+    if (!name) return false;
+    this.markPress();
     if (name === "confirm") {
       confirmFlag = true;
       return true;
@@ -181,21 +191,40 @@ export const Input = {
         this.touchActive = true;
         const p = this.toLogical(touch.clientX, touch.clientY);
         if (this.touchBlocked) {
-          if (!this.touch.drag) {
-            this.touch.drag = { id: touch.identifier, x: p.x, y: p.y, startX: p.x, startY: p.y, held: 0, moved: false, fired: false, consumed: false };
-            this.pointer.x = p.x;
-            this.pointer.y = p.y;
-          }
+          this.markPress();
+          this.pointer.x = p.x;
+          this.pointer.y = p.y;
+          this.pointer.clicked = true;
           continue;
         }
         if (this.handleTouchButton(p.x, p.y)) continue;
-        const worldTarget = this.worldTargetProbe ? this.worldTargetProbe(p.x, p.y) : false;
-        const zone = TOUCH_CONFIG.joystickZone;
-        const inZone = touch.clientX < window.innerWidth * zone.xMax && touch.clientY > window.innerHeight * zone.yMin;
-        if (!worldTarget && inZone && !this.touch.joystick) {
+        const gz = this.zoneProbe ? this.zoneProbe(p.x, p.y) : null;
+        if (gz === "option") {
+          this.markPress();
+          this.pointer.x = p.x;
+          this.pointer.y = p.y;
+          this.pointer.clicked = true;
+          continue;
+        }
+        const jz = TOUCH_CONFIG.joystickZone;
+        const inJs = touch.clientX < window.innerWidth * jz.xMax && touch.clientY > window.innerHeight * jz.yMin;
+        if (gz !== "rightclick" && inJs && !this.touch.joystick) {
           this.touch.joystick = { id: touch.identifier, ox: touch.clientX, oy: touch.clientY, x: touch.clientX, y: touch.clientY };
-        } else if (!this.touch.drag) {
-          this.touch.drag = { id: touch.identifier, x: p.x, y: p.y, startX: p.x, startY: p.y, held: 0, moved: false, fired: false, consumed: false };
+          continue;
+        }
+        if (!this.touch.drag) {
+          this.touch.drag = {
+            id: touch.identifier,
+            x: p.x,
+            y: p.y,
+            startX: p.x,
+            startY: p.y,
+            held: 0,
+            moved: false,
+            fired: false,
+            consumed: false,
+            longPress: gz === "rightclick",
+          };
           this.pointer.x = p.x;
           this.pointer.y = p.y;
         }
@@ -263,7 +292,7 @@ export const Input = {
 
   updateTouch(dt) {
     const d = this.touch.drag;
-    if (!d || d.moved || d.fired || d.consumed) return;
+    if (!d || d.moved || d.fired || d.consumed || !d.longPress) return;
     d.held += dt;
     if (d.held * 1000 >= TOUCH_CONFIG.longPressMs) {
       this.pointer.x = d.x;

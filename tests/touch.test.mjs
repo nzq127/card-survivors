@@ -105,6 +105,7 @@ test("requirement 16: long press fires right-click and the unequip flow matches 
     moved: false,
     fired: false,
     consumed: false,
+    longPress: true,
   };
   Input.updateTouch(TOUCH_CONFIG.longPressMs / 1000 + 0.01);
   assert.equal(Input.pointer.rightClicked, true);

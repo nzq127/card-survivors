@@ -22,10 +22,10 @@ import { drawCharSelect, routeCharSelect, drawCharSwitchConfirm, routeCharSwitch
 import { sfx } from "./systems/audio.js";
 import { drawHud, shakeOffset, equipPanelButtonRect } from "./ui/hud.js";
 import { drawCardSelect, cardSelectRects } from "./ui/cardSelect.js";
-import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout } from "./ui/skill-ui.js";
+import { skillSlots, skillBarLayout, hitSkillSlot, routeSkillUnequipConfirm, routeSkillPanelAction, drawSkillPanel, skillGainFloaterSpec, skillConfirmDialogRect, skillPanelLayout, skillConfirmRects } from "./ui/skill-ui.js";
 import { drawMenu, drawPause, drawResult, uiRects, inRect, pauseHomeConfirmRects, drawPauseHomeConfirm } from "./ui/overlays.js";
 import { DungeonScene } from "./dungeon/scene.js";
-import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction } from "./ui/dungeon-ui.js";
+import { drawPausePanel, drawVictoryScreen, drawFailureScreen, routePauseAction, routeSettlementAction, dungeonRects, hitPause } from "./ui/dungeon-ui.js";
 import {
   equipPanelLayout,
   drawEquipPanel,
@@ -33,6 +33,9 @@ import {
   routeDropConfirm,
   equipBarRects,
   hitEquipSlot,
+  confirmRects,
+  replacePanelLayout,
+  shopPanelLayout,
 } from "./ui/equipment-ui.js";
 import { touchCardLayout, drawTouchCard, portraitGuideLayout, touchKeyHintLayout } from "./ui/touch-ui.js";
 import { noteFrame } from "./systems/fx.js";
@@ -79,7 +82,7 @@ export class Game {
     } catch {
       /* storage unavailable */
     }
-    Input.worldTargetProbe = (lx, ly) => (this.dungeonMode && this.scene ? this.scene.isChestInteractive(lx, ly) : false);
+    Input.zoneProbe = (lx, ly) => this.computeGestureZone(lx, ly);
     this.resetRun();
     if (this.characterId) {
       this.equipmentCleanNotice = cleanLegacyEquipmentData(this.characterId) > 0;
@@ -259,6 +262,10 @@ export class Game {
   update(dt) {
     Input.updateTouch(dt);
     Input.updateMove();
+    if (Input.touchPressAt && !Input.touchPressMeasured) {
+      Input.lastPressLatency = performance.now() - Input.touchPressAt;
+      Input.touchPressMeasured = true;
+    }
     noteFrame(dt);
     this.tickTalentBanner(dt);
     if (Input.muted !== this.lastMuted) {
@@ -599,6 +606,9 @@ export class Game {
         16,
         668
       );
+    }
+    if (Input.touchActive && Input.lastPressLatency != null) {
+      ctx.fillText(`touch->frame ${Input.lastPressLatency.toFixed(1)}ms`, 16, 700);
     }
   }
 
@@ -998,19 +1008,31 @@ export class Game {
         fsP = Promise.resolve(false);
       }
     }
-    let lockP = Promise.resolve(false);
-    const scr = globalThis.screen;
-    if (scr && scr.orientation && typeof scr.orientation.lock === "function") {
-      try {
-        lockP = Promise.resolve(scr.orientation.lock("landscape")).then(() => true, () => false);
-      } catch {
-        lockP = Promise.resolve(false);
-      }
-    }
+    let lockP = this.lockLandscape();
+    lockP = lockP.then((ok) => (ok ? ok : this.lockLandscape()));
     Promise.all([fsP, lockP]).then(([fs, lock]) => {
       this.guideAttempt = { fs, lock };
       if (!fs || !lock) this.portraitGuideFallback = true;
     });
+  }
+
+  lockLandscape() {
+    const scr = globalThis.screen;
+    if (scr && scr.orientation && typeof scr.orientation.lock === "function") {
+      try {
+        return Promise.resolve(scr.orientation.lock("landscape")).then(
+          () => true,
+          () => false
+        );
+      } catch {
+        return Promise.resolve(false);
+      }
+    }
+    return Promise.resolve(false);
+  }
+
+  relockLandscape() {
+    this.lockLandscape();
   }
 
   maybeShowTouchKeyHint() {
@@ -1033,6 +1055,58 @@ export class Game {
         /* storage unavailable */
       }
     }
+  }
+
+  computeGestureZone(lx, ly) {
+    const p = { x: lx, y: ly };
+    if (this.portraitGuideVisible() && inRect(portraitGuideLayout().button, p)) return "option";
+    if (this.touchKeyHint && inRect(touchKeyHintLayout().button, p)) return "option";
+    if (this.touchCard) {
+      const c = touchCardLayout(this.touchCard);
+      for (const b of c.buttons) if (inRect(b.rect, p)) return "option";
+    }
+    if (this.state === "paused") {
+      if (this.pauseHomeConfirm) {
+        const r = pauseHomeConfirmRects();
+        if (inRect(r.yes, p) || inRect(r.no, p)) return "option";
+      } else if (hitPause(p)) return "option";
+    }
+    if (this.state === "cardSelect") {
+      for (const r of cardSelectRects()) if (inRect(r, p)) return "option";
+    }
+    if (this.skillUnequip !== null) {
+      const r = skillConfirmRects();
+      if (inRect(r.yes, p) || inRect(r.no, p)) return "option";
+    }
+    if (this.dungeonMode && this.scene) {
+      const s = this.scene;
+      if (s.skillEquipPrompt && inRect(skillConfirmDialogRect(), p)) return "option";
+      if (
+        (s.confirmTarget || s.replaceConfirm || s.pickupConfirm) &&
+        (inRect(confirmRects.yes, p) || inRect(confirmRects.no, p))
+      ) {
+        return "option";
+      }
+      if (s.replacePanel) {
+        const rl = replacePanelLayout(s.manager.capBonus());
+        if (inRect(rl.abandon, p)) return "option";
+        for (const it of rl.items) if (inRect(it, p)) return "option";
+      }
+      if (s.shop) {
+        const sl = shopPanelLayout(s.shop.items.length);
+        for (const r of sl.items) if (inRect(r, p)) return "option";
+      }
+      if (s.isChestInteractive(lx, ly)) return "option";
+      const ebr = equipBarRects(s.manager.capBonus());
+      const es = hitEquipSlot(ebr, p);
+      if (es >= 0 && s.manager.slots.items[es]) return "rightclick";
+    }
+    const bar = skillBarLayout();
+    for (let i = 0; i < bar.slots.length; i++) {
+      if (inRect(bar.slots[i], p) && this.skills.slots[i]) return "rightclick";
+    }
+    if (inRect(bar.active, p)) return "rightclick";
+    return null;
   }
 
   sceneUiBusy() {

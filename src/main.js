@@ -63,6 +63,13 @@ window.addEventListener("keydown", unlock, { once: true });
 
 const game = new Game();
 
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) game.relockLandscape();
+});
+document.addEventListener("fullscreenchange", () => {
+  game.relockLandscape();
+});
+
 startLoop(
   (dt) => game.update(dt),
   () => {

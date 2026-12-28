@@ -29,7 +29,7 @@ function resetInput() {
   Input.touch.operateArmed = false;
   Input.touchActive = false;
   Input.touchBlocked = false;
-  Input.worldTargetProbe = null;
+  Input.zoneProbe = null;
   Input.pointer.x = 0;
   Input.pointer.y = 0;
   Input.pointer.down = false;
@@ -219,18 +219,17 @@ test("requirement 20: touch tap on chest option selects it (probe beats joystick
   const savedWindow = globalThis.window;
   globalThis.window = { innerWidth: VIEW_W, innerHeight: VIEW_H };
   resetInput();
-  Input.worldTargetProbe = (lx, ly) => scene.isChestInteractive(lx, ly);
+  Input.zoneProbe = (lx, ly) => (scene.isChestInteractive(lx, ly) ? "option" : null);
 
-  // option 0 sits inside the bottom-left joystick zone; the probe must win
+  // option 0 sits inside the bottom-left joystick zone; the zone probe must win
   const zoneX = TOUCH_CONFIG.joystickZone.xMax * VIEW_W;
   const zoneY = TOUCH_CONFIG.joystickZone.yMin * VIEW_H;
   assert.ok(sx < zoneX && sy > zoneY, "option 0 is inside the joystick zone");
 
   handlers.touchstart({ changedTouches: [{ identifier: 1, clientX: sx, clientY: sy }], preventDefault() {} });
-  assert.equal(Input.touch.joystick, null, "probe beat the joystick zone");
-  assert.ok(Input.touch.drag, "tap became a click candidate");
-  handlers.touchend({ changedTouches: [{ identifier: 1 }], preventDefault() {} });
-  assert.equal(Input.pointer.clicked, true);
+  assert.equal(Input.touch.joystick, null, "zone probe beat the joystick zone");
+  assert.equal(Input.touch.drag, null, "option target consumed on pointerdown (no gesture)");
+  assert.equal(Input.pointer.clicked, true, "option fires on pointerdown");
   assert.equal(Math.round(Input.pointer.x), Math.round(sx));
   assert.equal(Math.round(Input.pointer.y), Math.round(sy));
 
