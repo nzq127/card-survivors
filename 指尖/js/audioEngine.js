@@ -18,6 +18,8 @@ SK.AudioEngine = (function () {
   let playing = false;
   let offsetSec = 0;      // 曲目起点偏移
   let startCtx = 0;       // 路径 B 播放时的 ctx.currentTime
+  let pendingStart = false; // 路径 B 解码未完成时的起播请求（解码完成后自动起播）
+  let latencyVal = 0, latencyDone = false; // 输出延迟补偿（baseLatency + outputLatency，测一次缓存）
 
   function ensureCtx() {
     if (!ctx) ctx = SK.Audio.ensure(); // 复用现有 AudioContext 与 master 图
@@ -38,6 +40,11 @@ SK.AudioEngine = (function () {
       gainNode.gain.value = 0.9;
       gainNode.connect(bus());
     }
+    // 换曲/重开：停掉旧音源并清空旧缓冲，避免双播或旧缓冲错位（路径 B 重开实测必修项）
+    if (srcNode) { try { srcNode.stop(); } catch (e) { /* 已停止 */ } srcNode = null; }
+    buf = null;
+    pendingStart = false;
+    if (el) { try { el.pause(); } catch (e) {} el = null; }
     if (detect() === 'http') loadHttp(c);
     else loadMedia(c);
   }
@@ -68,11 +75,26 @@ SK.AudioEngine = (function () {
     fetch(url)
       .then(function (r) { return r.arrayBuffer(); })
       .then(function (ab) { return c.decodeAudioData(ab); })
-      .then(function (b) { buf = b; })
+      .then(function (b) {
+        buf = b;
+        // 解码期间已请求过播放 → 解码完成立即起播（修复首曲静默）
+        if (pendingStart) { pendingStart = false; startBuffer(); }
+      })
       .catch(function () {
         console.warn('[audioEngine] 未找到音频文件，已切换合成模式');
         mode = 'synth';
       });
+  }
+
+  // 路径 B 起播：BufferSource 挂上增益总线，锚点 = ctx.currentTime
+  function startBuffer() {
+    const c = ensureCtx();
+    srcNode = c.createBufferSource();
+    srcNode.buffer = buf;
+    srcNode.connect(gainNode);
+    srcNode.start(0, offsetSec);
+    startCtx = c.currentTime;
+    playing = true;
   }
 
   function play(atSec) {
@@ -85,12 +107,9 @@ SK.AudioEngine = (function () {
       if (p && p.catch) p.catch(function () {});
       playing = true;
     } else if (buf) {
-      srcNode = c.createBufferSource();
-      srcNode.buffer = buf;
-      srcNode.connect(gainNode);
-      srcNode.start(0, offsetSec);
-      startCtx = c.currentTime;
-      playing = true;
+      startBuffer();
+    } else {
+      pendingStart = true; // 解码未完成：记起播请求，loadHttp 完成后自动起播
     }
   }
 
@@ -148,9 +167,23 @@ SK.AudioEngine = (function () {
 
   function modeName() { return mode; }
 
+  // ---- 输出延迟补偿（§4）：仅路径 B 生效；baseLatency + outputLatency 测一次缓存 ----
+  // 与「判定偏移」滑条叠加：总偏移 = 滑条值 + 此处返回值（main.js calibTotalMs）
+  function latencyMs() {
+    if (mode !== 'http') return 0; // 路径 A（file:// 调试兜底）不补偿
+    if (latencyDone) return latencyVal;
+    latencyDone = true;
+    try {
+      const c = ensureCtx();
+      latencyVal = Math.round(((c.baseLatency || 0) + (c.outputLatency || 0)) * 1000);
+    } catch (e) { latencyVal = 0; } // 取不到 → 0，不影响游玩
+    return latencyVal;
+  }
+
   return {
     load: load, play: play, pause: pause, resume: resume,
     seek: seek, getCurrentTime: getCurrentTime, setVolume: setVolume,
-    tick: tick, mode: modeName, element: function () { return el; }
+    tick: tick, mode: modeName, latencyMs: latencyMs,
+    element: function () { return el; }
   };
 })();

@@ -47,10 +47,12 @@ SK.UI = (function () {
     return 'hsl(' + ((now * 120) % 360).toFixed(0) + ',90%,65%)';
   }
 
-  // ---------- HUD：分数 + Combo ----------
-  function drawHUD(c, stats, combo, maxCombo, comboPopAt, now) {
-    HD.handText(c, 'SCORE', 18, 32, 15, '#F7F5EF', 11);
-    HD.handText(c, String(stats.score).padStart(7, '0'), 18, 60, 26, '#F5D76E', 12);
+  // ---------- HUD：分数 + Combo（左上，安全区避让）+ 准确率（右上，缩字号） ----------
+  function drawHUD(c, stats, combo, maxCombo, comboPopAt, now, ins, W) {
+    ins = ins || { top: 0, right: 0, bottom: 0, left: 0 };
+    const L = ins.left || 0, T = ins.top || 0, Rt = ins.right || 0;
+    HD.handText(c, 'SCORE', 18 + L, 30 + T, 13, '#F7F5EF', 11);
+    HD.handText(c, String(stats.score).padStart(7, '0'), 18 + L, 56 + T, 22, '#F5D76E', 12);
     if (combo > 0) {
       const u = Math.max(0, 1 - (now - comboPopAt) / 250);
       const scale = 1 + 1.0 * u * Math.cos(u * 5);          // 放大 2.0 倍回弹
@@ -62,21 +64,25 @@ SK.UI = (function () {
         c.strokeStyle = col;
         c.lineWidth = 2;
         c.beginPath();
-        c.arc(60, 90, 24 + (1 - u) * 50, 0, 7);
+        c.arc(60 + L, 86 + T, 24 + (1 - u) * 50, 0, 7);
         c.stroke();
         c.restore();
       }
       c.save();
-      c.translate(20, 96);
+      c.translate(20 + L, 90 + T);
       c.rotate(rot);
       c.scale(scale, scale);
-      HD.handText(c, combo + ' COMBO', 0, 0, 22, col, 13);
+      HD.handText(c, combo + ' COMBO', 0, 0, 18, col, 13);
       c.restore();
-      c.font = 'bold 13px "Segoe Print",sans-serif';
+      c.font = 'bold 11px "Segoe Print",sans-serif';
       c.textAlign = 'left';
       c.fillStyle = 'rgba(247,245,239,0.75)';
-      c.fillText('MAX ' + maxCombo, 22, 116);
+      c.fillText('MAX ' + maxCombo, 22 + L, 108 + T);
     }
+    // 准确率：右上（暂停按钮/FX 齿轮下方），避开安全区
+    const j = stats.judged || 0;
+    const acc = j ? (stats.perfect + 0.72 * stats.good + 0.45 * stats.ok) / j : 1;
+    HD.handText(c, 'ACC ' + (acc * 100).toFixed(1) + '%', (W || 1280) - Rt - 16, 112 + T, 14, 'rgba(247,245,239,0.9)', 17, 'right');
   }
 
   // ---------- 判定弹字 ----------
@@ -200,7 +206,7 @@ SK.UI = (function () {
     c.fillText(rating, 0, 0);
     c.restore();
 
-    // 数据行 + 波浪分隔线
+    // 数据行 + 波浪分隔线（行距压缩，给底部触摸按钮让位）
     const rows = [
       ['分数', String(stats.score)],
       ['最大连击', String(stats.maxCombo)],
@@ -211,23 +217,28 @@ SK.UI = (function () {
       ['准确率', (acc * 100).toFixed(1) + '%']
     ];
     for (let i = 0; i < rows.length; i++) {
-      const ry = 160 + i * 25;
-      c.font = '15px "Segoe Print","Microsoft YaHei",sans-serif';
+      const ry = 150 + i * 22;
+      c.font = '14px "Segoe Print","Microsoft YaHei",sans-serif';
       c.textAlign = 'left';
       c.fillStyle = '#1B3A6B';
       c.fillText(rows[i][0], 46, ry);
-      c.font = 'bold 15px "Segoe Print",sans-serif';
+      c.font = 'bold 14px "Segoe Print",sans-serif';
       c.textAlign = 'right';
       c.fillText(rows[i][1], pw - 46, ry);
       c.strokeStyle = 'rgba(27,58,107,0.25)';
       c.lineWidth = 1.2;
-      wavyLine(c, 40, pw - 40, ry + 7, i * 2.3);
+      wavyLine(c, 40, pw - 40, ry + 6, i * 2.3);
     }
 
-    c.font = 'bold 14px "Segoe Print","Microsoft YaHei",sans-serif';
+    // 再来一次按钮：≥48px 触摸目标（手绘边框 + 暖金底）；空格 / 点击任意处同样重开（既有行为）
+    const bw = 210, bh = 50, bx = pw / 2 - bw / 2, by = ph - 62;
+    c.fillStyle = 'rgba(245,215,110,0.92)';
+    c.fillRect(bx + 3, by + 3, bw - 6, bh - 6);
+    HD.jitterRect(c, bx, by, bw, bh, 7, 1.6);
+    c.font = 'bold 20px "Segoe Print","Microsoft YaHei",sans-serif';
     c.textAlign = 'center';
-    c.fillStyle = '#2E6DA4';
-    c.fillText('空格 / 点击 再来一次', pw / 2, ph - 16);
+    c.fillStyle = '#5a3a1a';
+    c.fillText('再来一次', pw / 2, by + 32);
     c.restore();
   }
 

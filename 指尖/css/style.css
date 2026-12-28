@@ -136,25 +136,51 @@ table.stats td:last-child { text-align: right; font-weight: bold; }
 
 /* ---------- section ---------- */
 canvas#game { position: fixed; inset: 0; z-index: 1; }
+
+/* ---------- 手机移植批次3：常驻暂停按钮（触屏无 ESC，≥48px 半透明，安全区避让） ---------- */
+#btnPause {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  right: calc(10px + env(safe-area-inset-right));
+  z-index: 60;
+  min-width: 52px; min-height: 48px;
+  padding: 8px 14px;
+  background: rgba(245, 235, 208, 0.72); color: #5a3a1a;
+  border: 2px solid #5a3a1a; border-radius: 6px 12px 6px 12px;
+  font-family: inherit; font-size: 15px; font-weight: bold;
+  cursor: pointer; touch-action: none;
+  box-shadow: 0 3px 8px rgba(60,35,10,0.4);
+}
+.btn { min-height: 48px; }
+.track-row .btn, .pause-btns .btn { min-height: 48px; }
+.pause-btns { display: flex; gap: 14px; justify-content: center; margin-top: 16px; }
+.pause-btns .btn { width: auto; min-width: 130px; }
+.panel { max-height: 88vh; overflow-y: auto; }
+
 .fx-gear {
-  position: fixed; top: 10px; right: 10px; z-index: 60;
+  position: fixed; top: calc(66px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
+  z-index: 60;
   background: #F5EBD0; color: #5a3a1a; border: 2px solid #5a3a1a;
   border-radius: 6px 12px 6px 12px; padding: 4px 10px;
   font-family: inherit; font-size: 13px; font-weight: bold; cursor: pointer;
   box-shadow: 0 3px 8px rgba(60,35,10,0.4);
+  touch-action: none;
 }
 .fx-panel {
-  position: fixed; top: 46px; right: 10px; z-index: 60;
+  position: fixed; top: calc(102px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
+  z-index: 60;
   background: #F5EBD0; color: #5a3a1a;
   border: 2px solid #5a3a1a; border-radius: 4px 14px 4px 14px;
   padding: 12px 16px; font-size: 12px; max-width: 300px;
+  max-height: calc(100vh - 120px); overflow-y: auto;
   box-shadow: 0 6px 16px rgba(60,35,10,0.45);
 }
 .fx-panel .fx-title { font-weight: bold; font-size: 14px; margin-bottom: 6px; }
 .fx-panel .fx-info { opacity: 0.8; margin-bottom: 8px; line-height: 1.5; }
 .fx-panel .fx-row { margin: 6px 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .fx-toast {
-  position: fixed; top: 10px; right: 64px; z-index: 61;
+  position: fixed; top: calc(10px + env(safe-area-inset-top)); right: calc(72px + env(safe-area-inset-right));
+  z-index: 61;
   background: rgba(60,35,10,0.85); color: #F5EBD0;
   border-radius: 6px 10px 6px 10px; padding: 6px 12px;
   font-size: 12px; box-shadow: 0 3px 10px rgba(0,0,0,0.4);
@@ -175,3 +201,61 @@ canvas#game { position: fixed; inset: 0; z-index: 1; }
   border: 1.5px solid rgba(27,58,107,0.5); border-radius: 6px 3px 7px 3px;
   background: #F7F5EF; color: #1B3A6B;
 }
+
+/* ---------- 手机移植批次1：触摸硬约束（禁缩放/滚动/下拉刷新/长按菜单） ---------- */
+html, body {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body { position: fixed; inset: 0; }
+
+/* ---------- 竖屏提示层：便签纸 + 旋转手机图标（CSS 绘制，无外部资源） ---------- */
+#rotateHint {
+  display: none;
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(60, 35, 10, 0.88);
+  align-items: center; justify-content: center;
+}
+@media (orientation: portrait) { #rotateHint { display: flex; } }
+.rh-paper {
+  background: #F5EBD0; color: #5a3a1a;
+  padding: 28px 44px; text-align: center;
+  border-radius: 4px 18px 6px 14px;
+  box-shadow: 0 6px 18px rgba(60, 35, 10, 0.45);
+  transform: rotate(-1.5deg);
+}
+.rh-phone {
+  position: relative;
+  width: 46px; height: 80px;
+  border: 3px solid #5a3a1a; border-radius: 9px;
+  margin: 0 auto 14px;
+  animation: rh-wobble 1.4s ease-in-out infinite;
+}
+.rh-phone .rh-screen {
+  position: absolute; inset: 7px 5px;
+  background: #F5D76E; border-radius: 3px;
+}
+@keyframes rh-wobble {
+  0%, 100% { transform: rotate(-16deg); }
+  50% { transform: rotate(16deg); }
+}
+.rh-text { font-size: 22px; font-weight: bold; }
+.rh-sub { font-size: 13px; opacity: 0.75; margin-top: 6px; }
+
+/* ---------- 手机移植批次2：原生 range 滑条（触屏可拖） ---------- */
+.setting-row {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px 0 4px; font-size: 13px; color: #5a3a1a;
+}
+.setting-row input[type="range"] {
+  flex: 1; min-width: 120px; height: 32px;
+  accent-color: #5a3a1a; touch-action: none;
+}
+.fx-row input[type="range"] {
+  flex: 1; min-width: 100px; height: 28px;
+  accent-color: #5a3a1a; touch-action: none;
+}
+.fx-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #5a3a1a; }

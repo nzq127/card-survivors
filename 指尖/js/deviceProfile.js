@@ -7,6 +7,7 @@ SK.Device = (function () {
   const TIERS = ['low', 'mid', 'high', 'ultra'];
   const STORE_KEY = 'sk_fx_tier';
   const FLASH_KEY = 'sk_flash_safe';
+  const ULTRA_KEY = 'sk_force_ultra';
 
   const profile = {
     isMobile: false, isTablet: false, laptop: false,
@@ -17,7 +18,8 @@ SK.Device = (function () {
     baseTier: 'high',    // 起跑档（电池降级前）
     manual: null,        // 手动覆盖（localStorage，优先级最高）
     flashSafe: true,     // §8 光敏安全硬红线开关
-    particleCap: 600     // 桌面 600 / 移动 400
+    forceUltra: false,   // 画质全开：跳过自动降级 + 粒子上限 600（默认关）
+    particleCap: 600     // 桌面 600 / 移动 400（FORCE_ULTRA 时移动也 600）
   };
 
   // 数值画质 0..3（low..ultra），档位切换 0.5s 平滑过渡，禁止瞬切闪烁
@@ -93,6 +95,11 @@ SK.Device = (function () {
   }
 
   function recomputeTier() {
+    if (profile.forceUltra) { // 画质全开：固定 ultra，跳过一切降级
+      profile.baseTier = 'ultra';
+      setTier('ultra');
+      return;
+    }
     if (profile.manual) { setTier(profile.manual); return; }
     let t;
     if (profile.isMobile || profile.isTablet) t = 'mid';
@@ -141,6 +148,7 @@ SK.Device = (function () {
     else if (m > 20 && hot1 >= 30) dropTier(1);  // >20ms 连续30帧 → 降一档
   }
   function dropTier(n) {
+    if (profile.forceUltra) return; // FORCE_ULTRA：跳过自动降级（性能安全红线仍由 FLASH_SAFE/闪光频率守）
     const i = TIERS.indexOf(profile.tier);
     if (i <= 0) return;
     profile.manual = null; // 性能安全优先于手动档
@@ -209,6 +217,17 @@ SK.Device = (function () {
         try { localStorage.setItem(FLASH_KEY, fs.checked ? '1' : '0'); } catch (e) {}
       });
     }
+    const fu = document.getElementById('fxForceUltra');
+    if (fu) {
+      fu.checked = !!profile.forceUltra;
+      fu.addEventListener('change', function () {
+        profile.forceUltra = fu.checked;
+        try { localStorage.setItem(ULTRA_KEY, fu.checked ? '1' : '0'); } catch (e) {}
+        profile.particleCap = (profile.isMobile || profile.isTablet) ? (fu.checked ? 600 : 400) : 600;
+        recomputeTier();
+        refreshInfo();
+      });
+    }
     const dl = document.getElementById('fxDebugLine');
     if (dl && SK.CONFIG) {
       dl.checked = !!SK.CONFIG.DEBUG_JUDGE_LINE;
@@ -220,6 +239,7 @@ SK.Device = (function () {
     const info = document.getElementById('fxInfo');
     if (!info) return;
     info.textContent = '档位=' + profile.tier + (profile.manual ? '(手动)' : '') +
+      (profile.forceUltra ? '(全开)' : '') +
       ' · gpu=' + profile.gpuTier + ' · ' + profile.refreshRate + 'Hz' +
       (profile.highRefresh ? '(高刷)' : '') +
       (profile.battery ? ' · 电量' + Math.round(profile.battery.level * 100) + '%' +
@@ -232,7 +252,7 @@ SK.Device = (function () {
       ' refresh=' + profile.refreshRate + 'Hz high=' + profile.highRefresh +
       ' gpu=' + profile.gpuTier + '(' + profile.gpuName + ')' +
       ' battery=' + (profile.battery ? Math.round(profile.battery.level * 100) + '%' + (profile.battery.charging ? '+' : '-') : 'n/a') +
-      ' manual=' + profile.manual + ' flashSafe=' + profile.flashSafe +
+      ' manual=' + profile.manual + ' flashSafe=' + profile.flashSafe + ' forceUltra=' + profile.forceUltra +
       ' particleCap=' + profile.particleCap + ' sampled=' + samplingDone);
   }
 
@@ -244,7 +264,11 @@ SK.Device = (function () {
     if (m && TIERS.indexOf(m) >= 0) profile.manual = m;
     const f = localStorage.getItem(FLASH_KEY);
     if (f !== null) profile.flashSafe = f === '1';
+    const u = localStorage.getItem(ULTRA_KEY);
+    if (u === '1') profile.forceUltra = true;
   } catch (e) {}
+  // FORCE_ULTRA 粒子上限：必须在 particles.js 加载前定好（其 MAX 为模块常量，运行中改需刷新页面）
+  if (profile.forceUltra) profile.particleCap = 600;
   recomputeTier();
   initBattery();
   wireUI();

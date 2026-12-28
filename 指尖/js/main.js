@@ -5,7 +5,13 @@
   const R = SK.Renderer, A = SK.Audio, J = SK.Judge, P = SK.Particles,
         I = SK.Input, C = SK.Charts, HD = SK.HandDraw, AE = SK.AudioEngine;
 
-  const TRAVEL_MS = 1500;  // 音符从顶部落到判定线的时长（与旧版一致）
+  const TRAVEL_MS = 1500;  // 基准下落时长（ms）；NOTE_SPEED 滑条（0.5~2.0）除之，纯表现层不影响判定
+  let noteSpeed = 1;       // 音符下落速度倍率（localStorage 持久化）
+  try {
+    const v = localStorage.getItem('sk_note_speed');
+    if (v) noteSpeed = Math.max(0.5, Math.min(2, Number(v) || 1));
+  } catch (e) {}
+  function travelMs() { return TRAVEL_MS / noteSpeed; }
   const LEAD_IN = 2000;    // 开曲倒数引导
   const POOL_MAX = 512;
   const NOTE_H = (SK.PIANO && SK.PIANO.boxH) || 26; // 单一来源：判定框/音符/判定基准同高
@@ -32,6 +38,8 @@
   let bgTime = 0;             // 背景光影时间：READY/PLAYING 推进，暂停等状态冻结
   let pauseStart = 0;         // 暂停瞬间的 ctx.currentTime 快照，恢复时对齐用
   let lastEsc = -1e9;         // ESC 防抖计时（0.3s）
+  let portraitAuto = false;   // 竖屏触发的暂停：转横屏后自动走倒计时恢复
+  let cdEnd = 0;              // COUNTDOWN 结束时刻（performance.now 基准）
   let pedal = false;
   let combo = 0, maxCombo = 0, comboPopAt = -1;
   let resultOpenAt = 0, resultAcc = 1, resultRating = 'C';
@@ -52,6 +60,19 @@
 
   function songTimeMs() { return gameTime; } // 时间冻结靠累加器：不读音频时钟、不读 performance.now()
   function okWindow() { return 150 * (pedal ? 1.1 : 1); }
+
+  let lastFrameNow = 0;    // 上一帧 rAF 时间戳（performance.now 基准）
+  // 判定总偏移 = 触屏校准滑条 + AudioEngine 路径 B 输出延迟补偿（均默认 0，叠加生效）
+  function calibTotalMs() {
+    let m = I.getCalib ? I.getCalib() : 0;
+    if (AE.latencyMs) m += AE.latencyMs();
+    return m;
+  }
+  // 事件级精确时刻映射：gameTime + (evNow - lastFrameNow)，钳制一帧内 —— 判定不用帧时间，消除触屏采样整帧量化误差
+  function pressTime(evNow) {
+    const d = Math.max(0, Math.min(50, (evNow || performance.now()) - lastFrameNow));
+    return gameTime + d + calibTotalMs();
+  }
 
   function startPlay(chartData) {
     A.ensure();
@@ -111,8 +132,8 @@
     SK.Effects.miss({ x: 60, y: 96 }, c0); // 红闪+屏沉+Combo灰片+判定线暗红闪
   }
 
-  function tryHit(name) {
-    const st = songTimeMs();
+  function tryHit(name, evNow) {
+    const st = pressTime(evNow); // 事件级精确时刻 + 校准偏移；判定机制不变（最近音符 + 窗口 + 档位）
     const midi = C.noteToMidi(name);
     const win = okWindow();
     let best = -1, bestD = Infinity;
@@ -138,7 +159,7 @@
     if (g === 'perfect') comboPopAt = gameTime; // Good/Ok 不触发 Combo 弹跳/变色动画
     SK.Effects.comboResume();                   // 段位递进特效恢复（Miss 后 0.5s 淡入）
     // 九层特效同帧触发（effects 模块内部按档位裁剪）
-    const speed = (R.layout.judgeY + 60) / TRAVEL_MS;
+    const speed = (R.layout.judgeY + 60) / travelMs();
     const yTop = R.layout.judgeY - (n.time - st) * speed - NOTE_H / 2;
     SK.Effects.hit(g, n.cx, R.layout.judgeY,
       { cx: n.cx, yTop: yTop, w: n.w, h: NOTE_H, label: n.label, seed: n.seed },
@@ -149,8 +170,8 @@
     if (n.type === 'hold') n.handle = handle;
   }
 
-  function tryRelease(name) {
-    const st = songTimeMs();
+  function tryRelease(name, evNow) {
+    const st = pressTime(evNow);
     const midi = C.noteToMidi(name);
     for (let i = startIdx; i < noteCount; i++) {
       const n = pool[i];
@@ -186,7 +207,7 @@
     for (let i = startIdx; i < noteCount; i++) {
       const n = pool[i];
       if (n.state === 0) {
-        if (st >= n.time - TRAVEL_MS) n.state = 1;
+        if (st >= n.time - travelMs()) n.state = 1;
       } else if (n.state === 1) {
         if (st > n.time + win) missNote(i);
       } else if (n.state === 2) {
@@ -200,7 +221,7 @@
   }
 
   function drawNotes(st) {
-    const speed = (R.layout.judgeY + 60) / TRAVEL_MS;
+    const speed = (R.layout.judgeY + 60) / travelMs();
     const tm = SK.Effects.tailMul();          // tier1 拖尾 ×1.5
     const ne = SK.Effects.noteEdge();         // tier2 流动光边
     for (let i = startIdx; i < noteCount; i++) {
@@ -263,10 +284,11 @@
     pauseStart = ctx.currentTime;       // 记录播放起点
     if (ctx.suspend) ctx.suspend();     // 音频播放位置随上下文时钟冻结
     pauseEl.classList.remove('hidden'); // 模糊遮罩盖住整个游戏区
+    syncPauseBtn();
   }
 
   function resumeGame() {
-    if (state !== STATE.PAUSED) return;
+    if (state !== STATE.PAUSED && state !== STATE.COUNTDOWN) return;
     const ctx = A.ensure();
     // 用记录的偏移量重新对齐：吸收 suspend 期间的时钟漂移，锚点恒等式不被破坏
     startTime += (ctx.currentTime - pauseStart);
@@ -274,12 +296,55 @@
     AE.resume(); // 音乐恢复并按偏移重新对齐
     setState(STATE.PLAYING);
     pauseEl.classList.add('hidden');
+    syncPauseBtn();
   }
+
+  // 竖屏 → 横屏：3 秒倒计时恢复（COUNTDOWN 复用暂停冻结：gameTime 不推进、音符静止）
+  function startCountdown(ms) {
+    cdEnd = performance.now() + ms;
+    pauseEl.classList.add('hidden');
+    setState(STATE.COUNTDOWN);
+    syncPauseBtn();
+  }
+
+  function drawCountNumber(n) {
+    const hc = R.layer('hud');
+    const sz = R.size();
+    hc.save();
+    hc.textAlign = 'center';
+    hc.textBaseline = 'middle';
+    hc.font = 'bold 92px "Segoe Print","Comic Sans MS",sans-serif';
+    hc.lineWidth = 9;
+    hc.lineJoin = 'round';
+    hc.strokeStyle = 'rgba(20,26,38,0.9)';
+    hc.strokeText(String(n), sz.W / 2, sz.H * 0.4);
+    hc.fillStyle = '#F5D76E';
+    hc.fillText(String(n), sz.W / 2, sz.H * 0.4);
+    hc.restore();
+  }
+
+  // orientationchange / resize：竖屏冻结游戏，转横屏走 3 秒倒计时（不强制锁屏，浏览器 orientation lock 不可靠）
+  function onOrientChange() {
+    const portrait = window.innerHeight > window.innerWidth;
+    if (portrait) {
+      if (state === STATE.PLAYING) { pauseGame(); portraitAuto = true; }
+    } else if (portraitAuto && state === STATE.PAUSED) {
+      portraitAuto = false;
+      startCountdown(3000);
+    }
+  }
+  window.addEventListener('resize', onOrientChange);
+  window.addEventListener('orientationchange', onOrientChange);
+  // 切后台 / 来电（页面隐藏）→ 暂停，不吞 Hold
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && state === STATE.PLAYING) pauseGame();
+  });
 
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(50, now - lastT || 16);
     lastT = now;
+    lastFrameNow = now; // 事件级精确时刻映射的基准帧时间戳
     SK.Device.monitor(dt); // 批次一：帧时间监控 + 自动降级 + 画质平滑过渡
     SK.Effects.setCombo(combo); // 批次五：段位递进驱动
 
@@ -322,6 +387,11 @@
       SK.Effects.renderPost();                   // post 层：泛白/红闪/判定线闪
       R.drawHUD(stats, combo, maxCombo, comboPopAt, st);
       SK.Effects.renderHud();                    // hud 层：判定文字堆叠
+      if (state === STATE.COUNTDOWN) {           // 横屏恢复倒计时：画 3→1，归零即恢复
+        const remain = cdEnd - performance.now();
+        if (remain <= 0) resumeGame();
+        else drawCountNumber(Math.ceil(remain / 1000));
+      }
       R.drawPedal(pedal, st);
       if (pedal) R.pedalTint();
       if (SK.CONFIG.DEBUG_JUDGE_LINE) drawJudgeDebug(st);
@@ -335,7 +405,7 @@
     const hc = R.layer('hud');
     const sz = R.size();
     const jy = R.layout.judgeY;
-    const speed = (jy + 60) / TRAVEL_MS;
+    const speed = (jy + 60) / travelMs();
     hc.save();
     hc.strokeStyle = '#ff4d4d';
     hc.lineWidth = 1;
@@ -359,24 +429,30 @@
 
   // ---------- 输入接线 ----------
   I.setCallbacks({
-    onPress: function (name) {
+    onPress: function (name, evNow) {
       if (state !== STATE.PLAYING) return; // 暂停/倒数/结算期间按键一律忽略
       const c = (pressCount.get(name) || 0) + 1;
       pressCount.set(name, c);
       if (c === 1) pressedNames.add(name);
-      tryHit(name);
+      tryHit(name, evNow);
     },
-    onRelease: function (name) {
+    onRelease: function (name, evNow) {
       if (state !== STATE.PLAYING) return;
       const c = (pressCount.get(name) || 0) - 1;
       if (c <= 0) { pressCount.delete(name); pressedNames.delete(name); }
       else pressCount.set(name, c);
-      tryRelease(name);
+      tryRelease(name, evNow);
     },
     onPedal: function (on) {
       if (state !== STATE.PLAYING) return;
       pedal = on;
       A.setPedal(on);
+    },
+    onCancel: function () {
+      // pointercancel（来电/切后台）：松手已由 input 层派发，这里补暂停（不吞 Hold：interruptHolds 走既有结算）
+      if (state === STATE.PLAYING) {
+        try { pauseGame(); } catch (err) { console.error('[pointercancel] 暂停异常：', err); }
+      }
     }
   });
   I.attach();
@@ -397,12 +473,42 @@
       console.error('[esc] 暂停/恢复异常：', err);
     }
   });
-  // 兜底：暂停遮罩可见时，点击任意处恢复
-  pauseEl.addEventListener('pointerdown', function () {
+  // 兜底：暂停遮罩可见时，点击遮罩空白处恢复（按钮点击由各自 handler 处理，避免双触发）
+  pauseEl.addEventListener('pointerdown', function (e) {
+    if (e.target !== pauseEl) return;
     if (state === STATE.PAUSED) {
       try { resumeGame(); } catch (err) { console.error('[pauseVeil] 恢复异常：', err); }
     }
   });
+
+  // 常驻暂停按钮（触屏无 ESC）：右上角 ≥48px 半透明，点击走已有 PAUSED 面板
+  const btnPause = document.getElementById('btnPause');
+  function syncPauseBtn() {
+    const bp = document.getElementById('btnPause');
+    if (bp) bp.textContent = state === STATE.PAUSED ? '继续' : '暂停';
+  }
+  if (btnPause) {
+    btnPause.addEventListener('click', function () {
+      if (state === STATE.PLAYING) pauseGame();
+      else if (state === STATE.PAUSED) resumeGame();
+    });
+  }
+  // 暂停面板双按钮（横排 ≥48px）：继续 / 重开
+  const btnResume = document.getElementById('btnResume');
+  if (btnResume) {
+    btnResume.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (state === STATE.PAUSED || state === STATE.COUNTDOWN) resumeGame();
+    });
+  }
+  const btnRestart = document.getElementById('btnRestart');
+  if (btnRestart) {
+    btnRestart.addEventListener('click', function (e) {
+      e.stopPropagation();
+      resumeGame(); // 先恢复音频上下文（暂停期间可能 suspended），再重开当前曲
+      startTrack(tracks[currentChartIdx] || tracks[0]);
+    });
+  }
 
   // 结算界面：空格 / 点击重开
   window.addEventListener('keydown', function (e) {
@@ -490,6 +596,20 @@
     });
   }
   loadManifest();
+
+  // NOTE_SPEED 滑条（选曲界面，原生 input[type=range] 触屏可拖，localStorage 持久化）
+  const rngSpeed = document.getElementById('rngSpeed');
+  if (rngSpeed) {
+    rngSpeed.value = String(noteSpeed);
+    const sv = document.getElementById('rngSpeedVal');
+    const showSpeed = function () { if (sv) sv.textContent = noteSpeed.toFixed(2) + '×'; };
+    showSpeed();
+    rngSpeed.addEventListener('input', function () {
+      noteSpeed = Math.max(0.5, Math.min(2, Number(rngSpeed.value) || 1));
+      try { localStorage.setItem('sk_note_speed', String(noteSpeed)); } catch (e) {}
+      showSpeed();
+    });
+  }
 
   document.getElementById('btnEditor').addEventListener('click', function () {
     location.href = 'editor.html';

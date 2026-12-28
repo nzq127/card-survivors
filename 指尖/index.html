@@ -9,9 +9,23 @@
 <body>
 <canvas id="game"></canvas>
 
-<!-- 暂停遮罩：模糊底 + 暗罩（第二批升级为纸质面板 + 按钮 + 倒计时） -->
+<!-- 暂停遮罩：模糊底 + 暗罩 + 纸质面板（继续/重开 双按钮横排，≥48px 触摸目标） -->
 <div id="pauseVeil" class="hidden">
-  <div class="pause-paper">暂停 · PAUSED<span>按 ESC 继续</span></div>
+  <div class="pause-paper">暂停 · PAUSED<span>按 ESC 或点「继续」恢复</span>
+    <div class="pause-btns">
+      <button class="btn" id="btnResume">继续</button>
+      <button class="btn" id="btnRestart">重开</button>
+    </div>
+  </div>
+</div>
+
+<!-- 竖屏提示层：便签纸风格 + 旋转手机图标；CSS orientation 媒体查询控制显隐（不强制锁屏） -->
+<div id="rotateHint">
+  <div class="rh-paper">
+    <div class="rh-phone"><div class="rh-screen"></div></div>
+    <div class="rh-text">请横屏游玩</div>
+    <div class="rh-sub">Please rotate your device to landscape</div>
+  </div>
 </div>
 
 <!-- 菜单：选谱面（结算面板已改为 canvas 手绘绘制） -->
@@ -20,25 +34,33 @@
     <h1>StarryKeys · 指尖星键</h1>
     <div class="sub">星夜厚涂风 · 下落式钢琴音游</div>
     <div id="chartBtns"></div>
+    <div class="fx-row setting-row">
+      <span>音符下落速度</span>
+      <input type="range" id="rngSpeed" min="0.5" max="2" step="0.05" value="1">
+      <span id="rngSpeedVal">1.00×</span>
+    </div>
     <button class="btn" id="btnEditor">NoteTool 谱面编辑器</button>
     <div class="hint">
-      键盘：左排 A S D F（C4~F4）· 右排 H J K L（G4~C5）· 空格 = 延音踏板<br>
+      触屏：点按 8 条轨道（支持多点和弦 / 滑奏 / 长按 Hold）· 判定偏移在 FX 设置里校准<br>
+      桌面调试键盘：左排 A S D F（C4~F4）· 右排 H J K L（G4~C5）· 空格 = 延音踏板<br>
       黑键与超域音自动折叠进 8 键音域：C#/Db→C · D#/Eb→D · F#/Gb→G · G#/Ab→A · A#/Bb→B · 越界加减八度<br>
-      长按音符：命中后持续按住直到拖尾结束<br>
-      键盘固定于画布底部（22% 高），判定线为键盘上沿
+      长按音符：命中后持续按住直到拖尾结束 · 键盘固定于画布底部（22% 高），判定线为键盘上沿
     </div>
   </div>
 </div>
 
 <div id="fxToast" class="fx-toast hidden"></div>
 
-<!-- FX 设置（批次一）：档位显示 + 手动覆盖 + FLASH_SAFE -->
+<!-- FX 设置（批次一）：档位显示 + 手动覆盖 + FLASH_SAFE + 判定偏移 + FORCE_ULTRA -->
+<button id="btnPause" class="touch-btn">暂停</button>
 <button id="btnSettings" class="fx-gear">FX</button>
 <div id="fxPanel" class="fx-panel hidden">
   <div class="fx-title">特效设置 · FX_QUALITY</div>
   <div id="fxInfo" class="fx-info"></div>
   <div class="fx-row">档位覆盖：<span id="fxTierBtns"></span></div>
   <label class="fx-row"><input type="checkbox" id="fxFlashSafe" checked> FLASH_SAFE：局部光晕替代全屏泛白</label>
+  <div class="fx-row"><span>判定偏移</span><input type="range" id="rngCalib" min="-100" max="100" step="1" value="0"><span id="rngCalibVal">+0ms</span></div>
+  <label class="fx-row"><input type="checkbox" id="fxForceUltra"> FORCE_ULTRA：画质全开（跳过自动降级 · 粒子上限 600）</label>
   <label class="fx-row"><input type="checkbox" id="fxDebugLine"> DEBUG_JUDGE_LINE：判定线校准 overlay</label>
 </div>
 
