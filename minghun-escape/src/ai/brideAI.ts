@@ -10,10 +10,12 @@ export type BrideState = 'patrol' | 'alert' | 'chase' | 'search' | 'trapped';
 export interface BrideWorld {
   playerPos: THREE.Vector3;
   playerHidden: boolean;
+  playerVeiled: boolean;
   boxes: Box[];
   blockedDoors: Set<string>;
   trapDoors: { id: string; x: number; z: number; until: number }[];
   barredDoors: { id: string; x: number; z: number }[];
+  bannerPoint: { x: number; z: number; until: number } | null;
   now: number;
   day: number;
 }
@@ -192,6 +194,17 @@ export class BrideAI {
   }
 
   private updatePatrol(dt: number, world: BrideWorld): void {
+    const bp = world.bannerPoint;
+    if (bp && world.now < bp.until) {
+      const d = Math.hypot(bp.x - this.position.x, bp.z - this.position.z);
+      if (d > config.bride.arriveRadius) {
+        this.goTo(new THREE.Vector3(bp.x, 0, bp.z), world.blockedDoors);
+        this.advance(dt, config.bride.patrolSpeed * this.speedMul(world.day));
+        return;
+      }
+      this.moving = false;
+      return;
+    }
     const arrived = this.advance(dt, config.bride.patrolSpeed * this.speedMul(world.day));
     if (!arrived) return;
     const route = PATROL_ROUTES[this.routeIndex];
@@ -279,6 +292,7 @@ export class BrideAI {
 
     const seen =
       !world.playerHidden &&
+      !world.playerVeiled &&
       this.perception.canSee(this.position, this.facing, world.playerPos, world.boxes, world.day);
     if (seen) {
       this.lastSeenPos.copy(world.playerPos);

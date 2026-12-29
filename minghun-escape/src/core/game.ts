@@ -293,10 +293,12 @@ export class Game {
         const world: BrideWorld = {
           playerPos: this.player.position,
           playerHidden: hidden,
+          playerVeiled: veiled,
           boxes: this.boxes,
           blockedDoors: this.puzzles.blockedDoorIds(),
           trapDoors: this.puzzles.trapDoorList(this.elapsed),
           barredDoors: this.barring.list(),
+          bannerPoint: this.puzzles.bannerPoint,
           now: this.elapsed,
           day: this.days.day,
         };
@@ -457,8 +459,6 @@ export class Game {
       slot.id,
       this.player.position.x,
       this.player.position.z,
-      dir.x,
-      dir.z,
       this.elapsed,
     );
     if (msg === null) return;
@@ -468,6 +468,18 @@ export class Game {
       const lz = this.player.position.z + dir.z * d;
       this.audio.playOnce('bell', new THREE.Vector3(lx, 0.3, lz), 1);
       this.perception.emit(lx, lz, config.bride.hearing.bell, 'bell', this.elapsed);
+    } else if (
+      slot.id === 'soul_banner' ||
+      slot.id === 'cinnabar_talisman' ||
+      slot.id === 'ink_line'
+    ) {
+      this.perception.emit(
+        this.player.position.x,
+        this.player.position.z,
+        config.bride.hearing.drop,
+        'drop',
+        this.elapsed,
+      );
     }
     this.hud.toast(msg, config.items.toastMs);
     this.inventory.remove(slot.id);

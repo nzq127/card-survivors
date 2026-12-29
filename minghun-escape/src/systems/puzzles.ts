@@ -11,14 +11,6 @@ export interface PuzzleState {
   contractBurned: boolean;
 }
 
-export interface SoundEvent {
-  x: number;
-  z: number;
-  radius: number;
-  kind: 'bell' | 'drop' | 'step';
-  time: number;
-}
-
 interface DoorBarrier {
   until: number;
   kind: 'talisman' | 'inkline';
@@ -35,7 +27,6 @@ export class Puzzles {
     cabinetOpen: false,
     contractBurned: false,
   };
-  soundEvents: SoundEvent[] = [];
   doorBarriers: DoorBarrier[] = [];
   bannerPoint: { x: number; z: number; until: number } | null = null;
   veilUntil = 0;
@@ -103,20 +94,10 @@ export class Puzzles {
     itemId: string,
     px: number,
     pz: number,
-    dirX: number,
-    dirZ: number,
     now: number,
   ): string | null {
     switch (itemId) {
       case 'copper_bell': {
-        const d = config.items.bellThrowDistance;
-        this.soundEvents.push({
-          x: px + dirX * d,
-          z: pz + dirZ * d,
-          radius: config.items.bellRadius,
-          kind: 'bell',
-          time: now,
-        });
         return '你把铜铃掷向远处。铃声在别处响起。';
       }
       case 'soul_banner': {

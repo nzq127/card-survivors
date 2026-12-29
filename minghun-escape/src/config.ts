@@ -78,7 +78,7 @@ export const config = {
     repathInterval: 1.0,
     stepInterval: 0.45,
     vision: { fovDeg: 60, range: 9, lightBase: 0.75, lightBonus: 0.5, candleExposure: 0.45 },
-    hearing: { walk: 4, run: 9, crouch: 2, bell: 12, break: 10 },
+    hearing: { walk: 4, run: 9, crouch: 2, bell: 12, drop: 5, break: 10 },
     emitInterval: { walk: 0.5, run: 0.35, crouch: 0.7 },
     dayScaling: { hearing: 0.1, speed: 0.06, vision: 0.04 },
     hum: { patrol: 0.12, alert: 0.3, search: 0.45, chase: 0.8, trapped: 0.2 },
