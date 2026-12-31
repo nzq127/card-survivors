@@ -11,6 +11,7 @@ export class HUD {
   private threatEl: HTMLElement;
   private fadeEl: HTMLElement;
   private barFill: HTMLElement;
+  private escapeEl: HTMLElement;
   private lastZone = '';
   private toastTimer = 0;
 
@@ -67,6 +68,10 @@ export class HUD {
     this.fadeEl = document.createElement('div');
     this.fadeEl.className = 'fade-overlay hidden';
     root.appendChild(this.fadeEl);
+
+    this.escapeEl = document.createElement('div');
+    this.escapeEl.className = 'escape-progress hidden';
+    root.appendChild(this.escapeEl);
   }
 
   show(): void {
@@ -87,6 +92,7 @@ export class HUD {
     this.hideHintEl.classList.add('hidden');
     this.fadeEl.classList.add('hidden');
     this.fadeEl.style.opacity = '0';
+    this.escapeEl.classList.add('hidden');
   }
 
   setStamina(ratio: number): void {
@@ -151,5 +157,18 @@ export class HUD {
     }
     this.fadeEl.classList.remove('hidden');
     this.fadeEl.style.opacity = `${Math.max(0, Math.min(1, v))}`;
+  }
+
+  setEscape(escaped: number, total: number): void {
+    if (total <= 0) {
+      this.escapeEl.classList.add('hidden');
+      return;
+    }
+    this.escapeEl.classList.remove('hidden');
+    let html = '<span class="escape-label">出门</span>';
+    for (let i = 0; i < total; i++) {
+      html += `<span class="escape-lantern${i < escaped ? ' lit' : ''}"></span>`;
+    }
+    this.escapeEl.innerHTML = html;
   }
 }

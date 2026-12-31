@@ -105,4 +105,46 @@ export const config = {
     heartbeatMin: 1.1,
     heartbeatMax: 0.45,
   },
+  net: {
+    signaling: {
+      mode: 'auto',
+      providers: [
+        { name: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' },
+        { name: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
+        { name: 'EMQX-CN', url: 'wss://broker-cn.emqx.io:8084/mqtt' },
+        { name: 'Mosquitto', url: 'wss://test.mosquitto.org:8081/mqtt' },
+      ],
+      connectTimeoutMs: 8000,
+      reconnectPeriodMs: 3000,
+      topicPrefix: 'minghun/v1',
+    },
+    room: {
+      minPlayers: 2,
+      maxPlayers: 4,
+      idBytes: 16,
+      ttlSec: 90,
+      heartbeatSec: 25,
+      discoveryTimeoutMs: 6000,
+      shortCodeLen: 6,
+    },
+    peer: {
+      connectionTimeoutMs: 15000,
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      dataChannelLabel: 'minghun',
+    },
+    game: {
+      snapshotRateHz: 15,
+      intentRateHz: 30,
+      correctionDist: 0.6,
+      correctionLerp: 8,
+      brideLerp: 10,
+      remoteHideSense: true,
+    },
+  },
+  victory: {
+    escapeWindowSec: 20,
+    allTier: '同归',
+    oneTier: '孤逃',
+    numerals: ['一', '两', '三', '四'],
+  },
 };

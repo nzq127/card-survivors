@@ -45,7 +45,8 @@ export class Screens {
     this.winEl.className = 'overlay hidden';
     this.winEl.innerHTML = `
       <h1 style="font-size:46px;">逃出生天</h1>
-      <div class="sub">阴婚契已焚，大门洞开——你在天亮前走出了深宅。</div>
+      <div class="win-tier"></div>
+      <div class="sub win-sub">阴婚契已焚，大门洞开——你在天亮前走出了深宅。</div>
       <button class="cn" id="btn-win-restart">再 玩 一 次</button>
     `;
 
@@ -86,7 +87,16 @@ export class Screens {
     this.pauseEl.classList.remove('hidden');
   }
 
-  showWin(): void {
+  showWin(info?: { tier: string; desc: string; escaped: number; total: number }): void {
+    const tierEl = this.winEl.querySelector('.win-tier') as HTMLElement | null;
+    const subEl = this.winEl.querySelector('.win-sub') as HTMLElement | null;
+    if (info && tierEl && subEl) {
+      tierEl.textContent = info.tier;
+      tierEl.style.display = '';
+      subEl.textContent = `${info.desc}（逃出 ${info.escaped}/${info.total} 人）`;
+    } else if (tierEl) {
+      tierEl.style.display = 'none';
+    }
     this.winEl.classList.remove('hidden');
   }
 

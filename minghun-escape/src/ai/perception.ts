@@ -11,6 +11,13 @@ export interface SoundEvent {
   time: number;
 }
 
+export interface PlayerTarget {
+  id: string;
+  pos: THREE.Vector3;
+  hidden: boolean;
+  veiled: boolean;
+}
+
 function segIntersectsAABB(x1: number, z1: number, x2: number, z2: number, b: Box): boolean {
   const dx = x2 - x1;
   const dz = z2 - z1;
@@ -90,5 +97,27 @@ export class Perception {
       if (segIntersectsAABB(bridePos.x, bridePos.z, playerPos.x, playerPos.z, b)) return false;
     }
     return true;
+  }
+
+  scan(
+    bridePos: THREE.Vector3,
+    facing: THREE.Vector3,
+    players: PlayerTarget[],
+    boxes: Box[],
+    day: number,
+  ): PlayerTarget | null {
+    let best: PlayerTarget | null = null;
+    let bestDist = Infinity;
+    for (const p of players) {
+      if (p.hidden || p.veiled) continue;
+      if (this.canSee(bridePos, facing, p.pos, boxes, day)) {
+        const d = Math.hypot(p.pos.x - bridePos.x, p.pos.z - bridePos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          best = p;
+        }
+      }
+    }
+    return best;
   }
 }

@@ -3,6 +3,7 @@ import { config } from '../config';
 import { DOOR_ANCHORS, type DoorAnchor } from '../scene/layout';
 import type { PropCtx, GateRef } from '../scene/props';
 import type { Box } from '../scene/collision';
+import type { BarrierSnap, PuzzleSnap } from '../net/protocol';
 
 export interface PuzzleState {
   ritualDone: boolean;
@@ -33,6 +34,9 @@ export class Puzzles {
   onCabinetOpen?: () => void;
 
   private lockMesh: THREE.Object3D | null = null;
+  private barrierMeshes = new Map<string, THREE.Object3D>();
+  private bannerMesh: THREE.Object3D | null = null;
+  private bannerUntil = 0;
 
   constructor(
     private ctx: PropCtx,
@@ -183,7 +187,7 @@ export class Puzzles {
       .map((b) => ({ id: b.id, x: b.x, z: b.z, until: b.until }));
   }
 
-  private revealLock(): void {
+  revealLock(): void {
     const lock = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.09), this.ctx.m.bronze);
     lock.add(body);
@@ -196,7 +200,7 @@ export class Puzzles {
     this.lockMesh = lock;
   }
 
-  private openCabinet(): void {
+  openCabinet(): void {
     this.state.cabinetOpen = true;
     this.cabinetDoor.mesh.visible = false;
     const idx = this.ctx.boxes.indexOf(this.cabinetDoor.collider);
@@ -208,7 +212,7 @@ export class Puzzles {
     this.onCabinetOpen?.();
   }
 
-  private burnContract(): void {
+  burnContract(): void {
     this.state.contractBurned = true;
     this.ctx.scene.remove(this.gate.rope);
     for (const t of this.gate.talismans) t.visible = false;
@@ -231,5 +235,58 @@ export class Puzzles {
     group.add(tip);
     group.position.set(px, 0, pz);
     this.ctx.scene.add(group);
+    this.bannerMesh = group;
+  }
+
+  private createBarrierMesh(b: BarrierSnap): THREE.Object3D {
+    const anchor = DOOR_ANCHORS.find((d) => d.id === b.id);
+    const dir = anchor?.dir ?? 'x';
+    if (b.kind === 'talisman') {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.2), this.ctx.m.sealGlow);
+      plane.position.set(b.x, 1.1, b.z);
+      if (dir === 'z') plane.rotation.y = Math.PI / 2;
+      return plane;
+    }
+    const group = new THREE.Group();
+    const line = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.02, 0.02), this.ctx.m.blackLine);
+    line.position.y = 0.06;
+    group.add(line);
+    group.position.set(b.x, 0, b.z);
+    if (dir === 'z') group.rotation.y = Math.PI / 2;
+    return group;
+  }
+
+  syncBarriers(list: BarrierSnap[]): void {
+    const seen = new Set<string>();
+    for (const b of list) {
+      seen.add(b.key);
+      if (!this.barrierMeshes.has(b.key)) {
+        const mesh = this.createBarrierMesh(b);
+        this.ctx.scene.add(mesh);
+        this.barrierMeshes.set(b.key, mesh);
+      }
+    }
+    for (const [key, mesh] of this.barrierMeshes) {
+      if (!seen.has(key)) {
+        this.ctx.scene.remove(mesh);
+        this.barrierMeshes.delete(key);
+      }
+    }
+  }
+
+  reconcile(snap: PuzzleSnap): void {
+    if (snap.lockRevealed && !this.state.lockRevealed) {
+      this.state.lockRevealed = true;
+      this.revealLock();
+    }
+    if (snap.cabinetOpen && !this.state.cabinetOpen) this.openCabinet();
+    if (snap.contractBurned && !this.state.contractBurned) this.burnContract();
+    if (snap.ritualDone) this.state.ritualDone = true;
+    if (snap.banner && snap.banner.until !== this.bannerUntil) {
+      if (this.bannerMesh) this.ctx.scene.remove(this.bannerMesh);
+      this.bannerUntil = snap.banner.until;
+      this.plantBanner(snap.banner.x, snap.banner.z);
+    }
+    this.syncBarriers(snap.barriers);
   }
 }

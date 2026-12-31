@@ -3,14 +3,12 @@ import { config } from '../config';
 import type { Bride } from '../entities/bride';
 import type { Box } from '../scene/collision';
 import { NavGraph, PATROL_ROUTES } from './waypoints';
-import type { Perception } from './perception';
+import type { Perception, PlayerTarget } from './perception';
 
 export type BrideState = 'patrol' | 'alert' | 'chase' | 'search' | 'trapped';
 
 export interface BrideWorld {
-  playerPos: THREE.Vector3;
-  playerHidden: boolean;
-  playerVeiled: boolean;
+  players: PlayerTarget[];
   boxes: Box[];
   blockedDoors: Set<string>;
   trapDoors: { id: string; x: number; z: number; until: number }[];
@@ -21,7 +19,7 @@ export interface BrideWorld {
 }
 
 export interface BrideHooks {
-  onCapture: () => void;
+  onCapture: (id: string) => void;
   onFootstep: (pos: THREE.Vector3) => void;
   onState: (state: BrideState) => void;
 }
@@ -239,17 +237,18 @@ export class BrideAI {
         return;
       }
     }
+    const tp = this.lastSeenPos;
     const brideRoom = this.nav.roomAt(this.position.x, this.position.z);
-    const playerRoom = this.nav.roomAt(world.playerPos.x, world.playerPos.z);
+    const playerRoom = this.nav.roomAt(tp.x, tp.z);
     if (brideRoom && playerRoom && brideRoom.id === playerRoom.id) {
-      this.goal = world.playerPos.clone();
+      this.goal = tp.clone();
       this.path = [];
       this.pathIdx = 0;
     } else {
       this.repathTimer -= dt;
       if (this.repathTimer <= 0) {
         this.repathTimer = config.bride.repathInterval;
-        this.goTo(world.playerPos, world.blockedDoors);
+        this.goTo(tp, world.blockedDoors);
       }
     }
     this.advance(dt, config.bride.chaseSpeed * this.speedMul(world.day));
@@ -290,12 +289,9 @@ export class BrideAI {
       }
     }
 
-    const seen =
-      !world.playerHidden &&
-      !world.playerVeiled &&
-      this.perception.canSee(this.position, this.facing, world.playerPos, world.boxes, world.day);
-    if (seen) {
-      this.lastSeenPos.copy(world.playerPos);
+    const target = this.perception.scan(this.position, this.facing, world.players, world.boxes, world.day);
+    if (target) {
+      this.lastSeenPos.copy(target.pos);
       this.loseTimer = 0;
       if (this.state !== 'chase') this.enterChase();
     } else if (this.state === 'chase') {
@@ -313,15 +309,15 @@ export class BrideAI {
       }
     }
 
-    const distP = Math.hypot(
-      world.playerPos.x - this.position.x,
-      world.playerPos.z - this.position.z,
-    );
-    if (!world.playerHidden && distP <= config.bride.captureDist) {
-      this.bride.liftVeil();
-      this.hooks.onCapture();
-      this.moving = false;
-      return;
+    for (const p of world.players) {
+      if (p.hidden) continue;
+      const distP = Math.hypot(p.pos.x - this.position.x, p.pos.z - this.position.z);
+      if (distP <= config.bride.captureDist) {
+        this.bride.liftVeil();
+        this.hooks.onCapture(p.id);
+        this.moving = false;
+        return;
+      }
     }
 
     const nearBar = world.barredDoors.some(
@@ -341,7 +337,7 @@ export class BrideAI {
         this.updateAlert(dt, world);
         break;
       case 'chase':
-        this.updateChase(dt, world, seen);
+        this.updateChase(dt, world, !!target);
         break;
       case 'search':
         this.updateSearch(dt, world);
