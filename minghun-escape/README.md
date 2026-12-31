@@ -24,6 +24,19 @@ npm.cmd run preview    # 本地静态服务验证（断网可玩）
 node tools/selfcheck.ts
 ```
 
+## 部署（GitHub Pages）
+
+本游戏产物为纯静态 `dist/`（相对路径 `base:'./'`、零外部引用），可部署到任意 GitHub Pages 项目站点。由于 `card-survivors` 仓库根目录已承载另一作品，**须使用独立仓库**，以免覆盖现有站点。
+
+步骤：
+
+1. 在 GitHub 新建空仓库（建议名 `minghun-escape`）。
+2. 将本 `minghun-escape/` 目录的**内容**作为新仓库根目录推送（含 `.github/workflows/deploy.yml`、`package.json`、`src/` 等）。
+3. 新仓库 → Settings → Pages → **Source** 选 **GitHub Actions**。
+4. 向 `main` 推送后，workflow 自动执行 `npm ci && npm run build` 并发布 `dist/`；站点地址为 `https://<用户名>.github.io/<仓库名>/`。
+
+`base:'./'` 使同一构建在任意子路径下均可运行，无需为部署改动 vite 配置。联机组件依赖公共 MQTT 信令与 STUN，页面本身无后端。
+
 ## 按键说明
 
 | 按键 | 功能 |
